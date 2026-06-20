@@ -1,0 +1,48 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# User-specific files
+*.user
+*.rsuser
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDEs and editors
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+.nuget/packages/
+
+# Avalonia and XAML tooling
+*.axaml.g.cs
+*.xaml.g.cs
+*.g.cs
+
+# Test and coverage output
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+coverage.cobertura.xml
+
+# Publish and deployment output
+publish/
+artifacts/
+
+# Logs and diagnostics
+*.log
+*.binlog
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini

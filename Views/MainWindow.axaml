@@ -7,14 +7,82 @@
         x:Class="playroom.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Icon="/Assets/avalonia-logo.ico"
+        MinWidth="520"
+        MinHeight="440"
         Title="playroom">
 
     <Design.DataContext>
         <!-- This only sets the DataContext for the previewer in an IDE,
         to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
-        <vm:MainWindowViewModel/>
+        <vm:MainWindowViewModel />
     </Design.DataContext>
 
-    <TextBlock Text="{Binding Greeting}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    <Grid RowDefinitions="Auto,*,48,24">
+        <Menu Grid.Row="0">
+            <MenuItem Header="_File">
+                <MenuItem Header="_Exit" Command="{Binding ExitCommand}" />
+            </MenuItem>
+        </Menu>
+        <Panel Grid.Row="1" />
+        <!-- playback controls -->
+        <Border Grid.Row="2"
+                BorderBrush="#333333"
+                BorderThickness="0 1 0 0">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto"
+              Background="#111111">
 
+            <!-- btns -->
+            <Border Grid.Column="0"
+                    BorderBrush="#333333"
+                    BorderThickness="0 0 1 0">
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="0 0 8 0"
+                            Spacing="4">
+                    <Button Margin="8 0 0 0" ToolTip.Tip="Previous">
+                        <PathIcon Width="18" Height="18" Data="{StaticResource previous_regular}" />
+                    </Button>
+                    <Button ToolTip.Tip="Play/Pause">
+                        <PathIcon Width="18" Height="18" Data="{StaticResource play_regular}" />
+                    </Button>
+                    <Button ToolTip.Tip="Next">
+                        <PathIcon Width="18" Height="18" Data="{StaticResource next_regular}" />
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- pos -->
+            <TextBlock Grid.Column="1"
+                       Text="0:00/0:00"
+                       VerticalAlignment="Center"
+                       Margin="8 0"/>
+
+            <!-- seek bar -->
+            <Slider Grid.Column="2"
+                    Orientation="Horizontal"
+                    VerticalAlignment="Center"
+                    Margin="8 0"
+                    Value="30"/>
+            
+            <!-- volume -->
+            <Border Grid.Column="3"
+                    BorderBrush="#333333"
+                    BorderThickness="1 0 0 0">
+                <TextBlock Text="50%"
+                           VerticalAlignment="Center"
+                           Margin="8 0"/>
+            </Border>
+        </Grid>
+        </Border>
+
+        <!-- statusbar -->
+        <Grid ColumnDefinitions="Auto,*" Grid.Row="3" Background="#111111">
+            <Border Grid.ColumnSpan="2"
+                    HorizontalAlignment="Stretch"
+                    BorderBrush="#333333"
+                    BorderThickness="0 1 0 0" />
+            <Label Grid.Column="0" Content="Disconnected" VerticalAlignment="Center"/>
+        </Grid>
+    </Grid>
 </Window>
+

@@ -9,10 +9,12 @@
         <ResourceDictionary>
         <ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary x:Key="Light">
+                <SolidColorBrush x:Key="BackgroundMain">#FFFFFF</SolidColorBrush>
                 <SolidColorBrush x:Key="BackgroundAlt">#DDDDDD</SolidColorBrush>
                 <SolidColorBrush x:Key="Border">#BBBBBB</SolidColorBrush>
             </ResourceDictionary>
             <ResourceDictionary x:Key="Dark">
+                <SolidColorBrush x:Key="BackgroundMain">#000000</SolidColorBrush>
                 <SolidColorBrush x:Key="BackgroundAlt">#111111</SolidColorBrush>
                 <SolidColorBrush x:Key="Border">#333333</SolidColorBrush>
             </ResourceDictionary>

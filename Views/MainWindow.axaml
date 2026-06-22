@@ -9,6 +9,7 @@
         Icon="/Assets/avalonia-logo.ico"
         MinWidth="520"
         MinHeight="440"
+        SizeChanged="OnWindowSizeChanged"
         Title="playroom">
 
     <Design.DataContext>
@@ -17,17 +18,136 @@
         <vm:MainWindowViewModel />
     </Design.DataContext>
 
+    <!-- queue listbox template -->
+    <Window.Resources>
+        <DataTemplate x:Key="QueueView">
+            <ListBox ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     Background="{DynamicResource BackgroundMain}">
+
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem">
+                        <Setter Property="MinHeight" Value="0"/>
+                        <Setter Property="Padding" Value="4 1"/>
+                    </Style>
+                </ListBox.Styles>
+
+                <ListBoxItem>
+                    <Grid ColumnDefinitions="20,*,120,44"
+                          ColumnSpacing="8"
+                          MinWidth="560"
+                          Height="22"
+                          VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" Text="✓" FontSize="12"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="song1.flac"
+                                   FontSize="12" TextWrapping="NoWrap"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="user1" FontSize="12"
+                                   Opacity="0.7" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="3" Text="2:37" FontSize="12"
+                                   Opacity="0.7" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+                </ListBoxItem>
+
+                <ListBoxItem>
+                    <Grid ColumnDefinitions="20,*,120,44"
+                          ColumnSpacing="8"
+                          MinWidth="560"
+                          Height="22"
+                          VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" Text="⟳" FontSize="12"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1"
+                                   Text="very_long_filename_until_metadata_is_implemented_and_this_should_scroll_or_trim.mp3"
+                                   FontSize="12" TextWrapping="NoWrap"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="user2" FontSize="12"
+                                   Opacity="0.7" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="3" Text="5:18" FontSize="12"
+                                   Opacity="0.7" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+                </ListBoxItem>
+            </ListBox>
+        </DataTemplate>
+    </Window.Resources>
+
+    <!-- main grid: menu bar, main, playback controls, status bar -->
     <Grid RowDefinitions="Auto,*,48,24">
         <Menu Grid.Row="0">
             <MenuItem Header="_File">
                 <MenuItem Header="_Exit" Command="{Binding ExitCommand}" />
+                <MenuItem Header="Add file to queue..." />
+            </MenuItem>
+            <MenuItem Header="_Room">
+                <MenuItem Header="_Create Room" />
+                <MenuItem Header="_Join Room"/>
             </MenuItem>
         </Menu>
-        <Panel Grid.Row="1" />
+        <!-- large window: queue + tabs -->
+        <Grid x:Name="WideMainContent"
+              Grid.Row="1"
+              IsVisible="False">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="350"/>
+                <ColumnDefinition Width="1"/>
+                <ColumnDefinition Width="3*" MinWidth="350"/>
+            </Grid.ColumnDefinitions>
+
+            <ContentControl Grid.Column="0"
+                            Content="{Binding}"
+                            ContentTemplate="{StaticResource QueueView}"/>
+
+            <Border Grid.Column="1"
+                    Width="1"
+                    Background="{DynamicResource Border}"/>
+
+            <GridSplitter Grid.Column="1"
+                          Width="7"
+                          MinWidth="0"
+                          HorizontalAlignment="Center"
+                          Background="Transparent"
+                          ResizeDirection="Columns"
+                          ResizeBehavior="PreviousAndNext"
+                          ShowsPreview="False"/>
+
+            <TabControl Grid.Column="2">
+                <TabItem Header="Room">
+                    <Panel/>
+                </TabItem>
+                <TabItem Header="Settings">
+                    <Panel/>
+                </TabItem>
+                <TabItem Header="Chat">
+                    <Panel/>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <!-- small window: all in tabs -->
+        <TabControl x:Name="CompactMainContent"
+                    Grid.Row="1"
+                    IsVisible="True">
+            <TabItem Header="Queue">
+                <ContentControl Content="{Binding}"
+                                ContentTemplate="{StaticResource QueueView}"/>
+            </TabItem>
+            <TabItem Header="Room">
+                <Panel/>
+            </TabItem>
+            <TabItem Header="Settings">
+                <Panel/>
+            </TabItem>
+            <TabItem Header="Chat">
+                <Panel/>
+            </TabItem>
+        </TabControl>
         <!-- playback controls -->
         <Border Grid.Row="2"
                 BorderBrush="{DynamicResource Border}"
-                BorderThickness="0 1 0 0">
+                BorderThickness="0 1 0 1">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto"
               Background="{DynamicResource BackgroundAlt}">
 
@@ -55,7 +175,7 @@
             <TextBlock Grid.Column="1"
                        Text="0:00/0:00"
                        VerticalAlignment="Center"
-                       Margin="8 0"/>
+                       Margin="8 0 0 0"/>
 
             <!-- seek bar -->
             <Slider Grid.Column="2"
@@ -63,7 +183,7 @@
                     VerticalAlignment="Center"
                     Margin="8 0"
                     Value="30"/>
-            
+
             <!-- volume -->
             <Border Grid.Column="3"
                     BorderBrush="{DynamicResource Border}"
@@ -76,13 +196,8 @@
         </Border>
 
         <!-- statusbar -->
-        <Grid ColumnDefinitions="Auto,*" Grid.Row="3" Background="{DynamicResource BackgroundAlt}">
-            <Border Grid.ColumnSpan="2"
-                    HorizontalAlignment="Stretch"
-                    BorderBrush="{DynamicResource Border}"
-                    BorderThickness="0 1 0 0" />
-            <Label Grid.Column="0" Content="Disconnected" VerticalAlignment="Center"/>
-        </Grid>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Background="{DynamicResource BackgroundAlt}">
+            <Label Content="Disconnected" VerticalAlignment="Center"/>
+        </StackPanel>
     </Grid>
 </Window>
-

@@ -131,6 +131,77 @@
                 </Border>
             </Grid>
         </DataTemplate>
+
+        <!-- Each path stays vertical, while joining and hosting share the available tab width. -->
+        <DataTemplate x:Key="RoomJoinView" x:DataType="vm:MainWindowViewModel">
+            <Grid IsVisible="{Binding !IsUserInRoom}"
+                  Margin="20"
+                  RowDefinitions="Auto,*"
+                  ColumnDefinitions="*,1,*"
+                  ColumnSpacing="16">
+                <TextBlock Grid.Row="0"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="3"
+                           Text="Welcome!"
+                           HorizontalAlignment="Center"
+                           FontSize="24"
+                           FontWeight="SemiBold"
+                           Margin="0 0 0 20" />
+
+                <StackPanel Grid.Row="1"
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Spacing="9">
+                    <TextBlock Text="Join a room"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Left" />
+                    
+                    <TextBlock Text="Room code"
+                               FontWeight="SemiBold" />
+                    <TextBox MinHeight="34" />
+                    <Button Content="Join with code"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Center"
+                            MinHeight="34" />
+
+                    <Border Height="1"
+                            Background="{DynamicResource Border}"
+                            Margin="0 8" />
+
+                    <TextBlock Text="Local network"
+                               FontWeight="SemiBold" />
+                    <TextBox MinHeight="34" />
+                    <Button Content="Join local room"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Center"
+                            MinHeight="34" />
+                </StackPanel>
+
+                <Border Grid.Row="1"
+                        Grid.Column="1"
+                        Width="1"
+                        Background="{DynamicResource Border}" />
+
+                <StackPanel Grid.Row="1"
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Spacing="10">
+                    <TextBlock Text="Create a room"
+                               FontSize="20"
+                               FontWeight="SemiBold" />
+                    <TextBox PlaceholderText="Room name (optional)"
+                             MinHeight="34" />
+                    <TextBox PlaceholderText="Password (optional)"
+                             PasswordChar="•"
+                             MinHeight="34" />
+                    <Button Content="Create room"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Center"
+                            MinHeight="34" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
     </Window.Resources>
 
     <!-- main grid: queue, playback controls, status bar -->
@@ -164,16 +235,8 @@
 
             <TabControl Grid.Column="2">
                 <TabItem Header="Room">
-                    <Grid>
-                        <TextBlock
-                            Text="Join a room to get started"
-                            IsVisible="{Binding !IsUserInRoom}"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            TextAlignment="Center"
-                            TextWrapping="Wrap"
-                            Margin="24" />
-                    </Grid>
+                    <ContentControl Content="{Binding}"
+                                    ContentTemplate="{StaticResource RoomJoinView}" />
                 </TabItem>
                 <TabItem Header="Settings">
                     <Panel />
@@ -194,16 +257,8 @@
                                 ContentTemplate="{StaticResource QueueView}" />
             </TabItem>
             <TabItem Header="Room">
-                <Grid>
-                    <TextBlock
-                        Text="Join a room to get started"
-                        IsVisible="{Binding !IsUserInRoom}"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        TextAlignment="Center"
-                        TextWrapping="Wrap"
-                        Margin="24" />
-                </Grid>
+                <ContentControl Content="{Binding}"
+                                ContentTemplate="{StaticResource RoomJoinView}" />
             </TabItem>
             <TabItem Header="Settings">
                 <Panel />

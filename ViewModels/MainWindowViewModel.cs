@@ -17,6 +17,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private string _chatDraft = string.Empty;
 
+    private bool _isUserInRoom = false;
+
+    public bool IsUserInRoom
+    {
+        get => _isUserInRoom;
+        set => SetProperty(ref _isUserInRoom, value);
+    }
+    
     public string ChatDraft
     {
         get => _chatDraft;

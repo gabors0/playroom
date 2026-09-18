@@ -28,8 +28,8 @@
 
                 <ListBox.Styles>
                     <Style Selector="ListBoxItem">
-                        <Setter Property="MinHeight" Value="0"/>
-                        <Setter Property="Padding" Value="4 1"/>
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Padding" Value="4 1" />
                     </Style>
                 </ListBox.Styles>
 
@@ -44,24 +44,24 @@
                                        Text="{Binding StatusSymbol}"
                                        FontSize="12"
                                        HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"/>
+                                       VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1"
                                        Text="{Binding Title}"
                                        FontSize="12"
                                        TextWrapping="NoWrap"
                                        TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center"/>
+                                       VerticalAlignment="Center" />
                             <TextBlock Grid.Column="2"
                                        Text="{Binding AddedBy}"
                                        FontSize="12"
                                        Opacity="0.7"
-                                       VerticalAlignment="Center"/>
+                                       VerticalAlignment="Center" />
                             <TextBlock Grid.Column="3"
                                        Text="{Binding DurationText}"
                                        FontSize="12"
                                        Opacity="0.7"
                                        HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"/>
+                                       VerticalAlignment="Center" />
                         </Grid>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
@@ -78,7 +78,7 @@
                          Background="{DynamicResource BackgroundMain}">
                     <ListBox.Styles>
                         <Style Selector="ListBoxItem">
-                            <Setter Property="Padding" Value="8 5"/>
+                            <Setter Property="Padding" Value="8 5" />
                         </Style>
                     </ListBox.Styles>
 
@@ -91,17 +91,17 @@
                                            Text="{Binding SenderName}"
                                            FontWeight="SemiBold"
                                            TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Top"/>
+                                           VerticalAlignment="Top" />
                                 <TextBlock Grid.Column="1"
                                            Text="{Binding Body}"
                                            TextWrapping="Wrap"
-                                           VerticalAlignment="Top"/>
+                                           VerticalAlignment="Top" />
                                 <TextBlock Grid.Column="2"
                                            Text="{Binding SentAtText}"
                                            Opacity="0.6"
                                            MinWidth="76"
                                            HorizontalAlignment="Right"
-                                           VerticalAlignment="Top"/>
+                                           VerticalAlignment="Top" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -120,48 +120,38 @@
                                  MinHeight="32">
                             <TextBox.KeyBindings>
                                 <KeyBinding Gesture="Enter"
-                                            Command="{Binding SendChatMessageCommand}"/>
+                                            Command="{Binding SendChatMessageCommand}" />
                             </TextBox.KeyBindings>
                         </TextBox>
                         <Button Grid.Column="1"
                                 Command="{Binding SendChatMessageCommand}"
                                 Content="Send"
-                                MinWidth="72"/>
+                                MinWidth="72" />
                     </Grid>
                 </Border>
             </Grid>
         </DataTemplate>
     </Window.Resources>
 
-    <!-- main grid: menu bar, main, playback controls, status bar -->
+    <!-- main grid: queue, playback controls, status bar -->
     <Grid RowDefinitions="Auto,*,48,24">
-        <Menu Grid.Row="0">
-            <MenuItem Header="_File">
-                <MenuItem Header="_Exit" Command="{Binding ExitCommand}" />
-                <MenuItem Header="Add file to queue..." />
-            </MenuItem>
-            <MenuItem Header="_Room">
-                <MenuItem Header="_Create Room" />
-                <MenuItem Header="_Join Room"/>
-            </MenuItem>
-        </Menu>
         <!-- large window: queue + tabs -->
         <Grid x:Name="WideMainContent"
               Grid.Row="1"
               IsVisible="False">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" MinWidth="350"/>
-                <ColumnDefinition Width="1"/>
-                <ColumnDefinition Width="3*" MinWidth="350"/>
+                <ColumnDefinition Width="2*" MinWidth="350" />
+                <ColumnDefinition Width="1" />
+                <ColumnDefinition Width="3*" MinWidth="350" />
             </Grid.ColumnDefinitions>
 
             <ContentControl Grid.Column="0"
                             Content="{Binding}"
-                            ContentTemplate="{StaticResource QueueView}"/>
+                            ContentTemplate="{StaticResource QueueView}" />
 
             <Border Grid.Column="1"
                     Width="1"
-                    Background="{DynamicResource Border}"/>
+                    Background="{DynamicResource Border}" />
 
             <GridSplitter Grid.Column="1"
                           Width="7"
@@ -170,18 +160,27 @@
                           Background="Transparent"
                           ResizeDirection="Columns"
                           ResizeBehavior="PreviousAndNext"
-                          ShowsPreview="False"/>
+                          ShowsPreview="False" />
 
             <TabControl Grid.Column="2">
                 <TabItem Header="Room">
-                    <Panel/>
+                    <Grid>
+                        <TextBlock
+                            Text="Join a room to get started"
+                            IsVisible="{Binding !IsUserInRoom}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap"
+                            Margin="24" />
+                    </Grid>
                 </TabItem>
                 <TabItem Header="Settings">
-                    <Panel/>
+                    <Panel />
                 </TabItem>
                 <TabItem Header="Chat">
                     <ContentControl Content="{Binding}"
-                                    ContentTemplate="{StaticResource ChatView}"/>
+                                    ContentTemplate="{StaticResource ChatView}" />
                 </TabItem>
             </TabControl>
         </Grid>
@@ -192,73 +191,82 @@
                     IsVisible="True">
             <TabItem Header="Queue">
                 <ContentControl Content="{Binding}"
-                                ContentTemplate="{StaticResource QueueView}"/>
+                                ContentTemplate="{StaticResource QueueView}" />
             </TabItem>
             <TabItem Header="Room">
-                <Panel/>
+                <Grid>
+                    <TextBlock
+                        Text="Join a room to get started"
+                        IsVisible="{Binding !IsUserInRoom}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap"
+                        Margin="24" />
+                </Grid>
             </TabItem>
             <TabItem Header="Settings">
-                <Panel/>
+                <Panel />
             </TabItem>
             <TabItem Header="Chat">
                 <ContentControl Content="{Binding}"
-                                ContentTemplate="{StaticResource ChatView}"/>
+                                ContentTemplate="{StaticResource ChatView}" />
             </TabItem>
         </TabControl>
         <!-- playback controls -->
         <Border Grid.Row="2"
                 BorderBrush="{DynamicResource Border}"
                 BorderThickness="0 1 0 1">
-        <Grid ColumnDefinitions="Auto,Auto,*,Auto"
-              Background="{DynamicResource BackgroundAlt}">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto"
+                  Background="{DynamicResource BackgroundAlt}">
 
-            <!-- btns -->
-            <Border Grid.Column="0"
-                    BorderBrush="{DynamicResource Border}"
-                    BorderThickness="0 0 1 0">
-                <StackPanel Orientation="Horizontal"
-                            VerticalAlignment="Center"
-                            Margin="0 0 8 0"
-                            Spacing="4">
-                    <Button Margin="8 0 0 0" ToolTip.Tip="Previous">
-                        <PathIcon Width="18" Height="18" Data="{StaticResource PrevRegular}" />
-                    </Button>
-                    <Button ToolTip.Tip="Play/Pause">
-                        <PathIcon Width="18" Height="18" Data="{StaticResource PlayRegular}" />
-                    </Button>
-                    <Button ToolTip.Tip="Next">
-                        <PathIcon Width="18" Height="18" Data="{StaticResource NextRegular}" />
-                    </Button>
-                </StackPanel>
-            </Border>
+                <!-- btns -->
+                <Border Grid.Column="0"
+                        BorderBrush="{DynamicResource Border}"
+                        BorderThickness="0 0 1 0">
+                    <StackPanel Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="0 0 8 0"
+                                Spacing="4">
+                        <Button Margin="8 0 0 0" ToolTip.Tip="Previous">
+                            <PathIcon Width="18" Height="18" Data="{StaticResource PrevRegular}" />
+                        </Button>
+                        <Button ToolTip.Tip="Play/Pause">
+                            <PathIcon Width="18" Height="18" Data="{StaticResource PlayRegular}" />
+                        </Button>
+                        <Button ToolTip.Tip="Next">
+                            <PathIcon Width="18" Height="18" Data="{StaticResource NextRegular}" />
+                        </Button>
+                    </StackPanel>
+                </Border>
 
-            <!-- pos -->
-            <TextBlock Grid.Column="1"
-                       Text="0:00/0:00"
-                       VerticalAlignment="Center"
-                       Margin="8 0 0 0"/>
-
-            <!-- seek bar -->
-            <Slider Grid.Column="2"
-                    Orientation="Horizontal"
-                    VerticalAlignment="Center"
-                    Margin="8 0"
-                    Value="30"/>
-
-            <!-- volume -->
-            <Border Grid.Column="3"
-                    BorderBrush="{DynamicResource Border}"
-                    BorderThickness="1 0 0 0">
-                <TextBlock Text="50%"
+                <!-- track timestamp -->
+                <TextBlock Grid.Column="1"
+                           Text="0:00/0:00"
                            VerticalAlignment="Center"
-                           Margin="8 0"/>
-            </Border>
-        </Grid>
+                           Margin="8 0 0 0" />
+
+                <!-- seek bar -->
+                <Slider Grid.Column="2"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Margin="8 0"
+                        Value="30" />
+
+                <!-- volume -->
+                <Border Grid.Column="3"
+                        BorderBrush="{DynamicResource Border}"
+                        BorderThickness="1 0 0 0">
+                    <TextBlock Text="50%"
+                               VerticalAlignment="Center"
+                               Margin="8 0" />
+                </Border>
+            </Grid>
         </Border>
 
         <!-- statusbar -->
         <StackPanel Grid.Row="3" Orientation="Horizontal" Background="{DynamicResource BackgroundAlt}">
-            <Label Content="Disconnected" VerticalAlignment="Center"/>
+            <Label Content="Disconnected" VerticalAlignment="Center" />
         </StackPanel>
     </Grid>
 </Window>

@@ -40,9 +40,13 @@ public sealed class RoomViewModel : ViewModelBase
     // the member that represents this app instance
     public RoomMemberViewModel? LocalMember => Members.FirstOrDefault(member => member.IsLocal);
 
-    public string JoinCodeText => JoinCode.Length > 0 ? JoinCode : "—";
+    public bool HasJoinCode => JoinCode.Length > 0;
 
-    public string LanAddressText => LanAddress.Length > 0 ? LanAddress : "—";
+    public bool HasLanAddress => LanAddress.Length > 0;
+
+    public string JoinCodeText => HasJoinCode ? JoinCode : "—";
+
+    public string LanAddressText => HasLanAddress ? LanAddress : "—";
 
     public string PasswordText => HasPassword ? "Required" : "None";
 

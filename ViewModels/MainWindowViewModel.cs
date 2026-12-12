@@ -56,7 +56,12 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
                 OnPropertyChanged(nameof(CanControlPlayback));
+                OnPropertyChanged(nameof(CanSeek));
                 OnPropertyChanged(nameof(StatusText));
+                OnPropertyChanged(nameof(HasQueueTracks));
+                OnPropertyChanged(nameof(IsQueueEmptyInRoom));
+                OnPropertyChanged(nameof(IsChatEmptyInRoom));
+                _sendChatMessageCommand.NotifyCanExecuteChanged();
             }
         }
     }
@@ -66,6 +71,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
     // only owners and djs get working player controls
     public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;
+
+    public bool CanSeek => CanControlPlayback && Player.HasCurrentTrack;
+
+    public bool HasQueueTracks => IsUserInRoom && Queue.Count > 0;
+
+    public bool IsQueueEmptyInRoom => IsUserInRoom && Queue.Count == 0;
+
+    public bool IsChatEmptyInRoom => IsUserInRoom && ChatMessages.Count == 0;
 
     public string StatusText => CurrentRoom?.StatusText ?? "Disconnected";
 
@@ -121,16 +134,53 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public bool HasStatusError => StatusError.Length > 0;
 
+    // transient UI feedback timers for copy buttons and settings save
+    private static readonly TimeSpan FeedbackDuration = TimeSpan.FromSeconds(1.8);
+    private readonly DispatcherTimer _copyFeedbackTimer = new() { Interval = FeedbackDuration };
+    private readonly DispatcherTimer _userNameSavedTimer = new() { Interval = FeedbackDuration };
+
+    private bool _isJoinCodeCopied;
+
+    public bool IsJoinCodeCopied
+    {
+        get => _isJoinCodeCopied;
+        private set => SetProperty(ref _isJoinCodeCopied, value);
+    }
+
+    private bool _isLanAddressCopied;
+
+    public bool IsLanAddressCopied
+    {
+        get => _isLanAddressCopied;
+        private set => SetProperty(ref _isLanAddressCopied, value);
+    }
+
+    private bool _isUserNameSaved;
+
+    public bool IsUserNameSaved
+    {
+        get => _isUserNameSaved;
+        private set => SetProperty(ref _isUserNameSaved, value);
+    }
+
     // holds the message currently being typed
     private string _chatDraft = string.Empty;
+
     public string ChatDraft
     {
         get => _chatDraft;
-        set => SetProperty(ref _chatDraft, value);
+        set
+        {
+            if (SetProperty(ref _chatDraft, value))
+            {
+                _sendChatMessageCommand.NotifyCanExecuteChanged();
+            }
+        }
     }
 
     // stores the local display name
     private string _userName;
+
     public string UserName
     {
         get => _userName;
@@ -156,16 +206,29 @@ public partial class MainWindowViewModel : ViewModelBase
     public string UserNameDraft
     {
         get => _userNameDraft;
-        set => SetProperty(ref _userNameDraft, value);
+        set
+        {
+            if (SetProperty(ref _userNameDraft, value))
+            {
+                _saveUserNameCommand.NotifyCanExecuteChanged();
+
+                if (value.Length > 0)
+                {
+                    ClearUserNameSaved();
+                }
+            }
+        }
     }
 
     // commands used by the window
-    // public ICommand ExitCommand { get; }
-    // unused ^^^
+    private readonly RelayCommand _sendChatMessageCommand;
+    private readonly RelayCommand _saveUserNameCommand;
 
-    public ICommand SendChatMessageCommand { get; }
+    public ICommand ExitCommand { get; }
 
-    public ICommand SaveUserNameCommand { get; }
+    public ICommand SendChatMessageCommand => _sendChatMessageCommand;
+
+    public ICommand SaveUserNameCommand => _saveUserNameCommand;
 
     public ICommand CreateRoomCommand { get; }
 
@@ -174,6 +237,8 @@ public partial class MainWindowViewModel : ViewModelBase
     public ICommand JoinLocalCommand { get; }
 
     public ICommand LeaveRoomCommand { get; }
+
+    public ICommand PlayTrackCommand { get; }
 
     public MainWindowViewModel()
         : this(static () => { })
@@ -191,16 +256,67 @@ public partial class MainWindowViewModel : ViewModelBase
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue);
+        Player.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(PlayerViewModel.HasCurrentTrack))
+            {
+                OnPropertyChanged(nameof(CanSeek));
+            }
+        };
 
-        // ExitCommand = new RelayCommand(exitApp);
-        SendChatMessageCommand = new RelayCommand(SendChatMessage);
-        SaveUserNameCommand = new RelayCommand(SaveUserName);
+        Queue.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasQueueTracks));
+            OnPropertyChanged(nameof(IsQueueEmptyInRoom));
+        };
+
+        ChatMessages.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsChatEmptyInRoom));
+        };
+
+        ExitCommand = new RelayCommand(exitApp);
+        _sendChatMessageCommand = new RelayCommand(SendChatMessage, () => IsUserInRoom && !string.IsNullOrWhiteSpace(ChatDraft));
+        _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
         CreateRoomCommand = new RelayCommand(CreateRoom);
         JoinWithCodeCommand = new RelayCommand(JoinWithCode);
         JoinLocalCommand = new RelayCommand(JoinLocal);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
+        PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
 
         _statusErrorTimer.Tick += (_, _) => ClearStatusError();
+        _copyFeedbackTimer.Tick += (_, _) => ClearCopyFeedback();
+        _userNameSavedTimer.Tick += (_, _) => ClearUserNameSaved();
+    }
+
+    public void ClearStatusError()
+    {
+        _statusErrorTimer.Stop();
+        StatusError = string.Empty;
+    }
+
+    public void SeekBy(double deltaSeconds)
+    {
+        if (CanSeek)
+        {
+            Player.SeekBy(deltaSeconds);
+        }
+    }
+
+    public void NotifyJoinCodeCopied()
+    {
+        IsJoinCodeCopied = true;
+        IsLanAddressCopied = false;
+        _copyFeedbackTimer.Stop();
+        _copyFeedbackTimer.Start();
+    }
+
+    public void NotifyLanAddressCopied()
+    {
+        IsLanAddressCopied = true;
+        IsJoinCodeCopied = false;
+        _copyFeedbackTimer.Stop();
+        _copyFeedbackTimer.Start();
     }
 
     private void ShowStatusError(string message)
@@ -210,10 +326,17 @@ public partial class MainWindowViewModel : ViewModelBase
         _statusErrorTimer.Start();
     }
 
-    private void ClearStatusError()
+    private void ClearCopyFeedback()
     {
-        _statusErrorTimer.Stop();
-        StatusError = string.Empty;
+        _copyFeedbackTimer.Stop();
+        IsJoinCodeCopied = false;
+        IsLanAddressCopied = false;
+    }
+
+    private void ClearUserNameSaved()
+    {
+        _userNameSavedTimer.Stop();
+        IsUserNameSaved = false;
     }
 
     private readonly JsonSettingsService _settingsService;
@@ -255,6 +378,22 @@ public partial class MainWindowViewModel : ViewModelBase
 
         UserName = userName;
         UserNameDraft = string.Empty;
+        IsUserNameSaved = true;
+        _userNameSavedTimer.Stop();
+        _userNameSavedTimer.Start();
+    }
+
+    private void PlayTrack(QueueTrackViewModel? track)
+    {
+        if (track is null || !CanControlPlayback)
+        {
+            return;
+        }
+
+        if (!Player.PlayTrack(track))
+        {
+            ShowStatusError("Track is still downloading.");
+        }
     }
 
     private void CreateRoom()
@@ -298,6 +437,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         ChatMessages.Clear();
+        ChatDraft = string.Empty;
         CurrentRoom = session.Room;
 
         JoinCodeDraft = string.Empty;
@@ -305,6 +445,7 @@ public partial class MainWindowViewModel : ViewModelBase
         NewRoomNameDraft = string.Empty;
         NewRoomPasswordDraft = string.Empty;
         ClearStatusError();
+        ClearCopyFeedback();
 
         AddRoomChatMessage(session.Room.IsHost
             ? $"You created {session.Room.Name}."
@@ -316,12 +457,20 @@ public partial class MainWindowViewModel : ViewModelBase
         Player.Stop();
         Queue.Clear();
         ChatMessages.Clear();
+        ChatDraft = string.Empty;
+        ClearStatusError();
+        ClearCopyFeedback();
         CurrentRoom = null;
     }
 
     // adds the current draft to chat
     private void SendChatMessage()
     {
+        if (!IsUserInRoom)
+        {
+            return;
+        }
+
         var message = ChatDraft.Trim();
 
         if (message.Length == 0)
@@ -329,24 +478,25 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
-        ChatMessages.Add(new ChatMessageViewModel(UserName, message, DateTime.Now.ToShortTimeString()));
+        ChatMessages.Add(new ChatMessageViewModel(UserName, message, DateTime.Now.ToShortTimeString(), isSystem: false));
         ChatDraft = string.Empty;
     }
 
     private void AddRoomChatMessage(string message)
     {
-        ChatMessages.Add(new ChatMessageViewModel(RoomChatSender, message, DateTime.Now.ToShortTimeString()));
+        ChatMessages.Add(new ChatMessageViewModel(RoomChatSender, message, DateTime.Now.ToShortTimeString(), isSystem: true));
     }
 }
 
 public sealed class ChatMessageViewModel : ViewModelBase
 {
     // stores display data for one chat message
-    public ChatMessageViewModel(string senderName, string body, string sentAtText)
+    public ChatMessageViewModel(string senderName, string body, string sentAtText, bool isSystem = false)
     {
         SenderName = senderName;
         Body = body;
         SentAtText = sentAtText;
+        IsSystem = isSystem;
     }
 
     public string SenderName { get; }
@@ -354,4 +504,6 @@ public sealed class ChatMessageViewModel : ViewModelBase
     public string Body { get; }
 
     public string SentAtText { get; }
+
+    public bool IsSystem { get; }
 }

@@ -31,10 +31,14 @@ public sealed class QueueTrackViewModel : ViewModelBase
         {
             if (SetProperty(ref _isReady, value))
             {
+                OnPropertyChanged(nameof(IsDownloading));
                 OnPropertyChanged(nameof(StatusSymbol));
+                OnPropertyChanged(nameof(StatusTooltip));
             }
         }
     }
+
+    public bool IsDownloading => !IsReady;
 
     // true for the track loaded in the player
     private bool _isCurrent;
@@ -47,11 +51,14 @@ public sealed class QueueTrackViewModel : ViewModelBase
             if (SetProperty(ref _isCurrent, value))
             {
                 OnPropertyChanged(nameof(StatusSymbol));
+                OnPropertyChanged(nameof(StatusTooltip));
             }
         }
     }
 
     public string StatusSymbol => IsCurrent ? "▶" : IsReady ? "✓" : "⟳";
+
+    public string StatusTooltip => IsCurrent ? "Now playing" : IsReady ? "Ready" : "Downloading...";
 
     // formats as m:ss, or h:mm:ss for long files
     public static string FormatTime(TimeSpan time) =>

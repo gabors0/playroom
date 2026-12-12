@@ -14,6 +14,10 @@
         <StreamGeometry x:Key="NextRegular">M21 3.75C21 3.33579 20.6642 3 20.25 3C19.8358 3 19.5 3.33579 19.5 3.75V20.25C19.5 20.6642 19.8358 21 20.25 21C20.6642 21 21 20.6642 21 20.25V3.75Z M5.7697 3.52521C4.61175 2.69498 3 3.5226 3 4.94743V19.1704C3 20.5542 4.53019 21.3905 5.69492 20.6434L16.1646 13.927C17.2053 13.2593 17.2443 11.7523 16.2394 11.0318L5.7697 3.52521ZM4.5 4.94743C4.5 4.74388 4.73025 4.62565 4.89567 4.74425L15.3653 12.2508C15.5089 12.3537 15.5033 12.569 15.3547 12.6644L4.88499 19.3808C4.7186 19.4876 4.5 19.3681 4.5 19.1704V4.94743Z</StreamGeometry>
         <StreamGeometry x:Key="PrevRegular">M3 20.25C3 20.6642 3.33579 21 3.75 21C4.16421 21 4.5 20.6642 4.5 20.25L4.5 3.75C4.5 3.33579 4.16422 3 3.75 3C3.33579 3 3 3.33579 3 3.75V20.25Z M18.2303 20.4748C19.3883 21.305 21 20.4774 21 19.0526L21 4.82961C21 3.44582 19.4698 2.60946 18.3051 3.35665L7.8354 10.073C6.79467 10.7407 6.75574 12.2477 7.76062 12.9682L18.2303 20.4748ZM19.5 19.0526C19.5 19.2561 19.2697 19.3743 19.1043 19.2557L8.63465 11.7492C8.4911 11.6463 8.49666 11.431 8.64534 11.3356L19.115 4.61919C19.2814 4.51245 19.5 4.63193 19.5 4.82961L19.5 19.0526Z</StreamGeometry>
         <StreamGeometry x:Key="CheckmarkRegular">M4.03033009,13.4696699 C3.73743687,13.1767767 3.26256313,13.1767767 2.96966991,13.4696699 C2.6767767,13.7625631 2.6767767,14.2374369 2.96966991,14.5303301 L9.96966991,21.5303301 C10.2625631,21.8232233 10.7374369,21.8232233 11.0303301,21.5303301 L25.0303301,7.53033009 C25.3232233,7.23743687 25.3232233,6.76256313 25.0303301,6.46966991 C24.7374369,6.1767767 24.2625631,6.1767767 23.9696699,6.46966991 L10.5,19.9393398 L4.03033009,13.4696699 Z</StreamGeometry>
+        <StreamGeometry x:Key="Speaker2Regular">M12.912 4.307a1.25 1.25 0 0 1 1.588 1.203v12.98a1.25 1.25 0 0 1-2.067.947L7.973 15.5H4.75A2.25 2.25 0 0 1 2.5 13.25v-2.5A2.25 2.25 0 0 1 4.75 8.5h3.223l4.46-3.937a1.25 1.25 0 0 1 .479-.256zM13 6.046l-4.24 3.74a.75.75 0 0 1-.496.188H4.75a.75.75 0 0 0-.75.776v2.5c0 .414.336.75.75.75h3.514a.75.75 0 0 1 .496.187L13 17.954V6.046zM16.53 9.47a.75.75 0 0 1 1.06 0 3.58 3.58 0 0 1 0 5.06.75.75 0 1 1-1.06-1.06 2.08 2.08 0 0 0 0-2.94.75.75 0 0 1 0-1.06zM18.65 7.35a.75.75 0 0 1 1.06 0 6.58 6.58 0 0 1 0 9.3.75.75 0 1 1-1.06-1.06 5.08 5.08 0 0 0 0-7.18.75.75 0 0 1 0-1.06z</StreamGeometry>
+        <StreamGeometry x:Key="Speaker1Regular">M12.912 4.307a1.25 1.25 0 0 1 1.588 1.203v12.98a1.25 1.25 0 0 1-2.067.947L7.973 15.5H4.75A2.25 2.25 0 0 1 2.5 13.25v-2.5A2.25 2.25 0 0 1 4.75 8.5h3.223l4.46-3.937a1.25 1.25 0 0 1 .479-.256zM13 6.046l-4.24 3.74a.75.75 0 0 1-.496.188H4.75a.75.75 0 0 0-.75.776v2.5c0 .414.336.75.75.75h3.514a.75.75 0 0 1 .496.187L13 17.954V6.046zM16.53 9.47a.75.75 0 0 1 1.06 0 3.58 3.58 0 0 1 0 5.06.75.75 0 1 1-1.06-1.06 2.08 2.08 0 0 0 0-2.94.75.75 0 0 1 0-1.06z</StreamGeometry>
+        <StreamGeometry x:Key="SpeakerMuteRegular">M12.912 4.307a1.25 1.25 0 0 1 1.588 1.203v12.98a1.25 1.25 0 0 1-2.067.947L7.973 15.5H4.75A2.25 2.25 0 0 1 2.5 13.25v-2.5A2.25 2.25 0 0 1 4.75 8.5h3.223l4.46-3.937a1.25 1.25 0 0 1 .479-.256zM13 6.046l-4.24 3.74a.75.75 0 0 1-.496.188H4.75a.75.75 0 0 0-.75.776v2.5c0 .414.336.75.75.75h3.514a.75.75 0 0 1 .496.187L13 17.954V6.046zM16.22 9.22a.75.75 0 0 1 1.06 0L19 10.94l1.72-1.72a.75.75 0 1 1 1.06 1.06L20.06 12l1.72 1.72a.75.75 0 1 1-1.06 1.06L19 13.06l-1.72 1.72a.75.75 0 1 1-1.06-1.06L17.94 12l-1.72-1.72a.75.75 0 0 1 0-1.06z</StreamGeometry>
+        <StreamGeometry x:Key="CopyRegular">M5.503 4.627 5.5 6.75v10.504a3.25 3.25 0 0 0 3.25 3.25h8.616a2.25 2.25 0 0 1-2.122 1.5H8.75A4.75 4.75 0 0 1 4 17.254V6.75c0-.98.627-1.815 1.503-2.123ZM17.75 2A2.25 2.25 0 0 1 20 4.25v13a2.25 2.25 0 0 1-2.25 2.25h-9a2.25 2.25 0 0 1-2.25-2.25v-13A2.25 2.25 0 0 1 8.75 2h9Zm0 1.5h-9a.75.75 0 0 0-.75.75v13c0 .414.336.75.75.75h9a.75.75 0 0 0 .75-.75v-13a.75.75 0 0 0-.75-.75Z</StreamGeometry>
 
         </ResourceDictionary>
     </Application.Resources>
@@ -26,6 +30,43 @@
         <semi:SemiTheme Locale="en-US" />
         <Style Selector="Label.muted">
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+        </Style>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+        </Style>
+        <Style Selector="TextBlock.playing">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.downloading">
+            <Setter Property="Opacity" Value="0.55" />
+        </Style>
+        <Style Selector="TextBlock.system">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+            <Setter Property="FontStyle" Value="Italic" />
+        </Style>
+        <Style Selector="SelectableTextBlock.system">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+            <Setter Property="FontStyle" Value="Italic" />
+        </Style>
+        <Style Selector="Border.kbd">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="6 2" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style Selector="TextBlock.kbd">
+            <Setter Property="FontFamily" Value="monospace" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+        </Style>
+        <Style Selector="GridSplitter.divider">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="GridSplitter.divider:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
         </Style>
     </Application.Styles>
 </Application>

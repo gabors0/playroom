@@ -1,20 +1,21 @@
-# Cross-platform synced music app roadmap
+# Cross-platform synced media app roadmap
 
 ## Project goal
 
-Build a **single cross-platform desktop app** where private groups of users can listen to local music files together in sync.
+Build a **single cross-platform desktop app** where private groups of users can listen to music (and later watch videos) together in sync.
+
+The MVP focuses on local audio files and private rooms, while designing the playback, transfer, and sync architecture so it naturally extends to **video**, **direct media URLs**, and **`yt-dlp`-resolved links** without a rewrite.
 
 The app should support:
 
 * Creating private rooms
 * Joining rooms
-* Uploading local audio files
-* Sharing files inside the room
+* Sharing local audio files inside the room (with low-wait progressive playback)
 * Playing, pausing, seeking, and skipping in sync
-* Simple permissions for who can control playback or upload files
+* Simple permissions for who can control playback or add media
 * Easy joining without port forwarding
 
-The app should be developed on both Linux and Windows, likely using **Avalonia UI**.
+The app should be developed on both Linux and Windows using **Avalonia UI**.
 
 ---
 
@@ -46,33 +47,30 @@ When a user creates a room, their app starts the room host logic locally. When a
 
 ## Recommended architecture
 
-The host should not stream live audio like an internet radio server.
+The host should **not** do live real-time audio/video re-encoding (like an internet radio server or Discord screen share).
 
-Instead:
+Instead, use a **unified timestamp-sync + progressive streaming model**:
 
-1. Users upload/select local audio files.
-2. Files are transferred and cached by the other users.
-3. Every user plays the file locally.
-4. The host sends sync commands like play, pause, seek, skip, and queue updates.
-
-This makes syncing much easier and avoids constant live-streaming latency problems.
+1. Every queue item is backed by a `MediaSource` (MVP: shared local file; later: direct HTTP URL or `yt-dlp`-resolved stream URL).
+2. For **shared local files**, clients request random-access byte chunks on demand and expose them to the local media player (`LibVLCSharp`) via a tiny **localhost HTTP Range proxy** (`HTTP 206 Partial Content`), caching chunks to disk as they arrive and prefetching ahead of the playhead.
+3. Playback starts as soon as a small initial buffer is ready—avoiding long wait times for large audio files or future video files—while still playing original, untouched media locally.
+4. For **direct URLs and `yt-dlp` links** (post-MVP), each client streams directly from the remote URL in `LibVLCSharp` without routing media bytes through the host.
+5. In all cases, every client uses the **exact same host-driven sync commands** (play, pause, seek, skip, queue updates) anchored to timestamps.
 
 Recommended model:
 
-* Host owns the room state.
-* Host manages the queue.
-* Host checks permissions.
-* Host sends playback commands.
-* Clients cache audio files.
-* Clients play locally based on host sync messages.
+* Host owns the room state and queue.
+* Host checks permissions and sends playback sync commands.
+* Clients play media locally via `LibVLCSharp` (either from the local chunk-backed HTTP proxy or a direct/resolved URL).
+* Clients cache received file chunks locally and prefetch upcoming queue items in the background.
 
-For MVP, uploaded files should go:
+For MVP, shared local file chunks should go:
 
 ```text
 Uploader → Host → Everyone else
 ```
 
-Later, peer-to-peer file sharing between clients can be added, but it should not be part of the first version.
+Later, peer-to-peer chunk sharing (BitTorrent-style piece sharing between clients) can be added—which will be especially valuable for video—without changing the player or sync architecture.
 
 ---
 
@@ -180,12 +178,12 @@ Features:
 * Display current position
 * Read basic metadata if possible
 
-Use a simple cross-platform playback library first, such as LibVLCSharp, unless sync or packaging issues make another library necessary.
+Use **LibVLCSharp** as the playback engine because it natively handles local files, HTTP `Range` progressive streams (including seeking), direct URLs, and video/subtitles later across both Linux and Windows.
 
 Goal:
 
 ```text
-The app can play local audio files reliably on Linux and Windows.
+The app can play local audio files reliably on Linux and Windows, with a playback layer ready for HTTP streams and video later.
 ```
 
 ---
@@ -216,18 +214,23 @@ Two copies of the same app can act as host and client.
 
 ---
 
-## Phase 4 — file transfer
+## Phase 4 — progressive chunked streaming & cache
 
-Add chunked audio file transfer.
+Add random-access chunked file transfer backed by a local HTTP Range proxy so playback can start after a small buffer instead of waiting for the entire file to download.
 
 Basic protocol messages:
 
-* `TrackOffer`
-* `ChunkRequest`
+* `MediaOffer` (file ID, size, mime/extension, metadata, chunk size)
+* `ChunkRequest` (`fileId`, `offset`, `length` / chunk index)
 * `ChunkData`
-* `TrackReady`
+* `MediaReady` / `BufferState` (client reports when initial buffer is ready or full file is cached)
 
-For MVP, require the full file to download before playback starts.
+How client playback works:
+
+1. Client exposes each remote file at `http://127.0.0.1:<port>/media/{fileId}` supporting `Accept-Ranges: bytes` and `HTTP 206 Partial Content`.
+2. `LibVLCSharp` opens that local URL directly—handling decoding, container headers (e.g., MP4 `moov` atom at end of file), and seeking automatically via byte-range requests.
+3. On a range request, the proxy serves cached chunks immediately or fetches missing chunks over `IRoomTransport`, writing them into the local sparse/chunk cache.
+4. A background prefetcher pulls upcoming chunks sequentially ahead of the playhead and begins prefetching the next item in the queue.
 
 Files should be stored in an app cache, not mixed into the user’s music library.
 
@@ -242,7 +245,7 @@ Possible cache settings:
 Goal:
 
 ```text
-A user can upload a track, and other users can receive and cache it.
+A user can share a track and other users start playing it within seconds via chunked streaming, while caching and prefetching in the background.
 ```
 
 ---
@@ -289,15 +292,15 @@ The app works between two computers on the same network.
 
 Add casual playback sync.
 
-The host should be the authority for playback state.
+The host should be the authority for playback state. Sync commands operate on abstract queue items (`MediaItem`), so the same sync engine works for chunk-streamed local files, direct URLs, `yt-dlp` links, and video.
 
 Host sends commands like:
 
 ```text
-Play track X at position Y, starting at host time T
+Play item X at position Y, starting at host time T
 ```
 
-Clients estimate the host clock and start playback at the right time.
+Clients estimate the host clock, buffer the initial chunks/stream at position `Y`, and start playback at the right time. If a client joins mid-track or seeks to an uncached position, it requests chunks starting from the target byte/time range and catches up to the host clock once buffered.
 
 For casual listening, the sync target does not need to be perfect.
 
@@ -310,7 +313,7 @@ Suggested behavior:
 Goal:
 
 ```text
-Playback feels synced enough for casual listening with friends.
+Playback feels synced enough for casual listening with friends, including mid-track joins and seeks.
 ```
 
 ---
@@ -431,6 +434,17 @@ Friends can install and use the app without development tools.
 
 ---
 
+## Post-MVP expansions (enabled by the same architecture)
+
+Because playback uses `LibVLCSharp` + `MediaSource` + timestamp sync, these additions plug in without rewriting the core:
+
+* **Direct media URLs:** Paste a direct link to an audio or video file; every client streams it directly in `LibVLCSharp` and follows host sync commands.
+* **`yt-dlp` integration:** Resolve supported video/audio links (optionally per-client so each user fetches directly from the origin rather than proxying through the host), then sync playback identically.
+* **Video playback UI:** Add an Avalonia `VideoView` surface for `LibVLCSharp` (plus subtitle/audio track selection) using the exact same chunked HTTP Range proxy for local videos.
+* **P2P chunk sharing:** Let connected peers serve cached chunks to each other (BitTorrent-style swarming) to take upload pressure off the host—especially helpful for higher-bitrate videos.
+
+---
+
 ## Things to avoid in the MVP
 
 Avoid:
@@ -438,9 +452,9 @@ Avoid:
 * Separate host and listener apps
 * Public rooms
 * User accounts
-* Spotify or YouTube support
-* Live audio streaming from the host
-* Full peer-to-peer file mesh
+* Live real-time audio/video transcoding from the host
+* Full peer-to-peer chunk mesh in v1
+* Video UI and `yt-dlp` integration in v1 (keep the abstractions ready, ship audio MVP first)
 * TURN relay as a required feature
 * Mobile apps
 * Advanced DJ-level sync
@@ -452,7 +466,7 @@ Private rooms
 Local files
 One app
 Host-authoritative room
-Cached playback
+Progressive chunked streaming + cache
 Casual sync
 Easy joining
 ```

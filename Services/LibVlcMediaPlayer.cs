@@ -33,6 +33,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private int _volume = 50;
     private bool _isMuted;
     private long? _pendingSeekMs;
+    private long _audioSyncUntilMs;
+    private int _audioSyncRetries;
 
     public LibVlcMediaPlayer()
     {
@@ -40,6 +42,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             EnsureCoreInitialized();
             _libVlc = new LibVLC("--no-metadata-network-access", "--quiet");
+            _libVlc.SetAppId("playroom", "0.1.0", "playroom");
+            _libVlc.SetUserAgent("playroom", "playroom/0.1");
             _mediaPlayer = new MediaPlayer(_libVlc);
 
             _mediaPlayer.TimeChanged += OnTimeChanged;
@@ -49,6 +53,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _mediaPlayer.Stopped += OnStopped;
             _mediaPlayer.EndReached += OnEndReached;
             _mediaPlayer.EncounteredError += OnEncounteredError;
+            _mediaPlayer.VolumeChanged += OnVolumeChanged;
+            _mediaPlayer.Muted += OnMuted;
+            _mediaPlayer.Unmuted += OnUnmuted;
 
             IsAvailable = true;
         }
@@ -165,6 +172,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _pendingSeekMs = startPosition is { TotalMilliseconds: > 0 } s
                 ? (long)s.TotalMilliseconds
                 : null;
+            _audioSyncUntilMs = Environment.TickCount64 + 2000;
+            _audioSyncRetries = 3;
 
             _suppressStopped = true;
             try
@@ -309,11 +318,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         lock (_stateLock)
         {
             _volume = clamped;
-
-            if (!_disposed && _mediaPlayer is not null)
-            {
-                _mediaPlayer.Volume = clamped;
-            }
+            ApplyAudioOutputSettingsLocked();
         }
     }
 
@@ -322,11 +327,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         lock (_stateLock)
         {
             _isMuted = isMuted;
-
-            if (!_disposed && _mediaPlayer is not null)
-            {
-                _mediaPlayer.Mute = isMuted;
-            }
+            ApplyAudioOutputSettingsLocked();
         }
     }
 
@@ -362,6 +363,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             playerToDispose.Stopped -= OnStopped;
             playerToDispose.EndReached -= OnEndReached;
             playerToDispose.EncounteredError -= OnEncounteredError;
+            playerToDispose.VolumeChanged -= OnVolumeChanged;
+            playerToDispose.Muted -= OnMuted;
+            playerToDispose.Unmuted -= OnUnmuted;
 
             try
             {
@@ -495,8 +499,6 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             long? pendingSeek;
-            int volume;
-            bool isMuted;
             long lengthMs = 0;
 
             lock (_stateLock)
@@ -509,13 +511,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 Volatile.Write(ref _isPlaying, true);
                 pendingSeek = _pendingSeekMs;
                 _pendingSeekMs = null;
-                volume = _volume;
-                isMuted = _isMuted;
 
-                // Re-apply audio output settings once playback starts, as some backends
-                // ignore volume/mute changes made while stopped.
-                _mediaPlayer.Volume = volume;
-                _mediaPlayer.Mute = isMuted;
+                // re-apply audio output settings once playback starts, as some backends
+                // ignore volume/mute changes made while stopped
+                ApplyAudioOutputSettingsLocked();
 
                 if (pendingSeek is { } seekMs)
                 {
@@ -607,6 +606,96 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             PlaybackStateChanged?.Invoke(false);
             PlaybackError?.Invoke("Could not play this audio file.");
         });
+    }
+
+    private void OnVolumeChanged(object? sender, MediaPlayerVolumeChangedEventArgs e)
+    {
+        if (e.Volume < 0f)
+        {
+            return;
+        }
+
+        var gen = Volatile.Read(ref _playbackId);
+        var reportedPercent = e.Volume * 100f;
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null)
+                {
+                    return;
+                }
+
+                // os mixers (pipewire/pulseaudio/wasapi) can restore a stale stream volume
+                // shortly after the audio output attaches; re-assert the app's volume once
+                var expectedVolume = _isMuted ? 0 : _volume;
+                if (Environment.TickCount64 <= _audioSyncUntilMs &&
+                    _audioSyncRetries > 0 &&
+                    Math.Abs(reportedPercent - expectedVolume) > 2f)
+                {
+                    _audioSyncRetries--;
+                    ApplyAudioOutputSettingsLocked();
+                }
+            }
+        });
+    }
+
+    private void OnMuted(object? sender, EventArgs e) => HandleMuteReported(reportedMuted: true);
+
+    private void OnUnmuted(object? sender, EventArgs e) => HandleMuteReported(reportedMuted: false);
+
+    private void HandleMuteReported(bool reportedMuted)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null)
+                {
+                    return;
+                }
+
+                if (Environment.TickCount64 <= _audioSyncUntilMs &&
+                    _audioSyncRetries > 0 &&
+                    _isMuted != reportedMuted)
+                {
+                    _audioSyncRetries--;
+                    ApplyAudioOutputSettingsLocked();
+                }
+            }
+        });
+    }
+
+    private void ApplyAudioOutputSettingsLocked()
+    {
+        if (_disposed || _mediaPlayer is null)
+        {
+            return;
+        }
+
+        if (_isMuted)
+        {
+            _mediaPlayer.Mute = true;
+            _mediaPlayer.Volume = 0;
+        }
+        else
+        {
+            _mediaPlayer.Mute = false;
+            _mediaPlayer.Volume = _volume;
+        }
     }
 
     private void DispatchError(string message)

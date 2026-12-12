@@ -24,7 +24,7 @@
             <ListBox ItemsSource="{Binding Queue}"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
-                     Background="{DynamicResource BackgroundMain}">
+                     Background="{DynamicResource SemiColorBackground0}">
 
                 <ListBox.Styles>
                     <Style Selector="ListBoxItem">
@@ -102,7 +102,7 @@
                             MinHeight="34" />
 
                     <Border Height="1"
-                            Background="{DynamicResource Border}"
+                            Background="{DynamicResource SemiColorBorder}"
                             Margin="0 8" />
 
                     <TextBlock Text="Local network"
@@ -117,7 +117,7 @@
                 <Border Grid.Row="1"
                         Grid.Column="1"
                         Width="1"
-                        Background="{DynamicResource Border}" />
+                        Background="{DynamicResource SemiColorBorder}" />
 
                 <StackPanel Grid.Row="1"
                             Grid.Column="2"
@@ -150,7 +150,7 @@
                 </Label>
                 <Border
                     Height="1"
-                    Background="{DynamicResource Border}">
+                    Background="{DynamicResource SemiColorBorder}">
                 </Border>
                 <!-- general -> username -->
                 <StackPanel
@@ -181,12 +181,12 @@
         <!-- chat ui -->
         <DataTemplate x:Key="ChatView" x:DataType="vm:MainWindowViewModel">
             <Grid RowDefinitions="*,Auto"
-                  Background="{DynamicResource BackgroundMain}">
+                  Background="{DynamicResource SemiColorBackground0}">
                 <ListBox Grid.Row="0"
                          ItemsSource="{Binding ChatMessages}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
-                         Background="{DynamicResource BackgroundMain}">
+                         Background="{DynamicResource SemiColorBackground0}">
                     <ListBox.Styles>
                         <Style Selector="ListBoxItem">
                             <Setter Property="Padding" Value="8 5" />
@@ -219,9 +219,9 @@
                 </ListBox>
 
                 <Border Grid.Row="1"
-                        BorderBrush="{DynamicResource Border}"
+                        BorderBrush="{DynamicResource SemiColorBorder}"
                         BorderThickness="0 1 0 0"
-                        Background="{DynamicResource BackgroundAlt}">
+                        Background="{DynamicResource SemiColorFill0}">
                     <Grid ColumnDefinitions="*,Auto"
                           ColumnSpacing="8"
                           Margin="8">
@@ -262,7 +262,7 @@
 
             <Border Grid.Column="1"
                     Width="1"
-                    Background="{DynamicResource Border}" />
+                    Background="{DynamicResource SemiColorBorder}" />
 
             <GridSplitter Grid.Column="1"
                           Width="7"
@@ -312,14 +312,14 @@
         </TabControl>
         <!-- playback controls -->
         <Border Grid.Row="2"
-                BorderBrush="{DynamicResource Border}"
+                BorderBrush="{DynamicResource SemiColorBorder}"
                 BorderThickness="0 1 0 1">
             <Grid ColumnDefinitions="Auto,Auto,*,Auto"
-                  Background="{DynamicResource BackgroundAlt}">
+                  Background="{DynamicResource SemiColorFill0}">
 
                 <!-- btns -->
                 <Border Grid.Column="0"
-                        BorderBrush="{DynamicResource Border}"
+                        BorderBrush="{DynamicResource SemiColorBorder}"
                         BorderThickness="0 0 1 0">
                     <StackPanel Orientation="Horizontal"
                                 VerticalAlignment="Center"
@@ -352,7 +352,7 @@
 
                 <!-- volume -->
                 <Border Grid.Column="3"
-                        BorderBrush="{DynamicResource Border}"
+                        BorderBrush="{DynamicResource SemiColorBorder}"
                         BorderThickness="1 0 0 0">
                     <TextBlock Text="50%"
                                VerticalAlignment="Center"
@@ -362,7 +362,7 @@
         </Border>
 
         <!-- statusbar -->
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Background="{DynamicResource BackgroundAlt}">
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Background="{DynamicResource SemiColorFill0}">
             <Label Content="Disconnected" VerticalAlignment="Center" />
         </StackPanel>
     </Grid>

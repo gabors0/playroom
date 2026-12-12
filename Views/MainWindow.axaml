@@ -21,58 +21,68 @@
     <!-- queue listbox template -->
     <Window.Resources>
         <DataTemplate x:Key="QueueView" x:DataType="vm:MainWindowViewModel">
-            <ListBox ItemsSource="{Binding Queue}"
-                     ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto"
-                     Background="{DynamicResource SemiColorBackground0}">
+            <Panel Background="{DynamicResource SemiColorBackground0}">
+                <TextBlock Text="Join or create a room to see its queue."
+                           IsVisible="{Binding !IsUserInRoom}"
+                           Opacity="0.6"
+                           TextWrapping="Wrap"
+                           TextAlignment="Center"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="20" />
+                <ListBox ItemsSource="{Binding Queue}"
+                         IsVisible="{Binding IsUserInRoom}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         Background="{DynamicResource SemiColorBackground0}">
 
-                <ListBox.Styles>
-                    <Style Selector="ListBoxItem">
-                        <Setter Property="MinHeight" Value="0" />
-                        <Setter Property="Padding" Value="4 1" />
-                    </Style>
-                </ListBox.Styles>
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="Padding" Value="4 1" />
+                        </Style>
+                    </ListBox.Styles>
 
-                <ListBox.ItemTemplate>
-                    <DataTemplate x:DataType="vm:QueueTrackViewModel">
-                        <Grid ColumnDefinitions="20,*,120,44"
-                              ColumnSpacing="8"
-                              MinWidth="560"
-                              Height="22"
-                              VerticalAlignment="Center">
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding StatusSymbol}"
-                                       FontSize="12"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding Title}"
-                                       FontSize="12"
-                                       TextWrapping="NoWrap"
-                                       TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2"
-                                       Text="{Binding AddedBy}"
-                                       FontSize="12"
-                                       Opacity="0.7"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="3"
-                                       Text="{Binding DurationText}"
-                                       FontSize="12"
-                                       Opacity="0.7"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center" />
-                        </Grid>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:QueueTrackViewModel">
+                            <Grid ColumnDefinitions="20,*,120,44"
+                                  ColumnSpacing="8"
+                                  MinWidth="560"
+                                  Height="22"
+                                  VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding StatusSymbol}"
+                                           FontSize="12"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding Title}"
+                                           FontSize="12"
+                                           TextWrapping="NoWrap"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2"
+                                           Text="{Binding AddedBy}"
+                                           FontSize="12"
+                                           Opacity="0.7"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="3"
+                                           Text="{Binding DurationText}"
+                                           FontSize="12"
+                                           Opacity="0.7"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Panel>
         </DataTemplate>
 
         <!-- user not in room -->
         <DataTemplate x:Key="RoomJoinView" x:DataType="vm:MainWindowViewModel">
-            <Grid IsVisible="{Binding !IsUserInRoom}"
-                  Margin="20"
-                  RowDefinitions="Auto,*"
+            <Grid Margin="20"
+                  RowDefinitions="Auto,Auto,*"
                   ColumnDefinitions="*,1,*"
                   ColumnSpacing="16">
                 <TextBlock Grid.Row="0"
@@ -84,7 +94,17 @@
                            FontWeight="SemiBold"
                            Margin="0 0 0 20" />
 
-                <StackPanel Grid.Row="1"
+                <TextBlock Grid.Row="1"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="3"
+                           Text="{Binding RoomFormError}"
+                           IsVisible="{Binding HasRoomFormError}"
+                           Foreground="{DynamicResource SemiColorDanger}"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center"
+                           Margin="0 0 0 12" />
+
+                <StackPanel Grid.Row="2"
                             Grid.Column="0"
                             VerticalAlignment="Center"
                             Spacing="8">
@@ -95,8 +115,16 @@
 
                     <TextBlock Text="Room code"
                                FontWeight="SemiBold" />
-                    <TextBox MinHeight="34" />
+                    <TextBox Text="{Binding JoinCodeDraft, Mode=TwoWay}"
+                             PlaceholderText="J7K2-MP9"
+                             MinHeight="34">
+                        <TextBox.KeyBindings>
+                            <KeyBinding Gesture="Enter"
+                                        Command="{Binding JoinWithCodeCommand}" />
+                        </TextBox.KeyBindings>
+                    </TextBox>
                     <Button Content="Join with code"
+                            Command="{Binding JoinWithCodeCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Center"
                             MinHeight="34" />
@@ -107,36 +135,150 @@
 
                     <TextBlock Text="Local network"
                                FontWeight="SemiBold" />
-                    <TextBox MinHeight="34" />
+                    <TextBox Text="{Binding LanAddressDraft, Mode=TwoWay}"
+                             PlaceholderText="192.168.1.24:48392"
+                             MinHeight="34">
+                        <TextBox.KeyBindings>
+                            <KeyBinding Gesture="Enter"
+                                        Command="{Binding JoinLocalCommand}" />
+                        </TextBox.KeyBindings>
+                    </TextBox>
                     <Button Content="Join local room"
+                            Command="{Binding JoinLocalCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Center"
                             MinHeight="34" />
                 </StackPanel>
 
-                <Border Grid.Row="1"
+                <Border Grid.Row="2"
                         Grid.Column="1"
                         Width="1"
                         Background="{DynamicResource SemiColorBorder}" />
 
-                <StackPanel Grid.Row="1"
+                <StackPanel Grid.Row="2"
                             Grid.Column="2"
                             VerticalAlignment="Center"
                             Spacing="8">
                     <TextBlock Text="Create a room"
                                FontSize="20"
                                FontWeight="SemiBold" />
-                    <TextBox PlaceholderText="Room name (optional)"
+                    <TextBox Text="{Binding NewRoomNameDraft, Mode=TwoWay}"
+                             PlaceholderText="Room name (optional)"
                              MinHeight="34" />
-                    <TextBox PlaceholderText="Password (optional)"
+                    <TextBox Text="{Binding NewRoomPasswordDraft, Mode=TwoWay}"
+                             PlaceholderText="Password (optional)"
                              PasswordChar="•"
                              MinHeight="34" />
                     <Button Content="Create room"
+                            Command="{Binding CreateRoomCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Center"
                             MinHeight="34" />
                 </StackPanel>
             </Grid>
+        </DataTemplate>
+
+        <!-- user in room: invite details and member list -->
+        <DataTemplate x:Key="RoomView" x:DataType="vm:MainWindowViewModel">
+            <Grid Margin="16"
+                  RowDefinitions="Auto,Auto,Auto,Auto,*,Auto"
+                  RowSpacing="4">
+                <TextBlock Grid.Row="0"
+                           Text="{Binding CurrentRoom.Name}"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Row="1"
+                           Text="{Binding CurrentRoom.ConnectionSummary}"
+                           Opacity="0.7"
+                           Margin="0 0 0 8" />
+
+                <!-- invite details -->
+                <Border Grid.Row="2"
+                        BorderBrush="{DynamicResource SemiColorBorder}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="12 8"
+                        Background="{DynamicResource SemiColorFill0}">
+                    <Grid ColumnDefinitions="Auto,*"
+                          RowDefinitions="Auto,Auto,Auto"
+                          ColumnSpacing="16"
+                          RowSpacing="4">
+                        <Label Grid.Row="0" Grid.Column="0"
+                               Content="Room code"
+                               Classes="muted"
+                               Padding="0" />
+                        <SelectableTextBlock Grid.Row="0" Grid.Column="1"
+                                             Text="{Binding CurrentRoom.JoinCodeText}"
+                                             FontFamily="monospace"
+                                             FontWeight="SemiBold" />
+                        <Label Grid.Row="1" Grid.Column="0"
+                               Content="Local address"
+                               Classes="muted"
+                               Padding="0" />
+                        <SelectableTextBlock Grid.Row="1" Grid.Column="1"
+                                             Text="{Binding CurrentRoom.LanAddressText}"
+                                             FontFamily="monospace" />
+                        <Label Grid.Row="2" Grid.Column="0"
+                               Content="Password"
+                               Classes="muted"
+                               Padding="0" />
+                        <TextBlock Grid.Row="2" Grid.Column="1"
+                                   Text="{Binding CurrentRoom.PasswordText}" />
+                    </Grid>
+                </Border>
+
+                <!-- members -->
+                <TextBlock Grid.Row="3"
+                           Text="{Binding CurrentRoom.MemberCountText}"
+                           FontWeight="SemiBold"
+                           Margin="0 12 0 4" />
+                <ListBox Grid.Row="4"
+                         ItemsSource="{Binding CurrentRoom.Members}"
+                         Background="{DynamicResource SemiColorBackground0}"
+                         BorderBrush="{DynamicResource SemiColorBorder}"
+                         BorderThickness="1">
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="Padding" Value="8 4" />
+                        </Style>
+                    </ListBox.Styles>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RoomMemberViewModel">
+                            <Grid ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="8">
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding DisplayName}"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding RoleText}"
+                                           Opacity="0.7"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <Button Grid.Row="5"
+                        Content="Leave room"
+                        Command="{Binding LeaveRoomCommand}"
+                        HorizontalAlignment="Right"
+                        Margin="0 8 0 0" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- room tab: join screen or current room -->
+        <DataTemplate x:Key="RoomTabView" x:DataType="vm:MainWindowViewModel">
+            <Panel>
+                <ContentControl Content="{Binding}"
+                                ContentTemplate="{StaticResource RoomJoinView}"
+                                IsVisible="{Binding !IsUserInRoom}" />
+                <ContentControl Content="{Binding}"
+                                ContentTemplate="{StaticResource RoomView}"
+                                IsVisible="{Binding IsUserInRoom}" />
+            </Panel>
         </DataTemplate>
 
         <DataTemplate x:Key="SettingsView" x:DataType="vm:MainWindowViewModel">
@@ -276,7 +418,7 @@
             <TabControl Grid.Column="2">
                 <TabItem Header="Room">
                     <ContentControl Content="{Binding}"
-                                    ContentTemplate="{StaticResource RoomJoinView}" />
+                                    ContentTemplate="{StaticResource RoomTabView}" />
                 </TabItem>
                 <TabItem Header="Settings">
                     <ContentControl Content="{Binding}"
@@ -299,7 +441,7 @@
             </TabItem>
             <TabItem Header="Room">
                 <ContentControl Content="{Binding}"
-                                ContentTemplate="{StaticResource RoomJoinView}" />
+                                ContentTemplate="{StaticResource RoomTabView}" />
             </TabItem>
             <TabItem Header="Settings">
                 <ContentControl Content="{Binding}"
@@ -324,14 +466,26 @@
                     <StackPanel Orientation="Horizontal"
                                 VerticalAlignment="Center"
                                 Margin="0 0 8 0"
-                                Spacing="4">
-                        <Button Margin="8 0 0 0" ToolTip.Tip="Previous">
+                                Spacing="4"
+                                IsEnabled="{Binding CanControlPlayback}">
+                        <Button Margin="8 0 0 0"
+                                ToolTip.Tip="Previous"
+                                Command="{Binding Player.PreviousCommand}">
                             <PathIcon Width="18" Height="18" Data="{StaticResource PrevRegular}" />
                         </Button>
-                        <Button ToolTip.Tip="Play/Pause">
-                            <PathIcon Width="18" Height="18" Data="{StaticResource PlayRegular}" />
+                        <Button ToolTip.Tip="Play/Pause"
+                                Command="{Binding Player.PlayPauseCommand}">
+                            <Panel>
+                                <PathIcon Width="18" Height="18"
+                                          Data="{StaticResource PlayRegular}"
+                                          IsVisible="{Binding !Player.IsPlaying}" />
+                                <PathIcon Width="18" Height="18"
+                                          Data="{StaticResource PauseRegular}"
+                                          IsVisible="{Binding Player.IsPlaying}" />
+                            </Panel>
                         </Button>
-                        <Button ToolTip.Tip="Next">
+                        <Button ToolTip.Tip="Next"
+                                Command="{Binding Player.NextCommand}">
                             <PathIcon Width="18" Height="18" Data="{StaticResource NextRegular}" />
                         </Button>
                     </StackPanel>
@@ -339,7 +493,8 @@
 
                 <!-- track timestamp -->
                 <TextBlock Grid.Column="1"
-                           Text="0:00/0:00"
+                           Text="{Binding Player.TimeText}"
+                           FontFeatures="tnum"
                            VerticalAlignment="Center"
                            Margin="8 0 0 0" />
 
@@ -348,22 +503,47 @@
                         Orientation="Horizontal"
                         VerticalAlignment="Center"
                         Margin="8 0"
-                        Value="30" />
+                        Minimum="0"
+                        Maximum="{Binding Player.SeekMaximum}"
+                        Value="{Binding Player.Position, Mode=TwoWay}"
+                        IsEnabled="{Binding CanControlPlayback}"
+                        ToolTip.Tip="{Binding Player.NowPlayingText}" />
 
                 <!-- volume -->
                 <Border Grid.Column="3"
                         BorderBrush="{DynamicResource SemiColorBorder}"
                         BorderThickness="1 0 0 0">
-                    <TextBlock Text="50%"
-                               VerticalAlignment="Center"
-                               Margin="8 0" />
+                    <StackPanel Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="8 0"
+                                Spacing="6">
+                        <Slider Width="80"
+                                Minimum="0"
+                                Maximum="100"
+                                Value="{Binding Player.Volume, Mode=TwoWay}"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="Volume" />
+                        <TextBlock Text="{Binding Player.VolumeText}"
+                                   MinWidth="36"
+                                   TextAlignment="Right"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
                 </Border>
             </Grid>
         </Border>
 
         <!-- statusbar -->
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Background="{DynamicResource SemiColorFill0}">
-            <Label Content="Disconnected" VerticalAlignment="Center" />
-        </StackPanel>
+        <Grid Grid.Row="3"
+              ColumnDefinitions="*,Auto"
+              Background="{DynamicResource SemiColorFill0}">
+            <Label Grid.Column="0"
+                   Content="{Binding StatusText}"
+                   VerticalAlignment="Center" />
+            <Label Grid.Column="1"
+                   Content="{Binding Player.NowPlayingText}"
+                   Classes="muted"
+                   MaxWidth="320"
+                   VerticalAlignment="Center" />
+        </Grid>
     </Grid>
 </Window>

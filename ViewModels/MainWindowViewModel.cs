@@ -11,15 +11,17 @@ namespace playroom.ViewModels;
 
 public partial class MainWindowViewModel : ViewModelBase
 {
-    // tracks queued songs
-    public ObservableCollection<QueueTrackViewModel> Queue { get; } = new()
-    {
-        new QueueTrackViewModel("✓", "song1.flac", "user1", "2:37"),
-        new QueueTrackViewModel("⟳", "very_long_filename_until_metadata_is_implemented_and_this_should_scroll_or_trim.mp3", "user2", "5:18"),
-    };
+    // sender name used for room events shown in chat
+    private const string RoomChatSender = "room";
+
+    // tracks queued songs in the current room
+    public ObservableCollection<QueueTrackViewModel> Queue { get; } = new();
 
     // holds messages shown in chat
     public ObservableCollection<ChatMessageViewModel> ChatMessages { get; } = new();
+
+    // simulated playback over the queue
+    public PlayerViewModel Player { get; }
 
     // stores and applies the selected theme
     private ThemePreference _themePreference;
@@ -36,20 +38,86 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         }
     }
-    
+
     // provides each theme choice to the combo box
     public ThemePreference[] ThemePreferences { get; } =
         Enum.GetValues<ThemePreference>();
 
-    // controls the room join screen
-    private bool _isUserInRoom = false;
+    // the room this app is in, or null on the join screen
+    private RoomViewModel? _currentRoom;
 
-    public bool IsUserInRoom
+    public RoomViewModel? CurrentRoom
     {
-        get => _isUserInRoom;
-        set => SetProperty(ref _isUserInRoom, value);
+        get => _currentRoom;
+        private set
+        {
+            if (SetProperty(ref _currentRoom, value))
+            {
+                OnPropertyChanged(nameof(IsUserInRoom));
+                OnPropertyChanged(nameof(CanControlPlayback));
+                OnPropertyChanged(nameof(StatusText));
+            }
+        }
     }
-    
+
+    // controls the room join screen
+    public bool IsUserInRoom => CurrentRoom is not null;
+
+    // only owners and djs get working player controls
+    public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;
+
+    public string StatusText => CurrentRoom?.StatusText ?? "Disconnected";
+
+    // join and create form fields
+    private string _joinCodeDraft = string.Empty;
+
+    public string JoinCodeDraft
+    {
+        get => _joinCodeDraft;
+        set => SetProperty(ref _joinCodeDraft, value);
+    }
+
+    private string _lanAddressDraft = string.Empty;
+
+    public string LanAddressDraft
+    {
+        get => _lanAddressDraft;
+        set => SetProperty(ref _lanAddressDraft, value);
+    }
+
+    private string _newRoomNameDraft = string.Empty;
+
+    public string NewRoomNameDraft
+    {
+        get => _newRoomNameDraft;
+        set => SetProperty(ref _newRoomNameDraft, value);
+    }
+
+    private string _newRoomPasswordDraft = string.Empty;
+
+    public string NewRoomPasswordDraft
+    {
+        get => _newRoomPasswordDraft;
+        set => SetProperty(ref _newRoomPasswordDraft, value);
+    }
+
+    // shown under the welcome title when joining fails
+    private string _roomFormError = string.Empty;
+
+    public string RoomFormError
+    {
+        get => _roomFormError;
+        private set
+        {
+            if (SetProperty(ref _roomFormError, value))
+            {
+                OnPropertyChanged(nameof(HasRoomFormError));
+            }
+        }
+    }
+
+    public bool HasRoomFormError => RoomFormError.Length > 0;
+
     // holds the message currently being typed
     private string _chatDraft = string.Empty;
     public string ChatDraft
@@ -70,6 +138,11 @@ public partial class MainWindowViewModel : ViewModelBase
             if (SetProperty(ref _userName, trimmedName))
             {
                 SaveSettings(_settings with { UserName = trimmedName });
+
+                if (CurrentRoom?.LocalMember is { } localMember)
+                {
+                    localMember.Name = trimmedName;
+                }
             }
         }
     }
@@ -91,6 +164,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public ICommand SaveUserNameCommand { get; }
 
+    public ICommand CreateRoomCommand { get; }
+
+    public ICommand JoinWithCodeCommand { get; }
+
+    public ICommand JoinLocalCommand { get; }
+
+    public ICommand LeaveRoomCommand { get; }
+
     public MainWindowViewModel()
         : this(static () => { })
     {
@@ -106,12 +187,19 @@ public partial class MainWindowViewModel : ViewModelBase
         _themePreference = _settings.Theme;
         ApplyTheme(_themePreference);
 
+        Player = new PlayerViewModel(Queue);
+
         // ExitCommand = new RelayCommand(exitApp);
         SendChatMessageCommand = new RelayCommand(SendChatMessage);
         SaveUserNameCommand = new RelayCommand(SaveUserName);
+        CreateRoomCommand = new RelayCommand(CreateRoom);
+        JoinWithCodeCommand = new RelayCommand(JoinWithCode);
+        JoinLocalCommand = new RelayCommand(JoinLocal);
+        LeaveRoomCommand = new RelayCommand(LeaveRoom);
     }
 
     private readonly JsonSettingsService _settingsService;
+    private readonly FakeRoomService _roomService = new();
     private AppSettings _settings = new();
 
     // saves all local settings in one file
@@ -151,6 +239,68 @@ public partial class MainWindowViewModel : ViewModelBase
         UserNameDraft = string.Empty;
     }
 
+    private void CreateRoom()
+    {
+        EnterRoom(_roomService.CreateRoom(UserName, NewRoomNameDraft, NewRoomPasswordDraft));
+    }
+
+    private void JoinWithCode()
+    {
+        if (_roomService.TryJoinWithCode(UserName, JoinCodeDraft, out var session, out var error))
+        {
+            EnterRoom(session!);
+        }
+        else
+        {
+            RoomFormError = error;
+        }
+    }
+
+    private void JoinLocal()
+    {
+        if (_roomService.TryJoinLocal(UserName, LanAddressDraft, out var session, out var error))
+        {
+            EnterRoom(session!);
+        }
+        else
+        {
+            RoomFormError = error;
+        }
+    }
+
+    // swaps in the new room's state and clears the forms
+    private void EnterRoom(RoomSession session)
+    {
+        Player.Stop();
+        Queue.Clear();
+
+        foreach (var track in session.Queue)
+        {
+            Queue.Add(track);
+        }
+
+        ChatMessages.Clear();
+        CurrentRoom = session.Room;
+
+        JoinCodeDraft = string.Empty;
+        LanAddressDraft = string.Empty;
+        NewRoomNameDraft = string.Empty;
+        NewRoomPasswordDraft = string.Empty;
+        RoomFormError = string.Empty;
+
+        AddRoomChatMessage(session.Room.IsHost
+            ? $"You created {session.Room.Name}."
+            : $"You joined {session.Room.Name}.");
+    }
+
+    private void LeaveRoom()
+    {
+        Player.Stop();
+        Queue.Clear();
+        ChatMessages.Clear();
+        CurrentRoom = null;
+    }
+
     // adds the current draft to chat
     private void SendChatMessage()
     {
@@ -164,26 +314,11 @@ public partial class MainWindowViewModel : ViewModelBase
         ChatMessages.Add(new ChatMessageViewModel(UserName, message, DateTime.Now.ToShortTimeString()));
         ChatDraft = string.Empty;
     }
-}
 
-public sealed class QueueTrackViewModel : ViewModelBase
-{
-    // stores display data for one queued song
-    public QueueTrackViewModel(string statusSymbol, string title, string addedBy, string durationText)
+    private void AddRoomChatMessage(string message)
     {
-        StatusSymbol = statusSymbol;
-        Title = title;
-        AddedBy = addedBy;
-        DurationText = durationText;
+        ChatMessages.Add(new ChatMessageViewModel(RoomChatSender, message, DateTime.Now.ToShortTimeString()));
     }
-
-    public string StatusSymbol { get; }
-
-    public string Title { get; }
-
-    public string AddedBy { get; }
-
-    public string DurationText { get; }
 }
 
 public sealed class ChatMessageViewModel : ViewModelBase

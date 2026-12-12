@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using playroom.Models;
 using playroom.Services;
@@ -101,22 +102,24 @@ public partial class MainWindowViewModel : ViewModelBase
         set => SetProperty(ref _newRoomPasswordDraft, value);
     }
 
-    // shown under the welcome title when joining fails
-    private string _roomFormError = string.Empty;
+    // shown in the status bar when an action fails, cleared after a few seconds
+    private static readonly TimeSpan StatusErrorDuration = TimeSpan.FromSeconds(6);
+    private readonly DispatcherTimer _statusErrorTimer = new() { Interval = StatusErrorDuration };
+    private string _statusError = string.Empty;
 
-    public string RoomFormError
+    public string StatusError
     {
-        get => _roomFormError;
+        get => _statusError;
         private set
         {
-            if (SetProperty(ref _roomFormError, value))
+            if (SetProperty(ref _statusError, value))
             {
-                OnPropertyChanged(nameof(HasRoomFormError));
+                OnPropertyChanged(nameof(HasStatusError));
             }
         }
     }
 
-    public bool HasRoomFormError => RoomFormError.Length > 0;
+    public bool HasStatusError => StatusError.Length > 0;
 
     // holds the message currently being typed
     private string _chatDraft = string.Empty;
@@ -196,6 +199,21 @@ public partial class MainWindowViewModel : ViewModelBase
         JoinWithCodeCommand = new RelayCommand(JoinWithCode);
         JoinLocalCommand = new RelayCommand(JoinLocal);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
+
+        _statusErrorTimer.Tick += (_, _) => ClearStatusError();
+    }
+
+    private void ShowStatusError(string message)
+    {
+        StatusError = message;
+        _statusErrorTimer.Stop();
+        _statusErrorTimer.Start();
+    }
+
+    private void ClearStatusError()
+    {
+        _statusErrorTimer.Stop();
+        StatusError = string.Empty;
     }
 
     private readonly JsonSettingsService _settingsService;
@@ -252,7 +270,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         else
         {
-            RoomFormError = error;
+            ShowStatusError(error);
         }
     }
 
@@ -264,7 +282,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         else
         {
-            RoomFormError = error;
+            ShowStatusError(error);
         }
     }
 
@@ -286,7 +304,7 @@ public partial class MainWindowViewModel : ViewModelBase
         LanAddressDraft = string.Empty;
         NewRoomNameDraft = string.Empty;
         NewRoomPasswordDraft = string.Empty;
-        RoomFormError = string.Empty;
+        ClearStatusError();
 
         AddRoomChatMessage(session.Room.IsHost
             ? $"You created {session.Room.Name}."

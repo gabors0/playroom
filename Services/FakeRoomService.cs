@@ -40,7 +40,7 @@ public sealed class FakeRoomService
         room.AddMember(new RoomMemberViewModel("mira", RoomRole.DJ, isLocal: false));
         room.AddMember(new RoomMemberViewModel("toby", RoomRole.Listener, isLocal: false));
 
-        return new RoomSession(room, CreateDemoQueue(userName, "mira"));
+        return new RoomSession(room, []);
     }
 
     public bool TryJoinWithCode(string userName, string input, out RoomSession? session, out string error)
@@ -61,7 +61,7 @@ public sealed class FakeRoomService
             hasPassword: false);
 
         AddJoinedMembers(room, userName);
-        session = new RoomSession(room, CreateDemoQueue("sam", userName));
+        session = new RoomSession(room, []);
         error = string.Empty;
         return true;
     }
@@ -84,7 +84,7 @@ public sealed class FakeRoomService
             hasPassword: false);
 
         AddJoinedMembers(room, userName);
-        session = new RoomSession(room, CreateDemoQueue("sam", userName));
+        session = new RoomSession(room, []);
         error = string.Empty;
         return true;
     }
@@ -145,15 +145,6 @@ public sealed class FakeRoomService
         room.AddMember(new RoomMemberViewModel("mira", RoomRole.Listener, isLocal: false));
         room.AddMember(new RoomMemberViewModel(userName, RoomRole.DJ, isLocal: true));
     }
-
-    private static List<QueueTrackViewModel> CreateDemoQueue(string firstUploader, string secondUploader) =>
-    [
-        new("song1.flac", firstUploader, TimeSpan.FromSeconds(157), isReady: true),
-        new("late night drive.mp3", secondUploader, TimeSpan.FromSeconds(204), isReady: true),
-        new("very_long_filename_until_metadata_is_implemented_and_this_should_scroll_or_trim.mp3",
-            secondUploader, TimeSpan.FromSeconds(318), isReady: false),
-        new("closing track.ogg", firstUploader, TimeSpan.FromSeconds(252), isReady: true),
-    ];
 
     private static string CreateCode()
     {

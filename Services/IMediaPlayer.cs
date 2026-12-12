@@ -1,0 +1,45 @@
+using System;
+using playroom.Models;
+
+namespace playroom.Services;
+
+/// <summary>
+/// Abstraction over the local audio/media engine so ViewModels stay independent of LibVLCSharp
+/// and work safely in the Avalonia designer and tests.
+/// </summary>
+public interface IMediaPlayer : IDisposable
+{
+    bool IsAvailable { get; }
+
+    string? UnavailableReason { get; }
+
+    bool IsPlaying { get; }
+
+    TimeSpan Position { get; }
+
+    TimeSpan Duration { get; }
+
+    event Action<TimeSpan>? PositionChanged;
+
+    event Action<TimeSpan>? DurationChanged;
+
+    event Action<bool>? PlaybackStateChanged;
+
+    event Action? MediaEnded;
+
+    event Action<string>? PlaybackError;
+
+    bool Play(MediaSource source, TimeSpan? startPosition = null);
+
+    void Pause();
+
+    void Resume();
+
+    void Stop();
+
+    void Seek(TimeSpan position);
+
+    void SetVolume(int volume);
+
+    void SetMute(bool isMuted);
+}

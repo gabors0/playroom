@@ -1,15 +1,19 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using playroom.Services;
 using playroom.ViewModels;
 
 namespace playroom.Views;
@@ -233,12 +237,92 @@ public partial class MainWindow : Window
 
     private void OnQueueKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter &&
-            _viewModel is not null &&
-            sender is ListBox { SelectedItem: QueueTrackViewModel track })
+        if (_viewModel is null || sender is not ListBox { SelectedItem: QueueTrackViewModel track })
+        {
+            return;
+        }
+
+        if (e.Key == Key.Enter)
         {
             _viewModel.PlayTrackCommand.Execute(track);
             e.Handled = true;
+            return;
+        }
+
+        if (e.Key is Key.Delete or Key.Back && _viewModel.CanEditQueue)
+        {
+            _viewModel.RemoveTrackCommand.Execute(track);
+            e.Handled = true;
+        }
+    }
+
+    private void OnQueueItemPlayClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel.PlayTrackCommand.Execute(track);
+        }
+    }
+
+    private void OnQueueItemRemoveClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel.RemoveTrackCommand.Execute(track);
+        }
+    }
+
+    private async void OnAddFilesClick(object? sender, RoutedEventArgs e)
+    {
+        await PickAndAddAudioFilesAsync();
+    }
+
+    private async Task PickAndAddAudioFilesAsync()
+    {
+        if (_viewModel is not { IsUserInRoom: true, CanAddMedia: true })
+        {
+            return;
+        }
+
+        var storageProvider = TopLevel.GetTopLevel(this)?.StorageProvider;
+
+        if (storageProvider is null || !storageProvider.CanOpen)
+        {
+            return;
+        }
+
+        var audioFileType = new FilePickerFileType("Audio files")
+        {
+            Patterns = AudioMetadataReader.SupportedExtensions.Select(ext => $"*{ext}").ToArray(),
+        };
+
+        var files = await storageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Add audio files",
+            AllowMultiple = true,
+            FileTypeFilter = [audioFileType, FilePickerFileTypes.All],
+        });
+
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        var paths = new List<string>(files.Count);
+
+        foreach (var file in files)
+        {
+            var localPath = file.TryGetLocalPath();
+
+            if (!string.IsNullOrEmpty(localPath))
+            {
+                paths.Add(localPath);
+            }
+        }
+
+        if (paths.Count > 0)
+        {
+            await _viewModel.AddLocalFilesAsync(paths);
         }
     }
 
@@ -389,6 +473,15 @@ public partial class MainWindow : Window
                     case Key.Q:
                         _viewModel.ExitCommand.Execute(null);
                         e.Handled = true;
+                        return;
+
+                    case Key.O:
+                        if (_viewModel.IsUserInRoom && _viewModel.CanAddMedia)
+                        {
+                            _ = PickAndAddAudioFilesAsync();
+                            e.Handled = true;
+                        }
+
                         return;
 
                     case Key.D1:

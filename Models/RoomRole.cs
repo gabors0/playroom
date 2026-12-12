@@ -26,4 +26,12 @@ public static class RoomRoleExtensions
     // owner and dj can play, pause, seek and skip
     public static bool CanControlPlayback(this RoomRole role) =>
         role is RoomRole.Owner or RoomRole.DJ;
+
+    // owner, dj and uploader can add tracks to the queue
+    public static bool CanAddMedia(this RoomRole role) =>
+        role is RoomRole.Owner or RoomRole.DJ or RoomRole.Uploader;
+
+    // owner and dj can remove or clear queued tracks
+    public static bool CanEditQueue(this RoomRole role) =>
+        role is RoomRole.Owner or RoomRole.DJ;
 }

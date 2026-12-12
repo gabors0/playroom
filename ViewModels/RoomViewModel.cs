@@ -35,6 +35,8 @@ public sealed class RoomViewModel : ViewModelBase
 
     public bool IsHost => ConnectionKind == RoomConnectionKind.Hosting;
 
+    public bool IsLocal => ConnectionKind == RoomConnectionKind.Local;
+
     public ObservableCollection<RoomMemberViewModel> Members { get; } = new();
 
     // the member that represents this app instance
@@ -52,6 +54,7 @@ public sealed class RoomViewModel : ViewModelBase
 
     public string ConnectionSummary => ConnectionKind switch
     {
+        RoomConnectionKind.Local => "Local playback only",
         RoomConnectionKind.Hosting => "You're hosting this room",
         RoomConnectionKind.JoinedWithCode => "Joined with a room code",
         _ => "Joined on your local network",
@@ -62,6 +65,7 @@ public sealed class RoomViewModel : ViewModelBase
     // short text for the status bar
     public string StatusText => ConnectionKind switch
     {
+        RoomConnectionKind.Local => "Local mode",
         RoomConnectionKind.Hosting => $"Hosting {Name} · {JoinCode}",
         _ => $"Connected to {Name}",
     };

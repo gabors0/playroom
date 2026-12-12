@@ -6,7 +6,8 @@ namespace playroom.Models;
 /// </summary>
 public sealed record AppSettings(
     string UserName = "Guest",
-    ThemePreference Theme = ThemePreference.System);
+    ThemePreference Theme = ThemePreference.System,
+    bool LocalMode = false);
 
 public enum ThemePreference
 {

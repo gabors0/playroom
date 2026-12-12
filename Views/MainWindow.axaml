@@ -977,8 +977,8 @@
         <Border Grid.Row="2"
                 Padding="10 0"
                 Background="{DynamicResource SemiColorFill0}">
-            <Grid ColumnDefinitions="*,Auto,Auto"
-                  ColumnSpacing="10">
+            <Grid ColumnDefinitions="*,Auto"
+                  ColumnSpacing="12">
                 <Grid Grid.Column="0"
                       ColumnDefinitions="Auto,*"
                       ColumnSpacing="7"
@@ -1020,23 +1020,6 @@
                                IsVisible="{Binding HasStatusError}"
                                VerticalAlignment="Center" />
                 </Panel>
-
-                <Border Grid.Column="2"
-                        BorderBrush="{DynamicResource SemiColorBorder}"
-                        BorderThickness="1 0 0 0"
-                        Padding="8 0 0 0"
-                        VerticalAlignment="Center">
-                    <Button Theme="{DynamicResource BorderlessButton}"
-                            Focusable="False"
-                            Command="{Binding ToggleLocalModeCommand}"
-                            Content="{Binding ModeToggleText}"
-                            ToolTip.Tip="{Binding ModeToggleTooltip}"
-                            FontSize="11"
-                            Padding="6 2"
-                            MinHeight="0"
-                            MinWidth="0"
-                            VerticalAlignment="Center" />
-                </Border>
             </Grid>
         </Border>
     </Grid>

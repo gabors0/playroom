@@ -60,8 +60,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 SaveSettings(_settings with { LocalMode = value });
                 ApplyLocalMode(value);
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
-                OnPropertyChanged(nameof(ModeToggleText));
-                OnPropertyChanged(nameof(ModeToggleTooltip));
                 _sendChatMessageCommand.NotifyCanExecuteChanged();
             }
         }
@@ -99,12 +97,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     // true when connected to or hosting a room rather than playing locally
     public bool IsInNetworkedRoom => IsUserInRoom && !IsLocalMode;
-
-    public string ModeToggleText => IsLocalMode ? "Room mode" : "Local mode";
-
-    public string ModeToggleTooltip => IsLocalMode
-        ? "Exit local mode and show room UI"
-        : "Switch to local player mode (hide room UI)";
 
     // only owners and djs get working player controls
     public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;

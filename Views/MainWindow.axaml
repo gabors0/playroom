@@ -282,41 +282,52 @@
         </DataTemplate>
 
         <DataTemplate x:Key="SettingsView" x:DataType="vm:MainWindowViewModel">
-            <StackPanel
-                Orientation="Vertical"
-                Spacing="10">
+            <StackPanel Margin="20"
+                        Spacing="12">
                 <!-- general -->
-                <Label
-                    FontSize="18">
-                    General
-                </Label>
-                <Border
-                    Height="1"
-                    Background="{DynamicResource SemiColorBorder}">
-                </Border>
-                <!-- general -> username -->
-                <StackPanel
-                    Orientation="Horizontal"
-                    Spacing="10">
-                    <Label Content="Username" VerticalAlignment="Center" Classes="muted" Margin="0 0 30 0" />
-                    <TextBox Text="{Binding UserNameDraft, Mode=TwoWay}"
-                             PlaceholderText="{Binding UserName}"
-                             Width="120" />
-                    <Button Command="{Binding SaveUserNameCommand}">
-                        <PathIcon Width="18"
-                                  Height="18"
-                                  Data="{StaticResource CheckmarkRegular}" />
-                    </Button>
-                </StackPanel>
-                <!-- general -> theme -->
-                <StackPanel
-                    Orientation="Horizontal"
-                    Spacing="10">
-                    <Label Content="Theme" Classes="muted" Margin="0 0 30 0" />
-                    <ComboBox Width="120"
+                <TextBlock Text="General"
+                           FontSize="18"
+                           FontWeight="SemiBold" />
+                <Border Height="1"
+                        Background="{DynamicResource SemiColorBorder}" />
+                <Grid ColumnDefinitions="Auto,Auto"
+                      RowDefinitions="Auto,Auto"
+                      ColumnSpacing="24"
+                      RowSpacing="12"
+                      HorizontalAlignment="Left">
+                    <!-- general -> username -->
+                    <Label Grid.Row="0"
+                           Grid.Column="0"
+                           Content="Username"
+                           Classes="muted"
+                           VerticalAlignment="Center" />
+                    <StackPanel Grid.Row="0"
+                                Grid.Column="1"
+                                Orientation="Horizontal"
+                                Spacing="8">
+                        <TextBox Text="{Binding UserNameDraft, Mode=TwoWay}"
+                                 PlaceholderText="{Binding UserName}"
+                                 Width="200" />
+                        <Button Command="{Binding SaveUserNameCommand}"
+                                Classes="Primary"
+                                ToolTip.Tip="Save username">
+                            <PathIcon Width="16"
+                                      Height="16"
+                                      Data="{StaticResource CheckmarkRegular}" />
+                        </Button>
+                    </StackPanel>
+                    <!-- general -> theme -->
+                    <Label Grid.Row="1"
+                           Grid.Column="0"
+                           Content="Theme"
+                           Classes="muted"
+                           VerticalAlignment="Center" />
+                    <ComboBox Grid.Row="1"
+                              Grid.Column="1"
+                              Width="200"
                               ItemsSource="{Binding ThemePreferences}"
                               SelectedItem="{Binding ThemePreference, Mode=TwoWay}" />
-                </StackPanel>
+                </Grid>
             </StackPanel>
         </DataTemplate>
 

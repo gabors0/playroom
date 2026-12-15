@@ -137,7 +137,7 @@ internal static class StreamingChecks
     {
         string? path;
         using (var receiver = await RoomSession.JoinAsync("Relay listener", "sample", code,
-                   LocalhostTransport.DefaultPort, CancellationToken.None))
+                   RoomAddress.DefaultPort, CancellationToken.None))
         {
             receiver.Start();
             var source = receiver.Media.Source(fileId);

@@ -311,11 +311,32 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnQueueMenuOpening(object? sender, CancelEventArgs e)
+    {
+        e.Cancel = _viewModel?.CanEditQueue != true;
+    }
+
     private void OnQueueItemPlayClick(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
         {
             _viewModel.PlayTrackCommand.Execute(track);
+        }
+    }
+
+    private void OnQueueItemMoveUpClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel?.MoveTrack(track, up: true);
+        }
+    }
+
+    private void OnQueueItemMoveDownClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel?.MoveTrack(track, up: false);
         }
     }
 

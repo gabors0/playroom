@@ -115,7 +115,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public bool IsChatEmptyInRoom => IsUserInRoom && ChatMessages.Count == 0;
 
-    public string StatusText => CurrentRoom?.StatusText ?? (IsConnecting ? "Joining local room…" : "Disconnected");
+    public string StatusText => IsConnecting
+        ? CurrentRoom is null ? "Joining room…" : $"Reconnecting to {CurrentRoom.Name}…"
+        : CurrentRoom?.StatusText ?? "Disconnected";
 
     // join and create form fields
     private string _joinCodeDraft = string.Empty;
@@ -131,7 +133,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public string LanAddressDraft
     {
         get => _lanAddressDraft;
-        set => SetProperty(ref _lanAddressDraft, value);
+        set
+        {
+            if (SetProperty(ref _lanAddressDraft, value))
+            {
+                SetPendingFingerprint(null);
+            }
+        }
     }
 
     private string _newRoomNameDraft = string.Empty;
@@ -277,6 +285,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ICommand JoinLocalCommand { get; }
 
+    public ICommand ConfirmLanCommand { get; }
+
+    public ICommand RefreshNetworksCommand { get; }
+
     public ICommand LeaveRoomCommand { get; }
 
     public ICommand ToggleLocalModeCommand { get; }
@@ -319,13 +331,16 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         };
 
         ExitCommand = new RelayCommand(exitApp);
-        _sendChatMessageCommand = new RelayCommand(SendChatMessage, () => IsUserInRoom && !IsLocalMode && !string.IsNullOrWhiteSpace(ChatDraft));
+        _sendChatMessageCommand = new RelayCommand(SendChatMessage,
+            () => IsInNetworkedRoom && !IsConnecting && !string.IsNullOrWhiteSpace(ChatDraft));
         _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
         _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
         CreateRoomCommand = new RelayCommand(CreateRoom);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinAsync(withCode: true));
         JoinLocalCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false));
+        ConfirmLanCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false, confirm: true));
+        RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
@@ -544,6 +559,27 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (!Player.PlayTrack(track))
         {
             ShowStatusError("Track is still downloading.");
+        }
+    }
+
+    public void MoveTrack(QueueTrackViewModel track, bool up)
+    {
+        if (!CanEditQueue)
+        {
+            return;
+        }
+
+        var index = Queue.IndexOf(track);
+        var target = index + (up ? -1 : 1);
+        if (index >= 0 && target >= 0 && target < Queue.Count)
+        {
+            if (_session is null)
+            {
+                Queue.Move(index, target);
+                return;
+            }
+
+            _session.Request(new(up ? RoomAction.MoveUp : RoomAction.MoveDown, track.Id));
         }
     }
 

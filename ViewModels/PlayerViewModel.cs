@@ -333,7 +333,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         if (CurrentTrack != track || !_hasLoadedCurrentTrack)
         {
-            if (!LoadAndPlayTrack(track, position) && Session?.Kind == RoomConnectionKind.Hosting)
+            if (!LoadAndPlayTrack(track, position) && Session?.IsHost == true)
             {
                 Session.Request(new(RoomAction.Failed, track.Id));
             }
@@ -655,7 +655,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (Session is not null)
             {
                 _hasLoadedCurrentTrack = false;
-                if (Session.Kind == RoomConnectionKind.Hosting)
+                if (Session.IsHost)
                 {
                     Session.Request(new(RoomAction.Ended, CurrentTrack.Id));
                 }
@@ -689,7 +689,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _hasLoadedCurrentTrack = false;
             IsPlaying = false;
             ErrorOccurred?.Invoke(message);
-            if (Session?.Kind == RoomConnectionKind.Hosting && CurrentTrack is not null)
+            if (Session?.IsHost == true && CurrentTrack is not null)
             {
                 Session.Request(new(RoomAction.Failed, CurrentTrack.Id));
             }

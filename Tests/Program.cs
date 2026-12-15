@@ -43,14 +43,20 @@ internal static class Program
                 _vm = vm;
                 _window = new MainWindow { DataContext = vm };
                 _window.Show();
-                if (args.Length == 0)
+                if (args.Length == 0 || args is ["--lan"])
                 {
+                    LanChecks.CheckAddresses();
                     await StreamingChecks.RunAsync();
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
                     await StreamingChecks.PlayBeforeCompletionAsync(path);
                     await StreamingChecks.CheckUploaderExitAsync(path);
+                    await LanChecks.CheckRoomAsync(vm, directory, path, lan: args.Length != 0);
                     await HostAsync(path, shorter);
+                }
+                else if (args is ["--lan-listener", var address, var code])
+                {
+                    await LanChecks.ListenAsync(vm, _engine, address, code);
                 }
                 else
                 {
@@ -74,6 +80,34 @@ internal static class Program
         return result;
     }
 
+    internal static Process StartClient(params string[] args)
+    {
+        var start = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        if (Path.GetFileNameWithoutExtension(start.FileName) == "dotnet")
+        {
+            start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
+        }
+
+        foreach (var argument in args)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        var client = Process.Start(start)!;
+        client.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
+        client.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
+        client.BeginOutputReadLine();
+        client.BeginErrorReadLine();
+        return client;
+    }
+
     private static async Task HostAsync(string path, string shorter)
     {
         _vm.UserName = "Owner";
@@ -89,24 +123,7 @@ internal static class Program
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.Position.TotalSeconds > 0.4, "host playing");
 
-        var start = new ProcessStartInfo(Environment.ProcessPath!)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        if (Path.GetFileNameWithoutExtension(start.FileName) == "dotnet")
-        {
-            start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
-        }
-
-        start.ArgumentList.Add(_vm.CurrentRoom!.JoinCode);
-        using var client = Process.Start(start)!;
-        client.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
-        client.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
-        client.BeginOutputReadLine();
-        client.BeginErrorReadLine();
+        using var client = StartClient(_vm.CurrentRoom!.JoinCode);
         await Until(() => Received("ready") || client.HasExited, "waiting for client");
         Check(Received("ready"), "client joined mid-track and sent chat");
         var clientOrigin = long.Parse(_vm.ChatMessages.First(m => m.Body.StartsWith("origin ")).Body[7..]);
@@ -166,9 +183,9 @@ internal static class Program
         _vm.UserName = "Guest";
         _vm.CreateRoomCommand.Execute(null);
         Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("port"), "second host rejected");
-        _vm.LanAddressDraft = "192.168.1.1";
+        _vm.LanAddressDraft = "999.999.999.999";
         await ((IAsyncRelayCommand)_vm.JoinLocalCommand).ExecuteAsync(null);
-        Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("localhost"), "non-local address rejected");
+        Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("IPv4"), "invalid address rejected");
         _vm.JoinCodeDraft = code == "AAAA-AAA" ? "BBBB-BBB" : "AAAA-AAA";
         await ((IAsyncRelayCommand)_vm.JoinWithCodeCommand).ExecuteAsync(null);
         Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("code"), "incorrect code rejected");

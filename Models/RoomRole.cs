@@ -19,6 +19,8 @@ public enum RoomConnectionKind
     Hosting,
     JoinedWithCode,
     JoinedOnLocalhost,
+    HostingOnLan,
+    JoinedOnLan,
     Local,
 }
 
@@ -35,7 +37,7 @@ public static class RoomRoleExtensions
     public static bool CanAddMedia(this RoomRole role) =>
         role is RoomRole.Owner or RoomRole.Admin or RoomRole.Member;
 
-    // owner and admin can remove or clear queued tracks
+    // owner and admin can move, remove or clear queued tracks
     public static bool CanEditQueue(this RoomRole role) =>
         role is RoomRole.Owner or RoomRole.Admin;
 }

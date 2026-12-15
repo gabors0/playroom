@@ -163,9 +163,11 @@
                                               VerticalAlignment="Center"
                                               Background="Transparent">
                                             <Grid.ContextMenu>
-                                                <ContextMenu>
+                                                <ContextMenu Opening="OnQueueMenuOpening">
                                                     <MenuItem Header="Play"
                                                               Click="OnQueueItemPlayClick" />
+                                                    <MenuItem Header="Move up" Click="OnQueueItemMoveUpClick" />
+                                                    <MenuItem Header="Move down" Click="OnQueueItemMoveDownClick" />
                                                     <MenuItem Header="Remove from queue"
                                                               Click="OnQueueItemRemoveClick" />
                                                 </ContextMenu>
@@ -230,122 +232,137 @@
         <DataTemplate x:Key="RoomJoinView" x:DataType="vm:MainWindowViewModel">
             <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
-                <Grid Margin="20"
-                      MaxWidth="620"
+                <Grid Margin="12"
+                      MaxWidth="560"
                       VerticalAlignment="Center"
-                      RowDefinitions="Auto,Auto,Auto"
-                      ColumnDefinitions="*,1,*"
-                      ColumnSpacing="20">
+                      RowDefinitions="Auto,Auto,Auto">
                     <TextBlock Grid.Row="0"
-                               Grid.Column="0"
-                               Grid.ColumnSpan="3"
-                               Text="Rooms on this computer"
+                               Text="Listening rooms"
                                HorizontalAlignment="Center"
                                FontSize="24"
                                FontWeight="SemiBold"
                                Margin="0 0 0 12" />
 
-                    <StackPanel Grid.Row="1"
-                                Grid.Column="0"
-                                IsEnabled="{Binding !IsConnecting}"
-                                VerticalAlignment="Top"
-                                Spacing="8">
-                        <TextBlock Text="Join a room"
-                                   FontSize="18"
-                                   FontWeight="SemiBold"
-                                   HorizontalAlignment="Left" />
+                    <WrapPanel Grid.Row="1" HorizontalAlignment="Center">
+                        <StackPanel Width="252" Margin="10 8"
+                                    IsEnabled="{Binding !IsConnecting}"
+                                    VerticalAlignment="Top"
+                                    Spacing="8">
+                            <TextBlock Text="Join a room"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Left" />
 
-                        <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
-                                 PlaceholderText="Password (if required)"
-                                 PasswordChar="•"
-                                 MaxLength="128"
-                                 Classes="revealPasswordButton"
-                                 MinHeight="34" />
-                        <TextBox Text="{Binding JoinCodeDraft, Mode=TwoWay}"
-                                 PlaceholderText="Room code · J7K2-MP9"
-                                 MaxLength="24"
-                                 MinHeight="34">
-                            <TextBox.KeyBindings>
-                                <KeyBinding Gesture="Enter"
-                                            Command="{Binding JoinWithCodeCommand}" />
-                            </TextBox.KeyBindings>
-                        </TextBox>
-                        <Button Content="Join with code"
-                                Command="{Binding JoinWithCodeCommand}"
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Center"
-                                MinHeight="34" />
+                            <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
+                                     PlaceholderText="Password (if required)"
+                                     PasswordChar="•"
+                                     MaxLength="128"
+                                     Classes="revealPasswordButton"
+                                     MinHeight="34" />
+                            <TextBox Text="{Binding JoinCodeDraft, Mode=TwoWay}"
+                                     PlaceholderText="Local code · J7K2-MP9"
+                                     MaxLength="24"
+                                     MinHeight="34">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter"
+                                                Command="{Binding JoinWithCodeCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button Content="Join on this computer"
+                                    Command="{Binding JoinWithCodeCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    MinHeight="34" />
 
-                        <Border Height="1"
-                                Background="{DynamicResource SemiColorBorder}"
-                                Margin="0 6" />
+                            <Border Height="1"
+                                    Background="{DynamicResource SemiColorBorder}"
+                                    Margin="0 6" />
 
-                        <TextBox Text="{Binding LanAddressDraft, Mode=TwoWay}"
-                                 PlaceholderText="127.0.0.1:48392"
-                                 MaxLength="64"
-                                 MinHeight="34">
-                            <TextBox.KeyBindings>
-                                <KeyBinding Gesture="Enter"
-                                            Command="{Binding JoinLocalCommand}" />
-                            </TextBox.KeyBindings>
-                        </TextBox>
-                        <Button Content="Join by address"
-                                Command="{Binding JoinLocalCommand}"
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Center"
-                                MinHeight="34" />
-                    </StackPanel>
+                            <TextBox Text="{Binding LanAddressDraft, Mode=TwoWay}"
+                                     PlaceholderText="IP address · 192.168.1.24:48392"
+                                     MaxLength="64"
+                                     MinHeight="34">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter"
+                                                Command="{Binding JoinLocalCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button Content="Join by address"
+                                    IsVisible="{Binding !NeedsConfirmation}"
+                                    Command="{Binding JoinLocalCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    MinHeight="34" />
+                            <StackPanel IsVisible="{Binding NeedsConfirmation}" Spacing="6">
+                                <TextBlock Text="Check this code with the host before joining."
+                                           TextWrapping="Wrap" FontSize="12" Classes="muted" />
+                                <SelectableTextBlock Text="{Binding VerificationCode}" FontFamily="monospace"
+                                                     FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                <Button Content="Codes match · Join" Classes="Primary"
+                                        Command="{Binding ConfirmLanCommand}"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                            </StackPanel>
+                        </StackPanel>
 
-                    <Border Grid.Row="1"
-                            Grid.Column="1"
-                            Width="1"
-                            Background="{DynamicResource SemiColorBorder}" />
-
-                    <StackPanel Grid.Row="1"
-                                Grid.Column="2"
-                                IsEnabled="{Binding !IsConnecting}"
-                                VerticalAlignment="Top"
-                                Spacing="8">
-                        <TextBlock Text="Create a room"
-                                   FontSize="18"
-                                   FontWeight="SemiBold" />
-                        <TextBlock Text="Room details"
-                                   FontSize="12"
-                                   Classes="muted"
-                                   FontWeight="SemiBold" />
-                        <TextBox Text="{Binding NewRoomNameDraft, Mode=TwoWay}"
-                                 MaxLength="80"
-                                 PlaceholderText="Room name (optional)"
-                                 MinHeight="34">
-                            <TextBox.KeyBindings>
-                                <KeyBinding Gesture="Enter"
-                                            Command="{Binding CreateRoomCommand}" />
-                            </TextBox.KeyBindings>
-                        </TextBox>
-                        <TextBox Text="{Binding NewRoomPasswordDraft, Mode=TwoWay}"
-                                 MaxLength="128"
-                                 PlaceholderText="Password (optional)"
-                                 PasswordChar="•"
-                                 Classes="revealPasswordButton"
-                                 MinHeight="34">
-                            <TextBox.KeyBindings>
-                                <KeyBinding Gesture="Enter"
-                                            Command="{Binding CreateRoomCommand}" />
-                            </TextBox.KeyBindings>
-                        </TextBox>
-                        <Button Content="Create room"
-                                Classes="Primary"
-                                Command="{Binding CreateRoomCommand}"
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Center"
-                                MinHeight="34" />
-                        <TextBlock Text="Open a second copy of playroom and join with the code or address. Shared audio streams through the host."
-                                   TextWrapping="Wrap" FontSize="12" Classes="muted" />
-                    </StackPanel>
+                        <StackPanel Width="252" Margin="10 8"
+                                    IsEnabled="{Binding !IsConnecting}"
+                                    VerticalAlignment="Top"
+                                    Spacing="8">
+                            <TextBlock Text="Create a room"
+                                       FontSize="18"
+                                       FontWeight="SemiBold" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBlock Text="Host on" FontSize="12" Classes="muted"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="Refresh" FontSize="12" Padding="6 2"
+                                        MinHeight="0" Theme="{DynamicResource BorderlessButton}"
+                                        Command="{Binding RefreshNetworksCommand}"
+                                        ToolTip.Tip="Refresh LAN addresses" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <ComboBox ItemsSource="{Binding HostAddresses}"
+                                          SelectedItem="{Binding HostAddress, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" MinHeight="34" />
+                                <TextBox Grid.Column="1" Text="{Binding HostPort, Mode=TwoWay}"
+                                         IsVisible="{Binding IsLanHosting}" Width="72" MaxLength="5"
+                                         PlaceholderText="Port" ToolTip.Tip="TCP port" MinHeight="34" />
+                            </Grid>
+                            <TextBox Text="{Binding NewRoomNameDraft, Mode=TwoWay}"
+                                     MaxLength="80"
+                                     PlaceholderText="Room name (optional)"
+                                     MinHeight="34">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter"
+                                                Command="{Binding CreateRoomCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <TextBox Text="{Binding NewRoomPasswordDraft, Mode=TwoWay}"
+                                     MaxLength="128"
+                                     PlaceholderText="Password (optional)"
+                                     PasswordChar="•"
+                                     Classes="revealPasswordButton"
+                                     MinHeight="34">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter"
+                                                Command="{Binding CreateRoomCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button Content="Create room"
+                                    Classes="Primary"
+                                    Command="{Binding CreateRoomCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    MinHeight="34" />
+                            <TextBlock IsVisible="{Binding !IsLanHosting}"
+                                       Text="For a second device, select your LAN address above. For another copy on this computer, share the local code."
+                                       TextWrapping="Wrap" FontSize="12" Classes="muted" />
+                            <TextBlock IsVisible="{Binding IsLanHosting}"
+                                       Text="Anyone who can reach this address can join unless you set a password. Use a trusted network."
+                                       TextWrapping="Wrap" FontSize="12" Classes="muted" />
+                        </StackPanel>
+                    </WrapPanel>
 
                     <StackPanel Grid.Row="2"
-                                Grid.Column="0"
-                                Grid.ColumnSpan="3"
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Center"
                                 Spacing="6"
@@ -379,9 +396,13 @@
                            TextTrimming="CharacterEllipsis" />
                 <TextBlock Grid.Row="1"
                            Text="{Binding CurrentRoom.ConnectionSummary}"
+                           IsVisible="{Binding !IsConnecting}"
+                           TextWrapping="Wrap"
                            Classes="muted"
                            FontSize="12"
                            Margin="0 0 0 6" />
+                <TextBlock Grid.Row="1" Text="Connection lost. Reconnecting…"
+                           IsVisible="{Binding IsConnecting}" TextWrapping="Wrap" />
 
                 <!-- invite details -->
                 <Border Grid.Row="2"
@@ -401,6 +422,7 @@
                                Padding="0" />
                         <SelectableTextBlock Grid.Row="0" Grid.Column="1"
                                              Text="{Binding CurrentRoom.JoinCodeText}"
+                                             TextWrapping="Wrap" FontSize="12"
                                              FontFamily="monospace"
                                              FontWeight="SemiBold"
                                              VerticalAlignment="Center" />
@@ -426,12 +448,13 @@
                         </Button>
 
                         <Label Grid.Row="1" Grid.Column="0"
-                               Content="Local address"
+                               Content="Address"
                                Classes="muted"
                                VerticalAlignment="Center"
                                Padding="0" />
                         <SelectableTextBlock Grid.Row="1" Grid.Column="1"
                                              Text="{Binding CurrentRoom.LanAddressText}"
+                                             TextWrapping="Wrap" FontSize="12"
                                              FontFamily="monospace"
                                              VerticalAlignment="Center" />
                         <Button Grid.Row="1" Grid.Column="2"
@@ -443,7 +466,7 @@
                                 MinHeight="0"
                                 MinWidth="0"
                                 VerticalAlignment="Center"
-                                ToolTip.Tip="Copy local address">
+                                ToolTip.Tip="Copy room address">
                             <Panel>
                                 <PathIcon Width="14" Height="14"
                                           Data="{StaticResource CopyRegular}"
@@ -488,7 +511,7 @@
                     </ListBox.Styles>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:RoomMemberViewModel">
-                            <Grid ColumnDefinitions="*,Auto"
+                            <Grid ColumnDefinitions="*,Auto,Auto"
                                   ColumnSpacing="8">
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding DisplayName}"
@@ -506,6 +529,10 @@
                                           SelectedItem="{Binding SelectedRole, Mode=TwoWay}"
                                           MinWidth="110" MinHeight="28" FontSize="12"
                                           ToolTip.Tip="Change this member's permissions" />
+                                <Button Grid.Column="2" Content="Remove" FontSize="12"
+                                        IsVisible="{Binding CanChangeRole}" MinWidth="0" MinHeight="28"
+                                        Padding="6 2" Command="{Binding RemoveCommand}"
+                                        ToolTip.Tip="Remove member from this room" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>

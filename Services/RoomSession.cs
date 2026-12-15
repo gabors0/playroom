@@ -17,16 +17,19 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
-    private readonly Dictionary<Guid, IRoomTransport> _members = new();
+    public const int Protocol = 4;
+    private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _connections = new();
     private readonly HostedRoom? _host;
     private readonly IRoomListener? _listener;
-    private readonly IRoomTransport? _server;
+    private readonly MediaPeer? _server;
     private readonly RoomUpdate _initial;
     private bool _disposed;
 
     public event Action<RoomUpdate>? Updated;
     public event Action<string>? Disconnected;
+    public event Action<Guid, BufferState>? MemberBuffered;
+    public RoomMedia Media { get; }
     public Welcome Welcome => _initial.Welcome!;
     public int Port { get; }
     public RoomConnectionKind Kind { get; }
@@ -36,14 +39,23 @@ internal sealed class RoomSession : IDisposable
         _host = host;
         _listener = listener;
         _initial = host.Snapshot(host.OwnerId);
+        Media = new RoomMedia(host.OwnerId, hosting: true);
         Port = listener.Port;
         Kind = RoomConnectionKind.Hosting;
     }
 
     private RoomSession(IRoomTransport server, RoomUpdate initial, int port, RoomConnectionKind kind)
     {
-        _server = server;
         _initial = initial;
+        Media = new RoomMedia(Welcome.MemberId, hosting: false);
+        _server = new MediaPeer(server, Media);
+        Media.Progress += (id, percent, report) =>
+        {
+            if (report && !_disposed)
+            {
+                _ = SendAsync(_server, new(Buffer: new BufferState(id, percent == 100)));
+            }
+        };
         Port = port;
         Kind = kind;
     }
@@ -51,7 +63,16 @@ internal sealed class RoomSession : IDisposable
     public static RoomSession Create(string name, string room, string password, int port = LocalhostTransport.DefaultPort)
     {
         var host = new HostedRoom(name, room, password);
-        return new RoomSession(host, new LocalhostListener(port));
+        var listener = new LocalhostListener(port);
+        try
+        {
+            return new RoomSession(host, listener);
+        }
+        catch
+        {
+            listener.Dispose();
+            throw;
+        }
     }
 
     public static async Task<RoomSession> JoinAsync(string name, string password, string? code,
@@ -62,7 +83,7 @@ internal sealed class RoomSession : IDisposable
         var server = await LocalhostTransport.ConnectAsync(port, timeout.Token);
         try
         {
-            await server.SendAsync(new JoinRequest(name, password, code));
+            await server.SendAsync(new JoinRequest(name, password, code, Protocol));
             var initial = await server.ReceiveAsync<RoomUpdate>(timeout.Token);
             if (initial.Error is not null)
             {
@@ -70,7 +91,8 @@ internal sealed class RoomSession : IDisposable
             }
 
             ValidateUpdate(initial);
-            if (initial.Welcome is not { } welcome || initial.Queue is null || initial.Playback is null ||
+            if (initial.Welcome is not { Protocol: Protocol } welcome || initial.Queue is null || initial.Playback is null ||
+                initial.Queue.Any(t => t.UploaderId == welcome.MemberId) ||
                 initial.Members?.Any(member => member.Id == welcome.MemberId) != true)
             {
                 throw new InvalidDataException("Incomplete room information.");
@@ -88,8 +110,15 @@ internal sealed class RoomSession : IDisposable
 
     public void Start()
     {
+        Media.Apply(_initial, _ => _server);
         Updated?.Invoke(_initial);
         _ = _host is not null ? AcceptMembersAsync() : ReceiveUpdatesAsync();
+    }
+
+    public void AddTracks(List<LocalTrack> tracks)
+    {
+        Media.Register(tracks);
+        Request(new(RoomAction.Add, Tracks: tracks.Select(t => t.Offer).ToArray()));
     }
 
     public void Request(RoomCommand command)
@@ -101,7 +130,7 @@ internal sealed class RoomSession : IDisposable
 
         if (_server is not null)
         {
-            _ = SendAsync(_server, command);
+            _ = SendAsync(_server, new(Command: command));
         }
         else
         {
@@ -114,23 +143,44 @@ internal sealed class RoomSession : IDisposable
         var update = _host!.Apply(sender, command);
         if (update.Error is null)
         {
-            Publish(update);
+            // let the uploader register its accepted file IDs before anyone requests chunks
+            Publish(update, command.Action == RoomAction.Add ? sender : null);
+            return;
         }
-        else if (_members.TryGetValue(sender, out var peer))
+
+        if (command.Action == RoomAction.Add && command.Tracks is { } files)
         {
-            _ = SendAsync(peer, update);
+            update = update with
+            {
+                RejectedFiles = files.OfType<MediaOffer>().Take(HostedRoom.MaxTracks).Select(f => f.FileId).ToArray()
+            };
+        }
+
+        if (_members.TryGetValue(sender, out var peer))
+        {
+            _ = SendAsync(peer, new(Update: update));
         }
         else
         {
+            Media.Apply(update, _ => null);
             Updated?.Invoke(update);
         }
     }
 
-    private void Publish(RoomUpdate update)
+    private void Publish(RoomUpdate update, Guid? uploader = null)
     {
-        foreach (var peer in _members.Values)
+        if (uploader is { } id && _members.TryGetValue(id, out var source))
         {
-            _ = SendAsync(peer, update);
+            _ = SendAsync(source, new(Update: update));
+        }
+
+        Media.Apply(update, id => _members.GetValueOrDefault(id));
+        foreach (var (memberId, peer) in _members)
+        {
+            if (memberId != uploader)
+            {
+                _ = SendAsync(peer, new(Update: update));
+            }
         }
 
         Updated?.Invoke(update);
@@ -162,6 +212,7 @@ internal sealed class RoomSession : IDisposable
     private async Task HandleMemberAsync(IRoomTransport peer)
     {
         var id = Guid.NewGuid();
+        using var member = new MediaPeer(peer, Media);
         try
         {
             using var timeout = new CancellationTokenSource(JoinTimeout);
@@ -179,14 +230,18 @@ internal sealed class RoomSession : IDisposable
             }
 
             Publish(admission);
-            _members.Add(id, peer);
+            _members.Add(id, member);
             await peer.SendAsync(_host.Snapshot(id));
             while (!_disposed)
             {
-                var command = await peer.ReceiveAsync<RoomCommand>();
-                if (!_disposed)
+                var packet = await member.ReceiveControlAsync();
+                if (!_disposed && packet.Command is { } command)
                 {
                     Process(id, command);
+                }
+                else if (!_disposed && packet.Buffer is { } state)
+                {
+                    MemberBuffered?.Invoke(id, state);
                 }
             }
         }
@@ -200,7 +255,7 @@ internal sealed class RoomSession : IDisposable
             peer.Dispose();
             if (_members.Remove(id) && !_disposed)
             {
-                Publish(_host!.Leave(id));
+                Publish(_host!.Leave(id, Media.Retain));
             }
         }
     }
@@ -211,10 +266,12 @@ internal sealed class RoomSession : IDisposable
         {
             while (!_disposed)
             {
-                var update = await _server!.ReceiveAsync<RoomUpdate>();
+                var packet = await _server!.ReceiveControlAsync();
+                var update = packet.Update ?? throw new InvalidDataException("Expected room update.");
                 if (!_disposed)
                 {
                     ValidateUpdate(update);
+                    Media.Apply(update, _ => _server);
                     Updated?.Invoke(update);
                 }
             }
@@ -230,6 +287,8 @@ internal sealed class RoomSession : IDisposable
         if (update.Members?.Any(m => m is null || !Enum.IsDefined(m.Role)) == true ||
             update.Queue is { Length: > HostedRoom.MaxTracks } ||
             update.Queue?.Any(t => t is null || !AudioMetadataReader.IsValidOffer(t.File)) == true ||
+            update.Queue is { } queue && (queue.Select(t => t.File.FileId).Distinct().Count() != queue.Length ||
+                queue.Select(t => t.Id).Distinct().Count() != queue.Length) ||
             update.Playback is { } playback && (playback.PositionMs < 0 ||
                 playback.PositionMs > (long)TimeSpan.MaxValue.TotalMilliseconds / 2 || playback.AtMs < 0))
         {
@@ -237,7 +296,7 @@ internal sealed class RoomSession : IDisposable
         }
     }
 
-    private static async Task SendAsync<T>(IRoomTransport peer, T message)
+    private static async Task SendAsync(MediaPeer peer, RoomPacket message)
     {
         try
         {
@@ -271,6 +330,7 @@ internal sealed class RoomSession : IDisposable
         }
 
         _disposed = true;
+        Media.Dispose();
         _listener?.Dispose();
         _server?.Dispose();
         foreach (var peer in _connections)

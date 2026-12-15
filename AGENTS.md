@@ -4,10 +4,11 @@ playroom is an Avalonia desktop app (.NET 10) for listening to music together in
 
 ## Current state
 
-- **Phases 1–3 are implemented**, including local audio and same-machine host/client rooms.
+- **Phases 1–4 are implemented**, including local audio, same-machine rooms and progressive streaming.
   - Real local audio playback runs through `Services/IMediaPlayer.cs` (`Services/LibVlcMediaPlayer.cs` at runtime, `Services/NullMediaPlayer.cs` for the Avalonia designer), backed by `Models/MediaSource.cs` and `Services/AudioMetadataReader.cs`.
   - `HostedRoom` owns membership, permissions, the queue and playback. `RoomSession` handles admission and dispatches updates over `IRoomTransport` on the UI synchronization context.
-  - `LocalhostTransport` is loopback-only. Shared paths and the shared monotonic clock are Phase 3 assumptions. Keep solo playback independent of rooms.
+  - `LocalhostTransport` is loopback-only and playback assumes a shared monotonic clock. Keep solo playback independent of rooms.
+  - `RoomMedia` keeps original paths local. `MediaPeer` transfers chunks by file ID through the host. `LocalMediaProxy` serves HTTP ranges from the per-session `ChunkCache` and fetches missing data on demand.
 - **Stay inside the current phase's scope.** Leave out anything `project_plan.md` lists under "Things to avoid in the MVP".
 
 ## Commands

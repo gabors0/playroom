@@ -110,7 +110,24 @@ public partial class MainWindowViewModel
             : $"You joined {CurrentRoom.Name}.");
         session.Updated += ApplyUpdate;
         session.Disconnected += OnDisconnected;
+        session.Media.Progress += OnCacheProgress;
+        session.Media.Error += ShowStatusError;
+        session.MemberBuffered += OnMemberBuffered;
         session.Start();
+    }
+
+    private void OnCacheProgress(Guid fileId, int percent, bool report)
+    {
+        var item = Queue.FirstOrDefault(t => t.FileId == fileId);
+        if (item is not null)
+        {
+            item.CachedPercent = percent;
+        }
+    }
+
+    private void OnMemberBuffered(Guid memberId, BufferState state)
+    {
+        Queue.FirstOrDefault(t => t.FileId == state.FileId)?.SetBufferState(memberId, state.Complete);
     }
 
     private void ApplyUpdate(RoomUpdate update)
@@ -140,8 +157,8 @@ public partial class MainWindowViewModel
 
             foreach (var track in update.Queue.Skip(Queue.Count))
             {
-                Queue.Add(new QueueTrackViewModel(MediaSource.FromFile(track.File.Path),
-                    track.File.Metadata, track.AddedBy, id: track.Id));
+                Queue.Add(new QueueTrackViewModel(_session!.Media.Source(track.File.FileId),
+                    track.File.Metadata, track.AddedBy, id: track.Id, fileId: track.File.FileId));
             }
         }
 
@@ -169,6 +186,10 @@ public partial class MainWindowViewModel
         {
             room.Members.Remove(_members[id]);
             _members.Remove(id);
+            foreach (var item in Queue)
+            {
+                item.SetBufferState(id, null);
+            }
         }
 
         foreach (var member in members)
@@ -212,6 +233,9 @@ public partial class MainWindowViewModel
         {
             _session.Updated -= ApplyUpdate;
             _session.Disconnected -= OnDisconnected;
+            _session.Media.Progress -= OnCacheProgress;
+            _session.Media.Error -= ShowStatusError;
+            _session.MemberBuffered -= OnMemberBuffered;
             _session.Dispose();
             _session = null;
         }

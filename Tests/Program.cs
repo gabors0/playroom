@@ -45,11 +45,15 @@ internal static class Program
                 _window.Show();
                 if (args.Length == 0)
                 {
-                    await HostAsync(CreateSilence(directory));
+                    await StreamingChecks.RunAsync();
+                    var path = CreateSilence(directory);
+                    await StreamingChecks.PlayBeforeCompletionAsync(path);
+                    await StreamingChecks.CheckUploaderExitAsync(path);
+                    await HostAsync(path);
                 }
                 else
                 {
-                    await ClientAsync(args[0], args[1]);
+                    await ClientAsync(args[0], CreateSilence(directory, upload: true));
                 }
 
                 _window.Close();
@@ -94,7 +98,6 @@ internal static class Program
         }
 
         start.ArgumentList.Add(_vm.CurrentRoom!.JoinCode);
-        start.ArgumentList.Add(path);
         using var client = Process.Start(start)!;
         client.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
         client.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
@@ -113,6 +116,9 @@ internal static class Program
         RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Member);
         await Until(() => _vm.Queue.Count == 3, "member added a track");
         Check(_vm.Queue[2].AddedBy == "Client", "host assigned member");
+        Check(_vm.Queue[2].IsRemote, "uploaded file uses the host proxy");
+        await StreamingChecks.CheckRelayAsync(_vm.Queue[2].FileId, _vm.CurrentRoom.JoinCode);
+        await Until(() => _vm.CurrentRoom.Members.Count == 2, "relay listener disconnected");
         RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Admin);
         await Until(() => !Player.IsPlaying && Math.Abs(Player.Position - 6) < 0.05, "admin paused and sought");
         Check(!_engine.IsPlaying && Player.Volume == 50, "paused engine and independent volume");
@@ -167,6 +173,7 @@ internal static class Program
         await ((IAsyncRelayCommand)_vm.JoinWithCodeCommand).ExecuteAsync(null);
         Check(_vm.CurrentRoom is { IsHost: false, Name: "Test room", Members.Count: 2 } &&
               _vm.Queue.Count == 2 && !_vm.CanControlPlayback && !_vm.CanAddMedia, "code join and snapshot");
+        Check(_vm.Queue.All(t => t.IsRemote && new Uri(t.Source.Location).IsLoopback), "local HTTP playback sources");
         await Until(() => _engine.IsPlaying && Interlocked.Read(ref _playbackOrigin) != 0, "client playing");
         Player.NextCommand.Execute(null);
         await Until(() => _vm.StatusError.Contains("role"), "host rejected guest command");
@@ -175,6 +182,8 @@ internal static class Program
         Chat($"origin {Interlocked.Read(ref _playbackOrigin)}");
         Chat("ready");
         await Until(() => Received("welcome") && _vm.CanAddMedia, "chat and member permission");
+        await Until(() => _vm.Queue[0].CachedPercent == 100 && _vm.Queue[1].CachedPercent > 0,
+            "current file cached and next track prefetched");
         Check(!_vm.CanEditQueue && !_vm.CanControlPlayback, "member restrictions");
         await _vm.AddLocalFilesAsync([path]);
         await Until(() => _vm.CanControlPlayback && _vm.Queue.Count == 3, "admin granted");
@@ -217,7 +226,7 @@ internal static class Program
         _vm.SendChatMessageCommand.Execute(null);
     }
 
-    private static void Check(bool success, string step)
+    internal static void Check(bool success, string step)
     {
         if (!success)
         {
@@ -227,7 +236,7 @@ internal static class Program
         Console.WriteLine($"{Environment.ProcessId}: {step}");
     }
 
-    private static async Task Until(Func<bool> condition, string step)
+    internal static async Task Until(Func<bool> condition, string step)
     {
         var timer = Stopwatch.StartNew();
         while (!condition() && timer.Elapsed < TimeSpan.FromSeconds(10))
@@ -238,9 +247,9 @@ internal static class Program
         Check(condition(), step);
     }
 
-    private static string CreateSilence(DirectoryInfo directory)
+    private static string CreateSilence(DirectoryInfo directory, bool upload = false)
     {
-        var path = Path.Combine(directory.FullName, "Silent test.wav");
+        var path = Path.Combine(directory.FullName, upload ? "Upload.wav" : "Silent test.wav");
         const int rate = 44100, bytes = rate * 2 * 20;
         using var wav = new BinaryWriter(File.Create(path));
         wav.Write("RIFF"u8);
@@ -255,7 +264,13 @@ internal static class Program
         wav.Write((short)16);
         wav.Write("data"u8);
         wav.Write(bytes);
-        wav.Write(new byte[bytes]);
+        var samples = new byte[bytes];
+        if (upload)
+        {
+            "relay test"u8.CopyTo(samples.AsSpan(bytes - 10));
+        }
+
+        wav.Write(samples);
         return path;
     }
 }

@@ -1,0 +1,343 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using playroom.Models;
+
+namespace playroom.Services;
+
+/// <summary>Local information held only by the window that selected the file.</summary>
+internal sealed record LocalTrack(string Path, MediaOffer Offer, DateTime ModifiedUtc);
+
+/// <summary>Resolves queued file IDs, relays uploads through the host and feeds the local player.</summary>
+internal sealed class RoomMedia : IDisposable
+{
+    private readonly Dictionary<Guid, LocalTrack> _offered = new();
+    private readonly ConcurrentDictionary<Guid, Entry> _files = new();
+    private readonly ChunkCache _cache = new();
+    private readonly LocalMediaProxy _proxy;
+    private readonly SynchronizationContext? _context = SynchronizationContext.Current;
+    private readonly Guid _memberId;
+    private readonly bool _hosting;
+    private RoomTrack[] _queue = [];
+    private Guid _playing;
+    private CancellationTokenSource? _prefetch;
+    private bool _disposed;
+
+    public event Action<Guid, int, bool>? Progress;
+    public event Action<string>? Error;
+    internal string? CachePath => _cache.FilePath;
+
+    public RoomMedia(Guid memberId, bool hosting)
+    {
+        _memberId = memberId;
+        _hosting = hosting;
+        _proxy = new LocalMediaProxy(id => _files.GetValueOrDefault(id)?.File, ReadForPlayerAsync);
+    }
+
+    public void Register(IEnumerable<LocalTrack> tracks)
+    {
+        foreach (var track in tracks)
+        {
+            _offered.Add(track.Offer.FileId, track);
+        }
+    }
+
+    public MediaSource Source(Guid fileId) => _files[fileId].Local is { } local
+        ? MediaSource.FromFile(local.Path)
+        : MediaSource.FromUri(_proxy.Url(fileId));
+
+    public bool Retain(Guid fileId) =>
+        _files.TryGetValue(fileId, out var entry) && _cache.PinIfComplete(entry.File);
+
+    public void Apply(RoomUpdate update, Func<Guid, MediaPeer?> findPeer)
+    {
+        if (update.RejectedFiles is { } rejected)
+        {
+            foreach (var id in rejected)
+            {
+                _offered.Remove(id);
+            }
+        }
+
+        if (update.Queue is { } queue)
+        {
+            var ids = queue.Select(t => t.File.FileId).ToHashSet();
+            foreach (var id in _files.Keys.Where(id => !ids.Contains(id)))
+            {
+                if (_files.TryRemove(id, out var removed))
+                {
+                    removed.Stop.Cancel();
+                    _cache.Remove(id);
+                }
+            }
+
+            foreach (var track in queue)
+            {
+                var file = track.File;
+                if (_files.TryGetValue(file.FileId, out var existing))
+                {
+                    if (existing.File != file || existing.TrackId != track.Id)
+                    {
+                        throw new InvalidDataException("A shared file changed identity.");
+                    }
+
+                    continue;
+                }
+
+                if (track.UploaderId == _memberId)
+                {
+                    if (!_offered.Remove(file.FileId, out var original) || original.Offer != file)
+                    {
+                        throw new InvalidDataException("Unknown upload.");
+                    }
+
+                    _files[file.FileId] = new Entry(track.Id, file, original, null);
+                }
+                else
+                {
+                    var peer = findPeer(track.UploaderId) ?? throw new InvalidDataException("Missing uploader.");
+                    _files[file.FileId] = new Entry(track.Id, file, null, peer);
+                }
+            }
+
+            _queue = queue;
+        }
+
+        if (update.Queue is not null || update.Playback is { } playback && playback.TrackId != _playing)
+        {
+            _playing = update.Playback?.TrackId ?? _playing;
+            _prefetch?.Cancel();
+            _prefetch = new CancellationTokenSource();
+            var token = _prefetch.Token;
+            var index = Math.Max(0, Array.FindIndex(_queue, t => t.Id == _playing));
+            // a slow or unavailable next track must not stall the current download
+            foreach (var track in _queue.Skip(index).Take(2))
+            {
+                var entry = _files[track.File.FileId];
+                if (entry.Local is null)
+                {
+                    var prefixOnly = track.Id != _queue[index].Id;
+                    _ = Task.Run(() => WarmAsync(entry, prefixOnly, token));
+                }
+            }
+        }
+    }
+
+    public Task<byte[]> ReadForPeerAsync(MediaPeer sender, ChunkRequest request, CancellationToken token)
+    {
+        if (!_files.TryGetValue(request.FileId, out var file) || file.Peer == sender ||
+            (!_hosting && file.Local is null))
+        {
+            throw new InvalidDataException("Unknown shared file.");
+        }
+
+        return ReadAsync(file, request.Index, token);
+    }
+
+    private async Task<byte[]> ReadForPlayerAsync(Guid id, int index, CancellationToken token)
+    {
+        if (!_files.TryGetValue(id, out var entry))
+        {
+            throw new IOException("Track removed.");
+        }
+
+        try
+        {
+            var bytes = await ReadAsync(entry, index, token);
+            Volatile.Write(ref entry.Cursor, index);
+            return bytes;
+        }
+        catch (Exception ex) when (IsTransferError(ex))
+        {
+            if (!entry.Stop.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                Post(() => Error?.Invoke("Unable to buffer audio. Check the original file and uploader."));
+            }
+
+            throw;
+        }
+    }
+
+    // warm the current and next tracks, then read ahead from the most recent seek
+    private async Task WarmAsync(Entry current, bool prefixOnly, CancellationToken token)
+    {
+        try
+        {
+            var count = current.File.ChunkCount;
+            for (var i = 0; i < Math.Min(2, count); i++)
+            {
+                await ReadAsync(current, i, token);
+            }
+
+            if (prefixOnly)
+            {
+                return;
+            }
+
+            var next = 2;
+            var lastCursor = 0;
+            var visited = 0;
+            while (visited < count && _cache.Count(current.File.FileId) < count)
+            {
+                token.ThrowIfCancellationRequested();
+                var cursor = Volatile.Read(ref current.Cursor);
+                if (Math.Abs(cursor - lastCursor) > 1)
+                {
+                    next = cursor + 1;
+                    visited = 0;
+                }
+
+                lastCursor = cursor;
+                // bound prefetch on long tracks, leaving space for the next track and seeks
+                if (count > 2048 && next > cursor + 12)
+                {
+                    await Task.Delay(150, token);
+                    continue;
+                }
+
+                await ReadAsync(current, next % count, token);
+                next++;
+                visited++;
+            }
+        }
+        catch (Exception ex) when (IsTransferError(ex))
+        {
+            // demand reads retry transient failures and report errors to the player
+        }
+    }
+
+    private async Task<byte[]> ReadAsync(Entry entry, int index, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        entry.Stop.Token.ThrowIfCancellationRequested();
+        var length = entry.File.LengthOf(index);
+        if (length == 0)
+        {
+            throw new InvalidDataException("Invalid audio chunk.");
+        }
+
+        if (entry.Local is { } source)
+        {
+            var info = new FileInfo(source.Path);
+            if (!info.Exists || info.Length != source.Offer.Size || info.LastWriteTimeUtc != source.ModifiedUtc)
+            {
+                throw new IOException("The original audio file changed.");
+            }
+
+            using var stream = new FileStream(source.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                1, FileOptions.Asynchronous | FileOptions.RandomAccess);
+            stream.Position = (long)index * entry.File.ChunkSize;
+            var bytes = new byte[length];
+            await stream.ReadExactlyAsync(bytes, token);
+            return bytes;
+        }
+
+        if (_cache.Read(entry.File, index) is { } cached)
+        {
+            return cached;
+        }
+
+        // concurrent HTTP requests, prefetch and relay work share one transfer per chunk
+        var pending = entry.Fetches.GetOrAdd(index,
+            i => new Lazy<Task<byte[]>>(() => FetchAsync(entry, i)));
+        return await pending.Value.WaitAsync(token);
+    }
+
+    private async Task<byte[]> FetchAsync(Entry entry, int index)
+    {
+        try
+        {
+            if (_cache.Read(entry.File, index) is { } cached)
+            {
+                return cached;
+            }
+
+            var bytes = await entry.Peer!.FetchAsync(entry.File, index, entry.Stop.Token);
+            var evicted = _cache.Write(entry.File, index, bytes, entry.Stop.Token);
+            if (evicted != Guid.Empty && evicted != entry.File.FileId && _files.TryGetValue(evicted, out var old))
+            {
+                Report(old, false);
+            }
+
+            Report(entry, index == 0);
+            return bytes;
+        }
+        finally
+        {
+            entry.Fetches.TryRemove(index, out _);
+        }
+    }
+
+    private void Report(Entry entry, bool first)
+    {
+        var count = _cache.Count(entry.File.FileId);
+        var percent = (int)(100L * count / entry.File.ChunkCount);
+        var previous = Interlocked.Exchange(ref entry.Percent, percent);
+        if (previous != percent || first)
+        {
+            Post(() =>
+            {
+                if (!entry.Stop.IsCancellationRequested)
+                {
+                    // a busy UI can receive many queued progress callbacks after completion
+                    var latest = Volatile.Read(ref entry.Percent);
+                    var changed = latest != entry.DisplayedPercent;
+                    if (first || changed)
+                    {
+                        var report = first || latest == 100 || entry.DisplayedPercent == 100;
+                        entry.DisplayedPercent = latest;
+                        Progress?.Invoke(entry.File.FileId, latest, report);
+                    }
+                }
+            });
+        }
+    }
+
+    private void Post(Action callback)
+    {
+        if (_context is null)
+        {
+            callback();
+        }
+        else
+        {
+            _context.Post(_ => { if (!_disposed) callback(); }, null);
+        }
+    }
+
+    internal static bool IsTransferError(Exception ex) =>
+        RoomSession.IsConnectionError(ex) || ex is UnauthorizedAccessException;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _prefetch?.Cancel();
+        _proxy.Dispose();
+        foreach (var entry in _files.Values)
+        {
+            entry.Stop.Cancel();
+        }
+
+        _files.Clear();
+        _offered.Clear();
+        _cache.Dispose();
+    }
+
+    /// <summary>One local original or remote cache entry, valid only while queued.</summary>
+    private sealed class Entry(Guid trackId, MediaOffer file, LocalTrack? local, MediaPeer? peer)
+    {
+        public Guid TrackId { get; } = trackId;
+        public MediaOffer File { get; } = file;
+        public LocalTrack? Local { get; } = local;
+        public MediaPeer? Peer { get; } = peer;
+        public CancellationTokenSource Stop { get; } = new();
+        public ConcurrentDictionary<int, Lazy<Task<byte[]>>> Fetches { get; } = new();
+        public int Cursor;
+        public int Percent;
+        public int DisplayedPercent;
+    }
+}

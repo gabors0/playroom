@@ -4,11 +4,12 @@ playroom is an Avalonia desktop app (.NET 10) for listening to music together in
 
 ## Current state
 
-- **Phases 1–6 are implemented**, including local audio, same-machine rooms, progressive streaming, LAN rooms and playback sync.
+- **Phases 1–7 are implemented**, including local audio, same-machine rooms, progressive streaming, LAN rooms, playback sync and optional internet signaling.
   - Real local audio playback runs through `Services/IMediaPlayer.cs` (`Services/LibVlcMediaPlayer.cs` at runtime, `Services/NullMediaPlayer.cs` for the Avalonia designer), backed by `Models/MediaSource.cs` and `Services/AudioMetadataReader.cs`.
   - `HostedRoom` owns membership, permissions, the queue and playback. `RoomSession` handles admission and dispatches updates over `IRoomTransport` on the UI synchronization context.
   - `TcpRoomTransport` uses loopback by default or TLS on one selected private IPv4 address. Keep solo playback independent of rooms.
   - `RoomClock` estimates host time. `PlaybackSync` schedules queue items using the host's monotonic timestamps. The player corrects drift locally and cancels pending starts when commands change.
+  - `Signaling/worker.mjs` and `SignalingClient` handle temporary internet codes and WebRTC setup. Pending peers have no room membership. Keep room passwords, chat, queue, audio and playback traffic off the signaling connection. Phase 8 adds the data transport.
   - `RoomMedia` keeps original paths local. `MediaPeer` transfers chunks by file ID through the host. `LocalMediaProxy` serves HTTP ranges from the per-session `ChunkCache` and fetches missing data on demand.
 - **Stay inside the current phase's scope.** Leave out anything `project_plan.md` lists under "Things to avoid in the MVP".
 
@@ -21,6 +22,8 @@ dotnet run
 
 Run `dotnet run --project Tests/Playroom.Integration.csproj` with port 48392 available for the two-process headless LibVLC integration test.
 Append `-- --lan` on a trusted network to include a temporary LAN room and a second process connecting via the machine's own private IPv4 address.
+
+For signaling changes, see [Signaling/README.md](Signaling/README.md). From `Signaling/`, run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm test`, `pnpm run test:desktop` and `pnpm run check`. These checks use a local runtime and a deployment dry run.
 
 ## Conventions
 

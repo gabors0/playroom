@@ -78,6 +78,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (SetProperty(ref _currentRoom, value))
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
+                OnPropertyChanged(nameof(CanOfferInternetCode));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
                 OnPropertyChanged(nameof(IsReconnectingInRoom));
@@ -314,6 +315,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         _settingsService = settingsService;
         _settings = _settingsService.Load();
+        _signalingUrlDraft = _settings.SignalingUrl ?? "";
         _userName = string.IsNullOrWhiteSpace(_settings.UserName) ? "Guest" : _settings.UserName;
         _settings = _settings with { UserName = _userName };
         _themePreference = _settings.Theme;
@@ -340,6 +342,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinAsync(withCode: true));
         JoinLocalCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false));
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
+        SaveSignalingUrlCommand = new RelayCommand(SaveSignalingUrl);
+        StartSignalingCommand = new AsyncRelayCommand(StartSignalingAsync);
+        StopSignalingCommand = new RelayCommand(StopSignaling);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
@@ -471,6 +476,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void NotifyJoinCodeCopied()
     {
+        CopyInternetCodeText = "Copy code";
         IsJoinCodeCopied = true;
         IsLanAddressCopied = false;
         _copyFeedbackTimer.Stop();
@@ -479,6 +485,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void NotifyLanAddressCopied()
     {
+        CopyInternetCodeText = "Copy code";
         IsLanAddressCopied = true;
         IsJoinCodeCopied = false;
         _copyFeedbackTimer.Stop();
@@ -495,6 +502,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private void ClearCopyFeedback()
     {
         _copyFeedbackTimer.Stop();
+        CopyInternetCodeText = "Copy code";
         IsJoinCodeCopied = false;
         IsLanAddressCopied = false;
     }

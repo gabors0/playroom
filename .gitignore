@@ -42,6 +42,13 @@ artifacts/
 *.log
 *.binlog
 
+# Cloudflare signaling development
+Signaling/node_modules/
+Signaling/.wrangler/
+Signaling/.dev.vars*
+Signaling/.env*
+Signaling/dist/
+
 # OS files
 .DS_Store
 Thumbs.db

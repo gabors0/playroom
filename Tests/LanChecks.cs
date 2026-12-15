@@ -32,9 +32,6 @@ internal static class LanChecks
         }
 
         Check(true, "ambiguous and unsupported addresses rejected");
-        var rebased = new Playback(Guid.NewGuid(), true, 4300, long.MaxValue).AtReceiveTime();
-        Check(rebased.AtMs <= Environment.TickCount64 && Environment.TickCount64 - rebased.AtMs < 1000 &&
-              rebased.PositionNow() is >= 4300 and < 5300, "client ignores foreign uptime");
         var state = new HostedRoom("Owner", "Reconnect", "test");
         var member = Guid.NewGuid();
         state.Join(member, new("Admin", "test", null, RoomSession.Protocol));
@@ -164,6 +161,7 @@ internal static class LanChecks
         client.ChatDraft = "before disconnect";
         client.SendChatMessageCommand.Execute(null);
         await Until(() => host.ChatMessages.Any(m => m.Body == "before disconnect"), "chat reached the owner");
+        await SyncChecks.CheckPlayerAsync(host, client, engine);
 
         DropConnection(client);
         await Until(() => client.IsConnecting && room.Members.Count == 1, "interrupted connection detected");
@@ -176,10 +174,19 @@ internal static class LanChecks
               Math.Abs(client.Player.Position - 5) < 0.1 && !client.Player.IsPlaying &&
               client.ChatMessages.Any(m => m.Body == "before disconnect"),
             "reconnect refreshes queue and paused position and preserves local chat");
-        room.Members[1].RemoveCommand!.Execute(null);
-        await Until(() => client.CurrentRoom is null && client.StatusError.Contains("removed") && !client.IsConnecting,
-            "owner removal ends the session without retry");
-        await JoinAsync();
+        // remove immediately while clock probes and range requests are in flight
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var disconnected = new TaskCompletionSource<(string Reason, bool Retry)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            client.Player.Session!.Disconnected += (reason, retry) => disconnected.TrySetResult((reason, retry));
+            room.Members[1].RemoveCommand!.Execute(null);
+            var result = await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Check(!result.Retry && client.CurrentRoom is null && client.StatusError.Contains("removed") &&
+                  !client.IsConnecting, $"owner removal ends the session without retry ({result.Reason})");
+            await JoinAsync();
+        }
+
         DropConnection(client);
         await Until(() => client.IsConnecting && room.Members.Count == 1, "second interruption detected");
         client.LeaveRoomCommand.Execute(null);

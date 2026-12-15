@@ -1,6 +1,8 @@
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
@@ -32,7 +34,21 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private bool _disposed;
     private volatile int _loadVersion;
 
-    internal RoomSession? Session { get; set; }
+    private RoomSession? _session;
+    private Playback? _roomPlayback;
+    private CancellationTokenSource? _pendingStart;
+    private long _nextCorrectionMs;
+
+    internal RoomSession? Session
+    {
+        get => _session;
+        set
+        {
+            CancelStart();
+            _roomPlayback = null;
+            _session = value;
+        }
+    }
 
     public PlayerViewModel(
         ObservableCollection<QueueTrackViewModel> queue,
@@ -159,7 +175,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         $"{QueueTrackViewModel.FormatTime(TimeSpan.FromSeconds(Math.Floor(Position)))} / " +
         $"{(CurrentTrack is null ? "0:00" : CurrentTrack.DurationText)}";
 
-    public string NowPlayingText => CurrentTrack?.DisplayTitle ?? string.Empty;
+    public string NowPlayingText => _pendingStart is not null
+        ? $"Preparing · {CurrentTrack?.DisplayTitle}" : CurrentTrack?.DisplayTitle ?? string.Empty;
 
     // local volume, 0 to 100; not synced to the room
     private double _volume = DefaultVolume;
@@ -298,55 +315,131 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     internal void ApplyPlayback(Playback state)
     {
         var track = _queue.FirstOrDefault(item => item.Id == state.TrackId);
-        if (track is null)
+        if (track is null || Session is not { } session)
         {
             Stop();
             return;
         }
 
+        CancelStart();
+        _loadVersion++;
         _isSeeking = false;
-        var position = TimeSpan.FromMilliseconds(state.PositionNow());
-        if (track.Duration > TimeSpan.Zero && position > track.Duration)
+        _nextCorrectionMs = 0;
+        var wasPaused = _roomPlayback is { Playing: false } previous && previous.TrackId == state.TrackId;
+        var resume = wasPaused && _roomPlayback?.PositionMs == state.PositionMs;
+        _roomPlayback = state;
+        if (_hasLoadedCurrentTrack)
         {
-            position = track.Duration;
-        }
-
-        if (!state.Playing)
-        {
-            // a late join or skip while paused must never start sound
-            if (_hasLoadedCurrentTrack && CurrentTrack == track && _mediaPlayer.IsPlaying)
+            if (CurrentTrack != track || IsPlaying && !_mediaPlayer.IsPlaying)
             {
-                _mediaPlayer.Pause();
-            }
-            else if (_hasLoadedCurrentTrack && (CurrentTrack != track || IsPlaying))
-            {
-                _loadVersion++;
                 _mediaPlayer.Stop();
                 _hasLoadedCurrentTrack = false;
             }
-
-            CurrentTrack = track;
-            IsPlaying = false;
-            SetPositionFromPlayer(position.TotalSeconds);
-            return;
-        }
-
-        if (CurrentTrack != track || !_hasLoadedCurrentTrack)
-        {
-            if (!LoadAndPlayTrack(track, position) && Session?.IsHost == true)
+            else if (_mediaPlayer.IsPlaying)
             {
-                Session.Request(new(RoomAction.Failed, track.Id));
+                _mediaPlayer.Pause();
             }
         }
-        else
+
+        CurrentTrack = track;
+        IsPlaying = state.Playing;
+        SetPositionFromPlayer(PlaybackSync.Position(state, session.Sync.NowMs, track.Duration) / 1000d);
+        if (!state.Playing)
         {
-            SeekEngine(position.TotalSeconds);
-            SetPositionFromPlayer(position.TotalSeconds);
-            if (!IsPlaying)
+            // seeking a paused track updates its engine without starting playback
+            var drift = (long)_mediaPlayer.Position.TotalMilliseconds - state.PositionMs;
+            if (_hasLoadedCurrentTrack && (wasPaused && !resume || PlaybackSync.NeedsCorrection(drift, true)))
             {
-                _mediaPlayer.Resume();
-                IsPlaying = true;
+                SeekEngine(Position);
             }
+
+            if (!track.IsRemote || state.PositionMs == 0)
+            {
+                return;
+            }
+        }
+
+        _pendingStart = new CancellationTokenSource();
+        OnPropertyChanged(nameof(NowPlayingText));
+        _ = PreparePlaybackAsync(session, state, track, resume, _pendingStart);
+    }
+
+    private async Task PreparePlaybackAsync(RoomSession session, Playback state, QueueTrackViewModel track,
+        bool resume, CancellationTokenSource pending)
+    {
+        try
+        {
+            var target = await session.Sync.PrepareAsync(state, track.Duration, pending.Token);
+            if (pending.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _pendingStart = null;
+            OnPropertyChanged(nameof(NowPlayingText));
+            if (!state.Playing)
+            {
+                // a paused seek can warm its range without starting the decoder
+                return;
+            }
+
+            if (!_hasLoadedCurrentTrack)
+            {
+                if (!LoadAndPlayTrack(track, TimeSpan.FromMilliseconds(target)))
+                {
+                    IsPlaying = false;
+                    if (session.IsHost)
+                    {
+                        session.Request(new(RoomAction.Failed, track.Id));
+                    }
+                }
+
+                return;
+            }
+
+            var drift = (long)_mediaPlayer.Position.TotalMilliseconds - target;
+            if (!resume || PlaybackSync.NeedsCorrection(drift, onCommand: true))
+            {
+                SeekEngine(target / 1000d);
+            }
+
+            SetPositionFromPlayer(target / 1000d);
+            _mediaPlayer.Resume();
+        }
+        catch (Exception ex) when (RoomMedia.IsTransferError(ex))
+        {
+            if (!pending.IsCancellationRequested)
+            {
+                _pendingStart = null;
+                OnPropertyChanged(nameof(NowPlayingText));
+                if (!state.Playing)
+                {
+                    // retry the optional prefetch on resume
+                    return;
+                }
+
+                IsPlaying = false;
+                ErrorOccurred?.Invoke("Could not buffer this track. Check the original file and uploader.");
+                if (session.IsHost)
+                {
+                    session.Request(new(RoomAction.Failed, track.Id));
+                }
+            }
+        }
+        finally
+        {
+            pending.Dispose();
+        }
+    }
+
+    private void CancelStart()
+    {
+        var pending = _pendingStart;
+        _pendingStart = null;
+        pending?.Cancel();
+        if (pending is not null)
+        {
+            OnPropertyChanged(nameof(NowPlayingText));
         }
     }
 
@@ -362,6 +455,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     // unloads the current track, used when leaving a room or reaching the end of the queue
     public void Stop()
     {
+        CancelStart();
+        _roomPlayback = null;
         _loadVersion++;
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
@@ -378,6 +473,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         _disposed = true;
+        CancelStart();
 
         _mediaPlayer.PositionChanged -= OnMediaPositionChanged;
         _mediaPlayer.DurationChanged -= OnMediaDurationChanged;
@@ -581,17 +677,34 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private void OnMediaPositionChanged(TimeSpan position)
     {
         var version = _loadVersion;
+        var measured = Environment.TickCount64;
         _dispatchToUi(() =>
         {
             if (_disposed || version != _loadVersion || !_hasLoadedCurrentTrack || CurrentTrack is null ||
-                _isSeeking || (Session is not null && !IsPlaying))
+                _isSeeking || _pendingStart is not null || (Session is not null && !IsPlaying))
             {
                 return;
             }
 
-            if (Environment.TickCount64 < _seekGuardUntilMs)
+            if (measured < _seekGuardUntilMs)
             {
                 return;
+            }
+
+            // compare the engine at callback time, before any UI dispatcher delay
+            if (Session is { } session && _roomPlayback is { Playing: true } state && measured >= _nextCorrectionMs)
+            {
+                var expected = PlaybackSync.Position(state, measured + session.Clock.OffsetMs, CurrentTrack.Duration);
+                var drift = (long)position.TotalMilliseconds - expected;
+                if (PlaybackSync.NeedsCorrection(drift, onCommand: false))
+                {
+                    // a local correction never issues a seek to the other members
+                    _nextCorrectionMs = Environment.TickCount64 + 2000;
+                    var target = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration) / 1000d;
+                    SeekEngine(target);
+                    SetPositionFromPlayer(target);
+                    return;
+                }
             }
 
             SetPositionFromPlayer(position.TotalSeconds);
@@ -647,7 +760,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         var version = _loadVersion;
         _dispatchToUi(() =>
         {
-            if (_disposed || version != _loadVersion || CurrentTrack is null || !_hasLoadedCurrentTrack)
+            if (_disposed || version != _loadVersion || CurrentTrack is null || !_hasLoadedCurrentTrack ||
+                _pendingStart is not null || Session is not null && !IsPlaying)
             {
                 return;
             }

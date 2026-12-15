@@ -36,9 +36,13 @@ internal sealed record ChunkData(Guid RequestId, byte[]? Bytes);
 /// <summary>Reports a playable prefix or a complete cached file to the host.</summary>
 internal sealed record BufferState(Guid FileId, bool Complete);
 
+/// <summary>Host monotonic timestamps bracketing the handling of a join or clock probe.</summary>
+internal sealed record ClockStamp(long ReceivedMs, long SentMs);
+
 /// <summary>Multiplexes control traffic and transfers over the same ordered connection.</summary>
 internal sealed record RoomPacket(RoomCommand? Command = null, RoomUpdate? Update = null,
-    ChunkRequest? Request = null, ChunkData? Data = null, BufferState? Buffer = null, string? Closed = null);
+    ChunkRequest? Request = null, ChunkData? Data = null, BufferState? Buffer = null, string? Closed = null,
+    long? ProbeMs = null, ClockStamp? Stamp = null);
 
 /// <summary>Each addition has its own identity, even when a file is repeated.</summary>
 internal sealed record RoomTrack(Guid Id, MediaOffer File, Guid UploaderId, string AddedBy);
@@ -46,16 +50,12 @@ internal sealed record RoomTrack(Guid Id, MediaOffer File, Guid UploaderId, stri
 /// <summary>Identity and permissions assigned by the host.</summary>
 internal sealed record RoomMember(Guid Id, string Name, RoomRole Role);
 
-/// <summary>Position anchored to this machine's monotonic clock.</summary>
+/// <summary>Queue item and position to play at a specific time on the host's monotonic clock.</summary>
 internal sealed record Playback(Guid TrackId, bool Playing, long PositionMs, long AtMs)
 {
     public static Playback Stopped { get; } = new(Guid.Empty, false, 0, 0);
 
-    public long PositionNow() => PositionMs + (Playing ? Math.Max(0, Environment.TickCount64 - AtMs) : 0);
-
-    public Playback AtSendTime() => this with { PositionMs = PositionNow(), AtMs = 0 };
-
-    public Playback AtReceiveTime() => this with { AtMs = Environment.TickCount64 };
+    public long PositionAt(long hostMs) => PositionMs + (Playing ? Math.Max(0, hostMs - AtMs) : 0);
 }
 
 /// <summary>Host-stamped chat or membership event.</summary>
@@ -63,7 +63,7 @@ internal sealed record RoomMessage(string Sender, string Body, DateTimeOffset Se
 
 /// <summary>Connection details returned only on successful admission.</summary>
 internal sealed record Welcome(Guid MemberId, string RoomName, string Code, bool HasPassword, int Protocol = 0,
-    Guid? ReconnectToken = null);
+    Guid? ReconnectToken = null, ClockStamp? Stamp = null);
 
 /// <summary>The first update is complete. Subsequent updates contain only changed sections.</summary>
 internal sealed record RoomUpdate(Welcome? Welcome = null, RoomMember[]? Members = null,

@@ -53,6 +53,35 @@ internal sealed class RoomMedia : IDisposable
     public bool Retain(Guid fileId) =>
         _files.TryGetValue(fileId, out var entry) && _cache.PinIfComplete(entry.File);
 
+    // hint the cache with the approximate time range, leaving exact byte seeks to the decoder
+    public Task PrepareAsync(Guid trackId, long positionMs, CancellationToken cancellation)
+    {
+        var track = Array.Find(_queue, item => item.Id == trackId);
+        if (track is null || !_files.TryGetValue(track.File.FileId, out var entry) || entry.Local is not null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var file = entry.File;
+        var duration = file.Metadata.Duration.TotalMilliseconds;
+        var fraction = duration > 0 ? Math.Clamp(positionMs / duration, 0, 1) : 0;
+        var target = Math.Min(file.ChunkCount - 1, (int)(file.Size * fraction / file.ChunkSize));
+        Volatile.Write(ref entry.Cursor, target);
+        return Task.Run(async () =>
+        {
+            // these requests share in-flight transfers with prefetch and the range proxy
+            var header = ReadAsync(entry, 0, cancellation);
+            if (target > 0)
+            {
+                await Task.WhenAll(header, ReadAsync(entry, target, cancellation));
+            }
+            else
+            {
+                await header;
+            }
+        }, cancellation);
+    }
+
     public void Apply(RoomUpdate update, Func<Guid, MediaPeer?> findPeer)
     {
         if (update.RejectedFiles is { } rejected)
@@ -191,8 +220,8 @@ internal sealed class RoomMedia : IDisposable
                 return;
             }
 
-            var next = 2;
-            var lastCursor = 0;
+            var lastCursor = Volatile.Read(ref current.Cursor);
+            var next = Math.Max(2, lastCursor + 1);
             var visited = 0;
             while (visited < count && _cache.Count(current.File.FileId) < count)
             {

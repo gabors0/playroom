@@ -4,7 +4,7 @@ A cross-platform desktop app for listening to music together in private rooms, i
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Phase 5 · LAN rooms.** Computers on a private IPv4 network can share a queue, chat and stream original audio. Clock synchronization and internet joining are [planned](#roadmap).
+> **Phase 6 · Synchronized playback.** Rooms on one computer or a private IPv4 network now use a shared playback timeline. Internet joining is [planned](#roadmap).
 
 ## Features (current)
 
@@ -14,6 +14,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Local audio playback**: play, pause, seek, previous/next, live position and duration, volume and mute powered by LibVLCSharp. Only **Owner** and **Admin** roles can control playback or edit the queue; **Member** can also add tracks.
 - **Room view** shows connected members and live chat. The owner can change roles or remove members. New and manual joins start as Guests.
 - **Automatic reconnect** restores the latest queue, playback position and previous role after a short interruption. Leave the room to stop retrying.
+- **Synchronized playback** schedules starts and seeks on the host's clock. Late listeners catch up after buffering. Large timing differences trigger a local correction.
 - **Progressive playback** starts while the rest of the track downloads. Seek to request a different part of a file. A thin line under a remote track shows progress until it finishes caching. Hover over the status icon for details.
 - **Local mode** keeps solo playback available without opening a network connection.
 - **Settings**: display name and theme (System / Light / Dark), saved to a JSON file, plus a keyboard shortcut reference.
@@ -41,7 +42,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 ### Listen on two computers
 
-1. Use the same Phase 5 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
+1. Use the same Phase 6 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
 2. On the host, choose your private IPv4 address under **Host on**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
 3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password, then select **Join by address**.
 4. Compare the displayed room code with the host's code. Select **Codes match · Join** only if they match. The client verifies the host's TLS certificate before sending the join details. Anyone who can reach the room can see its code, so use a password for access control.
@@ -54,6 +55,14 @@ The host listens on the selected address only. Supported LAN ranges are `10.0.0.
 Open two copies of playroom. Leave **Host on** set to **This computer only** and create a room. In the second copy, enter the password if required, then use the short code and **Join on this computer** or join by address at `127.0.0.1:48392`. Loopback messages are unencrypted. Use a room-specific password on a trusted computer.
 
 Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a connection drops, the client retries for up to 25 seconds using a one-use, in-memory return ticket. On LAN it also checks the same host certificate. Leaving as host closes the room. A new room at the same address needs a fresh join.
+
+### Playback timing
+
+The host schedules playback **350 ms ahead** so each player can prepare its source. Pause takes effect immediately. Seeking while paused keeps the room silent. A newer playback command or leaving the room cancels a pending start. Solo playback starts immediately.
+
+Clients estimate the host's monotonic clock when joining and refresh the estimate during playback. A listener joining mid-track or seeking into an uncached region requests the file header and an estimated target chunk. LibVLC handles exact byte ranges. If buffering runs past the scheduled start, playback begins at the updated host position.
+
+Each player compares its reported position with the room timeline. Differences below 250 ms are ignored. Differences from 250 to 750 ms are corrected on the next playback command. Larger differences trigger a local seek, with a two-second cooldown to avoid repeated corrections. Hardware output latency and network conditions can still affect what listeners hear.
 
 ### Streaming and cache
 
@@ -69,7 +78,7 @@ Close any existing localhost room first so the default port is available.
 dotnet run --project Tests/Playroom.Integration.csproj
 ```
 
-The test starts two headless Avalonia windows in separate processes using LibVLC, generated WAV files and isolated settings. It checks admission, role changes, chat, queue editing, playback timing, seeking, automatic advance, reconnect after a forced drop, member removal and shutdown. It also stalls a chunk during playback, checks exact HTTP response bytes and cache eviction, and routes an upload through the host to a third listener.
+The test starts two headless Avalonia windows in separate processes using LibVLC, generated WAV files and isolated settings. It checks admission, role changes, chat, queue editing, playback timing, seeking, automatic advance, reconnect after a forced drop, member removal and shutdown. It also stalls a chunk during playback, checks exact HTTP response bytes and cache eviction, and routes an upload through the host to a third listener. Sync checks cover different clock offsets, delayed replies, cancelled starts and buffering past a deadline. The test moves a running LibVLC client four seconds behind and ahead, then checks that it returns to within 250 ms of the timeline.
 
 To exercise LAN hosting, run the following on a trusted network. This adds a temporary password-protected room on a private IPv4 interface and checks TLS verification, playback in another process, permissions and recovery on the same machine.
 
@@ -95,6 +104,8 @@ Services/
   AudioMetadataReader.cs     Reads audio tags and duration via TagLibSharp
   HostedRoom.cs              Host decisions, role checks and playback state
   RoomSession.cs             Join handshake, member lifecycle and ordered updates
+  RoomClock.cs               Host clock estimate from recent round trips
+  PlaybackSync.cs            Queue item scheduling, late starts and drift thresholds
   RoomAddress.cs             Private IPv4 interface selection and endpoint parsing
   TcpRoomTransport.cs        Loopback TCP and verified LAN TLS connections
   MediaPeer.cs               Routes chunk requests and responses alongside room messages
@@ -123,7 +134,7 @@ The host never re-encodes or streams live audio. Instead:
 
 - The **host owns room state**: the queue, the members and their permissions. It sends timestamped sync commands such as "play item X at position Y, starting at host time T".
 - **Each client plays the original media locally** with LibVLCSharp.
-- **Playback uses a local monotonic clock**. For LAN joins and commands the host sends the current position and the client anchors it to its own clock on receipt. Network delay and drift correction are planned for Phase 6. The host alone advances the queue when playback ends. Volume and mute are independent.
+- **Playback follows the host clock**. The scheduler works with queue item IDs and time positions. Media preparation handles the underlying source. The host alone advances the queue when playback ends. Volume and mute are independent.
 - **Progressive streaming** uses 128 KiB chunks over the room connection. LibVLC requests byte ranges from a per-session HTTP proxy bound to `127.0.0.1` on a dynamic port. Cache misses go to the host, which reads its own originals or requests chunks from the uploader.
 - **Transport is abstracted** through `IRoomTransport`. LAN rooms use TLS with a new certificate for each room. Same-computer rooms use loopback TCP. WebRTC is planned.
 - **Internet joining** will go through a small signaling service (Cloudflare Worker + Durable Object) that only exchanges room codes and WebRTC setup. It stores no music, accounts or history.
@@ -146,7 +157,7 @@ Full details are in [`project_plan.md`](project_plan.md).
 3. ✅ Two-instance localhost prototype (host + client on one machine)
 4. ✅ Progressive chunked streaming and cache
 5. ✅ LAN rooms with permissions and reconnect handling
-6. Host-authoritative playback sync
+6. ✅ Host-authoritative playback sync
 7. Cloudflare signaling service for room codes
 8. WebRTC transport
 9. UX polish: invite links, drag and drop, connection status, album art

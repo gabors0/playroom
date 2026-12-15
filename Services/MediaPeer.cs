@@ -14,8 +14,43 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
     private readonly SemaphoreSlim _outbound = new(4);
     private readonly SemaphoreSlim _inbound = new(8);
     private readonly CancellationTokenSource _closed = new();
+    private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object _sendLock = new();
+    private volatile bool _closing;
 
-    public Task SendAsync(RoomPacket packet) => transport.SendAsync(packet);
+    public Task SendAsync(RoomPacket packet)
+    {
+        lock (_sendLock)
+        {
+            return _closing ? Task.CompletedTask : transport.SendAsync(packet);
+        }
+    }
+
+    public async Task CloseAsync(string reason)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        try
+        {
+            Task notice;
+            lock (_sendLock)
+            {
+                _closing = true;
+                notice = transport.SendAsync(new RoomPacket(Closed: reason));
+            }
+
+            await notice.WaitAsync(timeout.Token).ConfigureAwait(false);
+            // let the other side read the reason and close first, even with requests in flight
+            await _finished.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RoomSession.IsConnectionError(ex))
+        {
+            // a stalled or broken peer cannot hold up leaving the room
+        }
+        finally
+        {
+            Dispose();
+        }
+    }
 
     public async Task<byte[]> FetchAsync(MediaOffer file, int index, CancellationToken cancellation)
     {
@@ -48,6 +83,12 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
         while (true)
         {
             var packet = await transport.ReceiveAsync<RoomPacket>(_closed.Token).ConfigureAwait(false);
+            if (_closing && packet.Closed is null)
+            {
+                // drain pending packets without servicing new work after removal
+                continue;
+            }
+
             if (packet.Data is { } data)
             {
                 if (data.Bytes?.Length > MediaOffer.BlockSize)
@@ -105,6 +146,11 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
 
     public void Dispose()
     {
+        if (!_finished.TrySetResult())
+        {
+            return;
+        }
+
         _closed.Cancel();
         transport.Dispose();
     }

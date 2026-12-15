@@ -57,7 +57,15 @@ internal static class Program
                 }
                 else if (args is ["--signaling", var service])
                 {
-                    await SignalingChecks.RunAsync(vm, directory, service);
+                    var path = CreateSilence(directory);
+                    var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await SignalingChecks.RunAsync(vm, directory, service, path);
+                    await LanChecks.CheckRoomAsync(vm, directory, path, lan: false, service: service);
+                    await HostAsync(path, shorter, service);
+                }
+                else if (args is ["--webrtc-listener", var origin, var invite])
+                {
+                    await ClientAsync(invite, CreateSilence(directory, name: "Upload.wav", upload: true), origin);
                 }
                 else if (args is ["--lan-listener", var address])
                 {
@@ -113,7 +121,7 @@ internal static class Program
         return client;
     }
 
-    private static async Task HostAsync(string path, string shorter)
+    private static async Task HostAsync(string path, string shorter, string? service = null)
     {
         _vm.UserName = "Owner";
         _vm.NewRoomNameDraft = "Test room";
@@ -128,13 +136,20 @@ internal static class Program
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.Position.TotalSeconds > 0.4, "host playing");
 
-        using var client = StartClient(_vm.CurrentRoom!.JoinCode);
+        if (service != null)
+        {
+            await ((IAsyncRelayCommand)_vm.StartSignalingCommand).ExecuteAsync(null);
+            Check(_vm.HasInternetCode, "host issued a WebRTC invite for a second process");
+        }
+
+        var code = service == null ? _vm.CurrentRoom!.JoinCode : _vm.InternetCode;
+        using var client = service == null ? StartClient(code) : StartClient("--webrtc-listener", service, code);
         await Until(() => Received("ready") || client.HasExited, "waiting for client");
         Check(Received("ready"), "client joined mid-track and sent chat");
         var clientOrigin = long.Parse(_vm.ChatMessages.First(m => m.Body.StartsWith("origin ")).Body[7..]);
         var difference = Math.Abs(clientOrigin - Interlocked.Read(ref _playbackOrigin));
         Check(difference < 250, $"mid-track engine position estimates differ by {difference} ms");
-        Check(_vm.CurrentRoom.Members.Count == 2 && _vm.CurrentRoom.Members[1].Name == "Client",
+        Check(_vm.CurrentRoom!.Members.Count == 2 && _vm.CurrentRoom.Members[1].Name == "Client",
             "rename and membership");
         Check(Player.CurrentTrack == _vm.Queue[0], "guest cannot skip");
         Chat("welcome");
@@ -143,7 +158,7 @@ internal static class Program
         await Until(() => _vm.Queue.Count == 3, "member added a track");
         Check(_vm.Queue[2].AddedBy == "Client", "host assigned member");
         Check(_vm.Queue[2].IsRemote, "uploaded file uses the host proxy");
-        await StreamingChecks.CheckRelayAsync(_vm.Queue[2].FileId, _vm.CurrentRoom.JoinCode);
+        await StreamingChecks.CheckRelayAsync(_vm.Queue[2].FileId, code, service);
         await Until(() => _vm.CurrentRoom.Members.Count == 2, "relay listener disconnected");
         RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Admin);
         await Until(() => !Player.IsPlaying && Math.Abs(Player.Position - 6) < 0.05, "admin paused and sought");
@@ -166,7 +181,7 @@ internal static class Program
         Chat("rejoin");
         await Until(() => _vm.ChatMessages.Any(m => m.IsSystem && m.Body == "Client left the room."),
             "leave removed member");
-        await Until(() => Received("rejoined"), "address join restored paused state");
+        await Until(() => Received("rejoined"), "rejoin restored paused state");
         _vm.LeaveRoomCommand.Execute(null);
         await client.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
         Check(client.ExitCode == 0, "client disconnected cleanly");
@@ -177,15 +192,59 @@ internal static class Program
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.IsPlaying && _vm.CurrentRoom?.IsLocal == true, "solo mode still plays");
         _vm.IsLocalMode = false;
-        Console.WriteLine("PASS: two-process room and solo playback");
+        Console.WriteLine(service == null ? "PASS: two-process room and solo playback" :
+            "PASS: two-process WebRTC playback, upload and relay");
     }
 
     private static ComboBox? RolePicker() => _window.GetVisualDescendants().OfType<ComboBox>()
         .FirstOrDefault(c => c.IsEffectivelyVisible && c.DataContext is RoomMemberViewModel { CanChangeRole: true });
 
-    private static async Task ClientAsync(string code, string path)
+    private static async Task ClientAsync(string code, string path, string? service = null)
     {
         _vm.UserName = "Guest";
+        if (service == null)
+        {
+            await CheckLocalJoinAsync(code);
+        }
+        else
+        {
+            _vm.SignalingUrlDraft = service;
+            _vm.SaveSignalingUrlCommand.Execute(null);
+            await JoinInternetAsync(code);
+        }
+
+        Check(_vm.CurrentRoom is { IsHost: false, Name: "Test room", Members.Count: 2 } &&
+              _vm.Queue.Count == 2 && !_vm.CanControlPlayback && !_vm.CanAddMedia, "code join and snapshot");
+        await CheckPlaybackAsync(path);
+        _vm.LeaveRoomCommand.Execute(null);
+        if (service == null)
+        {
+            _vm.LanAddressDraft = "localhost";
+            _vm.JoinPasswordDraft = "sample";
+            await ((IAsyncRelayCommand)_vm.JoinLocalCommand).ExecuteAsync(null);
+        }
+        else
+        {
+            await JoinInternetAsync(code);
+        }
+
+        Check(_vm.CurrentRoom?.LocalMember?.Role == RoomRole.Guest && _vm.Queue.Count == 1 &&
+              !Player.IsPlaying && Player.Position == 4 && !_engine.IsPlaying, "paused rejoin");
+        Chat("rejoined");
+        await Until(() => !_vm.IsUserInRoom && _vm.StatusError.Contains("host"), "host exit");
+    }
+
+    private static async Task JoinInternetAsync(string code)
+    {
+        _vm.InternetJoinDraft = code;
+        _vm.JoinPasswordDraft = "sample";
+        await ((IAsyncRelayCommand)_vm.StartSignalingCommand).ExecuteAsync(null);
+        Check(_vm.CurrentRoom?.ConnectionKind == RoomConnectionKind.JoinedOverWebRtc,
+            "second process connected directly over WebRTC");
+    }
+
+    private static async Task CheckLocalJoinAsync(string code)
+    {
         _vm.CreateRoomCommand.Execute(null);
         Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("port"), "second host rejected");
         _vm.LanAddressDraft = "999.999.999.999";
@@ -200,8 +259,10 @@ internal static class Program
         Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("password"), "incorrect password rejected");
         _vm.JoinPasswordDraft = "sample";
         await ((IAsyncRelayCommand)_vm.JoinWithCodeCommand).ExecuteAsync(null);
-        Check(_vm.CurrentRoom is { IsHost: false, Name: "Test room", Members.Count: 2 } &&
-              _vm.Queue.Count == 2 && !_vm.CanControlPlayback && !_vm.CanAddMedia, "code join and snapshot");
+    }
+
+    private static async Task CheckPlaybackAsync(string path)
+    {
         Check(_vm.Queue.All(t => t.IsRemote && new Uri(t.Source.Location).IsLoopback), "local HTTP playback sources");
         await Until(() => _engine.IsPlaying && Interlocked.Read(ref _playbackOrigin) != 0, "client playing");
         Player.NextCommand.Execute(null);
@@ -241,14 +302,6 @@ internal static class Program
         await Until(() => _vm.Queue.Count == 0 && !Player.HasCurrentTrack && !_engine.IsPlaying, "clear stops playback");
         Chat("cleared");
         await Until(() => Received("rejoin"), "new queue ready");
-        _vm.LeaveRoomCommand.Execute(null);
-        _vm.LanAddressDraft = "localhost";
-        _vm.JoinPasswordDraft = "sample";
-        await ((IAsyncRelayCommand)_vm.JoinLocalCommand).ExecuteAsync(null);
-        Check(_vm.CurrentRoom?.LocalMember?.Role == RoomRole.Guest && _vm.Queue.Count == 1 &&
-              !Player.IsPlaying && Player.Position == 4 && !_engine.IsPlaying, "paused rejoin");
-        Chat("rejoined");
-        await Until(() => !_vm.IsUserInRoom && _vm.StatusError.Contains("host"), "host exit");
     }
 
     private static bool Received(string text) => _vm.ChatMessages.Any(m => !m.IsSystem && m.Body == text);

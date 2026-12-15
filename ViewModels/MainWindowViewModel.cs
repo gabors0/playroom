@@ -627,6 +627,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private void ClearRoomForms()
     {
         JoinCodeDraft = string.Empty;
+        InternetJoinDraft = string.Empty;
         LanAddressDraft = string.Empty;
         JoinPasswordDraft = string.Empty;
         NewRoomNameDraft = string.Empty;

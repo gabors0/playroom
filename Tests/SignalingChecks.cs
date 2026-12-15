@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Input;
+using playroom.Models;
 using playroom.Services;
 using playroom.ViewModels;
 using static playroom.Tests.Program;
@@ -8,7 +9,7 @@ namespace playroom.Tests;
 /// <summary>Exercises the desktop client and room controls against the local Worker runtime.</summary>
 internal static class SignalingChecks
 {
-    public static async Task RunAsync(MainWindowViewModel host, DirectoryInfo directory, string service)
+    public static async Task RunAsync(MainWindowViewModel host, DirectoryInfo directory, string service, string audio)
     {
         Check(SignalingClient.ServiceUri(service).IsLoopback, "isolated local signaling service");
         foreach (var invalid in new[] { "https://example.test/rooms", "http://example.test",
@@ -63,36 +64,84 @@ internal static class SignalingChecks
             "internet code issued independently of the local room");
         var code = host.InternetCode;
         guest.InternetJoinDraft = code.Replace("-", "").ToLowerInvariant();
-        await StartAsync(guest);
-        await Until(() => guest.SignalingStatus.Contains("Connected") && host.SignalingStatus.Contains("1 waiting"),
-            "host sees the guest in setup");
-        Check(!guest.IsUserInRoom && room.Members.Count == 1 && !guest.CanAddMedia &&
-              guest.Queue.Count == 0, "signaling never grants room access");
+        var opening = StartAsync(guest);
         guest.StopSignalingCommand.Execute(null);
-        await Until(() => host.SignalingStatus.Contains("0 waiting"), "pending guest removed on cancellation");
-        guest.InternetJoinDraft = code;
+        await opening;
+        Check(!guest.IsConnecting && !guest.IsUserInRoom && !guest.IsSignaling, "cancelled internet join");
+        guest.JoinPasswordDraft = "wrong";
         await StartAsync(guest);
-        await Until(() => guest.SignalingStatus.Contains("Connected"), "guest reconnected to setup");
+        Check(!guest.IsUserInRoom && room.Members.Count == 1 && guest.StatusError.Contains("password"),
+            "WebRTC rejects a wrong password");
+        guest.JoinPasswordDraft = "local-room-only";
+        await StartAsync(guest);
+        Check(guest.CurrentRoom is { ConnectionKind: RoomConnectionKind.JoinedOverWebRtc,
+                  Members.Count: 2, HasLanAddress: false, HasJoinCode: false } && !guest.CanAddMedia &&
+              !guest.IsSignaling && room.Members.Count == 2, "WebRTC listener admitted");
+        await CheckConcurrentJoinsAsync(host, guest, service, audio);
         host.StopSignalingCommand.Execute(null);
-        await Until(() => !guest.IsSignaling && !host.HasInternetCode, "host stop releases the internet code");
-        Check(host.CurrentRoom == room && room.Members.Count == 1, "local room survived signaling shutdown");
+        guest.ChatDraft = "Still here";
+        guest.SendChatMessageCommand.Execute(null);
+        await Until(() => host.ChatMessages.Any(m => m.Body == "Still here"),
+            "connected guest survives code retirement");
+        guest.LeaveRoomCommand.Execute(null);
+        await Until(() => room.Members.Count == 1, "WebRTC member left");
         guest.InternetJoinDraft = code;
         await StartAsync(guest);
         Check(!guest.IsSignaling && guest.StatusError.Contains("expired"), "expired code rejected by the app");
         await StartAsync(host);
         Check(host.HasInternetCode, "host can create another code");
         guest.InternetJoinDraft = host.InternetCode;
+        guest.JoinPasswordDraft = "local-room-only";
         await StartAsync(guest);
-        await Until(() => guest.SignalingStatus.Contains("Connected"), "new code accepts setup connections");
+        Check(guest.IsUserInRoom, "new code accepts WebRTC connections");
         host.LeaveRoomCommand.Execute(null);
         Check(!host.IsSignaling && host.InternetCode == "", "leaving clears the host code");
-        await Until(() => !guest.IsSignaling, "leaving a room releases pending joiners");
+        await Until(() => !guest.IsUserInRoom && guest.StatusError.Contains("host"), "host closes WebRTC room");
         Check(!File.ReadAllText(path).Contains(code) && new JsonSettingsService(path).Load().SignalingUrl == service,
             "settings retain only the service address");
         guest.SignalingUrlDraft = "";
         guest.SaveSignalingUrlCommand.Execute(null);
         Check(!guest.HasSignalingService, "service can be disabled");
-        Console.WriteLine("PASS: desktop signaling with the local Cloudflare Worker");
+        Console.WriteLine("PASS: WebRTC admission with the local Cloudflare Worker");
+    }
+
+    private static async Task CheckConcurrentJoinsAsync(MainWindowViewModel host, MainWindowViewModel guest,
+        string service, string audio)
+    {
+        await host.AddLocalFilesAsync(Enumerable.Repeat(audio, 80).ToArray());
+        await Until(() => guest.Queue.Count == 80, "multi-fragment queue update");
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var local = await RoomSession.JoinAsync("Local listener", "local-room-only", host.CurrentRoom!.JoinCode,
+            RoomAddress.DefaultPort, limit.Token);
+        var heard = false;
+        local.Updated += update => heard |= update.Message?.Body == "mixed transports";
+        local.Start();
+
+        var joins = await Task.WhenAll(Enumerable.Range(1, 2).Select(i =>
+            RoomSession.JoinInternetAsync($"Remote {i}", "local-room-only", service, host.InternetCode, limit.Token)));
+        try
+        {
+            foreach (var listener in joins)
+            {
+                var ids = Array.Empty<Guid>();
+                listener.Updated += update =>
+                {
+                    if (update.Queue != null) ids = update.Queue.Select(track => track.Id).ToArray();
+                };
+                listener.Start();
+                Check(ids.SequenceEqual(host.Queue.Select(track => track.Id)), "fragmented welcome matches host queue");
+            }
+
+            await Until(() => guest.CurrentRoom?.Members.Count == 5 && host.CurrentRoom?.Members.Count == 5,
+                "simultaneous WebRTC joins alongside a local member");
+            joins[0].Request(new(RoomAction.Chat, Text: "mixed transports"));
+            await Until(() => heard && guest.ChatMessages.Any(m => m.Body == "mixed transports"),
+                "one chat reaches both TCP and WebRTC listeners");
+        }
+        finally
+        {
+            foreach (var listener in joins) listener.Dispose();
+        }
     }
 
     private static Task StartAsync(MainWindowViewModel vm) =>

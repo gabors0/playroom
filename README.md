@@ -4,13 +4,13 @@ A cross-platform desktop app for listening to music together in private rooms, i
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Phase 7 · Internet room codes.** Listen together on one computer or a private IPv4 network. An optional [Cloudflare signaling service](Signaling/README.md) connects hosts and listeners for setup. Internet playback and chat need the WebRTC transport planned for Phase 8.
+> **Phase 8 · WebRTC rooms.** Listen together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Internet rooms need a trusted [signaling service](Signaling/README.md) for introductions. No public service address is bundled.
 
 ## Features (current)
 
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
 - **Join a room** by private IPv4 address, `localhost` or `127.0.0.1` with an optional port. The default is `48392`. A short code also works on the same computer.
-- **Internet setup** lets an owner create a temporary code and see how many people are waiting for a connection. Local and LAN rooms continue to work with signaling disabled.
+- **Internet rooms** use temporary codes. WebRTC and local or LAN guests can listen, chat and share the same queue together.
 - **Queue & metadata** — pick local audio files (`Add files` or `Ctrl+O`), read title/artist/album/duration tags via TagLibSharp (falling back to filename), and move, remove or clear tracks.
 - **Local audio playback**: play, pause, seek, previous/next, live position and duration, volume and mute powered by LibVLCSharp. Only **Owner** and **Admin** roles can control playback or edit the queue; **Member** can also add tracks.
 - **Room view** shows connected members and live chat. The owner can change roles or remove members. New and manual joins start as Guests.
@@ -25,6 +25,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 ### Requirements
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- For internet rooms, use an x64 build on Windows or Linux. [DataChannelDotnet](https://www.nuget.org/packages/DataChannelDotnet/1.3.1) supplies the native WebRTC library. The bundled Linux binary references glibc 2.38, libstdc++ with `GLIBCXX_3.4.32` and OpenSSL 3. Older distributions may need newer runtimes to use WebRTC.
 - **Linux**: system `libvlc` installed (e.g., `vlc` or `libvlc` from your distro's package manager). On **Windows**, LibVLC native libraries are bundled automatically via `VideoLAN.LibVLC.Windows`.
 
 ### Build and run
@@ -43,7 +44,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 ### Listen on two computers
 
-1. Use the same Phase 7 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
+1. Use the same Phase 8 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
 2. On the host, choose your private IPv4 address under **Host on**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
 3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password, then select **Join by address**. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
 4. Add an audio file with **Ctrl+O** and start playback. Right-click a track to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
@@ -56,14 +57,16 @@ Open two copies of playroom. Leave **Host on** set to **This computer only** and
 
 Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a connection drops, the client retries for up to 25 seconds using a one-use, in-memory return ticket. On LAN it also checks the same host certificate. Leaving as host closes the room. A new room at the same address needs a fresh join.
 
-### Try internet codes
+### Listen over the internet
 
-1. Start the [local Worker](Signaling/README.md#local-development) for a same-computer test, or use a trusted deployment. Under **Settings → Internet codes**, save the same service address on both copies of playroom. Leaving this setting blank disables internet codes.
-2. Create a room and select **Create internet code**. Share that code privately. The local room code has a separate purpose.
-3. In the other window, enter the new code under **Internet setup** and select **Connect**. The host sees a waiting count. The listener remains outside the room until a media transport is available.
-4. Select **Stop** on the host to retire the code while keeping the local room open. Leaving the room also closes the code. Codes expire after four hours and a pending connection lasts up to two minutes.
+1. Use a trusted [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development) for a same-computer test. Under **Settings → Internet codes**, save the same service address on both copies of playroom. Clearing it disables new internet invites.
+2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create internet code**. Share this temporary code privately. Local room codes have a separate purpose.
+3. The guest enters the password at the top of the join form if required, enters the code under **Join over the internet**, then selects **Join**. The room status shows **WebRTC** after admission. The host can assign roles, add tracks and start playback as usual.
+4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.
 
-The app sends setup messages to the service. It keeps passwords, member names, playback, playlists and audio on the existing room connection. Use a localhost or LAN room for listening until Phase 8.
+Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.
+
+With a non-loopback signaling address, both peers use [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) on UDP port 3478 to discover possible direct routes. No TURN relay is included. Some NATs or networks that block UDP prevent direct connections. If setup times out, check that the host still has an active code and try a network that permits peer connections. A LAN address remains available for listeners on the same network.
 
 ### Playback timing
 
@@ -95,6 +98,8 @@ To exercise LAN hosting, run the following on a trusted network. This adds a tem
 dotnet run --project Tests/Playroom.Integration.csproj -- --lan
 ```
 
+For WebRTC, run [the desktop integration test](Signaling/README.md#checks) from `Signaling/`. It uses a temporary local Worker, real WebRTC channels and two LibVLC processes. It exercises mixed TCP and WebRTC membership, fragmented queues, upload relay, drift correction, role recovery and code retirement. It requires no public Worker or external STUN service.
+
 ### Settings location
 
 Settings are stored in `settings.json` under the local application data folder:
@@ -114,6 +119,8 @@ Services/
   HostedRoom.cs              Host decisions, role checks and playback state
   RoomSession.cs             Join handshake, member lifecycle and ordered updates
   SignalingClient.cs         Temporary internet codes and WebSocket setup messages
+  WebRtcSetup.cs             Per-guest SDP and ICE exchange over signaling
+  WebRtcRoomTransport.cs     Direct data channels for control, sync and file replies
   RoomClock.cs               Host clock estimate from recent round trips
   PlaybackSync.cs            Queue item scheduling, late starts and drift thresholds
   RoomAddress.cs             Private IPv4 interface selection and endpoint parsing
@@ -148,7 +155,7 @@ The host never re-encodes or streams live audio. Instead:
 - **Each client plays the original media locally** with LibVLCSharp.
 - **Playback follows the host clock**. The scheduler works with queue item IDs and time positions. Media preparation handles the underlying source. The host alone advances the queue when playback ends. Volume and mute are independent.
 - **Progressive streaming** uses 128 KiB chunks over the room connection. LibVLC requests byte ranges from a per-session HTTP proxy bound to `127.0.0.1` on a dynamic port. Cache misses go to the host, which reads its own originals or requests chunks from the uploader.
-- **Transport is abstracted** through `IRoomTransport`. LAN rooms use TLS with a new certificate for each room. Same-computer rooms use loopback TCP. WebRTC is planned.
+- **Transport is abstracted** through `IRoomTransport`. LAN rooms use TLS with a new certificate for each room. Same-computer rooms use loopback TCP. WebRTC uses two reliable ordered data channels. One carries room control, clock samples and chunk requests. The other carries chunk replies matched by request ID. Messages are fragmented into pieces up to 16 KiB, with limits on queued bytes and outstanding messages.
 - **Internet setup** uses a Cloudflare Worker and one temporary Durable Object per code. It routes WebRTC offers, answers and ICE candidates between a host and individual joiners. See the [service protocol and tests](Signaling/README.md).
 
 ### Roles
@@ -171,7 +178,7 @@ Full details are in [`project_plan.md`](project_plan.md).
 5. ✅ LAN rooms with permissions and reconnect handling
 6. ✅ Host-authoritative playback sync
 7. ✅ Cloudflare signaling service for room codes
-8. WebRTC transport
+8. ✅ WebRTC transport
 9. UX polish: invite links, drag and drop, connection status, album art
 10. Packaging: Windows installer, Linux Flatpak/AppImage
 

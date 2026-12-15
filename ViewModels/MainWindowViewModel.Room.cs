@@ -162,10 +162,11 @@ public partial class MainWindowViewModel
         Player.Session = session;
         var welcome = session.Welcome;
         var joinCode = session.Kind is RoomConnectionKind.HostingOnLan or RoomConnectionKind.JoinedOnLan
+            or RoomConnectionKind.JoinedOverWebRtc
             ? ""
             : welcome.Code;
         CurrentRoom = new RoomViewModel(welcome.RoomName, session.Kind, joinCode,
-            session.Endpoint.ToString(), welcome.HasPassword);
+            session.Endpoint?.ToString() ?? "", welcome.HasPassword);
 
         ClearRoomForms();
         HostAddress = RoomAddress.ThisComputer;

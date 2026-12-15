@@ -35,13 +35,15 @@ internal sealed class SignalingClient : IAsyncDisposable
     private int _disposed;
 
     public string Code { get; }
+    public Uri Origin { get; }
     public string PeerId { get; }
     public bool IsHost => PeerId == "host";
     public DateTimeOffset ExpiresAt { get; }
 
-    private SignalingClient(ClientWebSocket socket, string code, string peerId, DateTimeOffset expiresAt)
+    private SignalingClient(ClientWebSocket socket, Uri origin, string code, string peerId, DateTimeOffset expiresAt)
     {
         _socket = socket;
+        Origin = origin;
         Code = code;
         PeerId = peerId;
         ExpiresAt = expiresAt;
@@ -117,7 +119,7 @@ internal sealed class SignalingClient : IAsyncDisposable
                 throw new InvalidDataException("The signaling service did not confirm the connection.");
             }
 
-            return new SignalingClient(socket, room.Code, id, DateTimeOffset.FromUnixTimeMilliseconds(ready.ExpiresAt.Value));
+            return new SignalingClient(socket, origin, room.Code, id, DateTimeOffset.FromUnixTimeMilliseconds(ready.ExpiresAt.Value));
         }
         catch
         {

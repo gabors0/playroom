@@ -39,7 +39,7 @@ internal sealed record BufferState(Guid FileId, bool Complete);
 /// <summary>Host monotonic timestamps bracketing the handling of a join or clock probe.</summary>
 internal sealed record ClockStamp(long ReceivedMs, long SentMs);
 
-/// <summary>Multiplexes control traffic and transfers over the same ordered connection.</summary>
+/// <summary>Room traffic shared by all transports. Chunk replies are matched by request ID.</summary>
 internal sealed record RoomPacket(RoomCommand? Command = null, RoomUpdate? Update = null,
     ChunkRequest? Request = null, ChunkData? Data = null, BufferState? Buffer = null, string? Closed = null,
     long? ProbeMs = null, ClockStamp? Stamp = null);

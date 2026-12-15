@@ -234,14 +234,15 @@
                     <TextBlock Grid.Row="0"
                                Grid.Column="0"
                                Grid.ColumnSpan="3"
-                               Text="Welcome!"
+                               Text="Rooms on this computer"
                                HorizontalAlignment="Center"
                                FontSize="24"
                                FontWeight="SemiBold"
-                               Margin="0 0 0 20" />
+                               Margin="0 0 0 12" />
 
                     <StackPanel Grid.Row="1"
                                 Grid.Column="0"
+                                IsEnabled="{Binding !IsConnecting}"
                                 VerticalAlignment="Top"
                                 Spacing="8">
                         <TextBlock Text="Join a room"
@@ -249,12 +250,15 @@
                                    FontWeight="SemiBold"
                                    HorizontalAlignment="Left" />
 
-                        <TextBlock Text="Room code"
-                                   FontSize="12"
-                                   Classes="muted"
-                                   FontWeight="SemiBold" />
+                        <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
+                                 PlaceholderText="Password (if required)"
+                                 PasswordChar="•"
+                                 MaxLength="128"
+                                 Classes="revealPasswordButton"
+                                 MinHeight="34" />
                         <TextBox Text="{Binding JoinCodeDraft, Mode=TwoWay}"
-                                 PlaceholderText="J7K2-MP9"
+                                 PlaceholderText="Room code · J7K2-MP9"
+                                 MaxLength="24"
                                  MinHeight="34">
                             <TextBox.KeyBindings>
                                 <KeyBinding Gesture="Enter"
@@ -271,19 +275,16 @@
                                 Background="{DynamicResource SemiColorBorder}"
                                 Margin="0 6" />
 
-                        <TextBlock Text="Local network"
-                                   FontSize="12"
-                                   Classes="muted"
-                                   FontWeight="SemiBold" />
                         <TextBox Text="{Binding LanAddressDraft, Mode=TwoWay}"
-                                 PlaceholderText="192.168.1.24:48392"
+                                 PlaceholderText="127.0.0.1:48392"
+                                 MaxLength="64"
                                  MinHeight="34">
                             <TextBox.KeyBindings>
                                 <KeyBinding Gesture="Enter"
                                             Command="{Binding JoinLocalCommand}" />
                             </TextBox.KeyBindings>
                         </TextBox>
-                        <Button Content="Join local room"
+                        <Button Content="Join by address"
                                 Command="{Binding JoinLocalCommand}"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
@@ -297,6 +298,7 @@
 
                     <StackPanel Grid.Row="1"
                                 Grid.Column="2"
+                                IsEnabled="{Binding !IsConnecting}"
                                 VerticalAlignment="Top"
                                 Spacing="8">
                         <TextBlock Text="Create a room"
@@ -307,6 +309,7 @@
                                    Classes="muted"
                                    FontWeight="SemiBold" />
                         <TextBox Text="{Binding NewRoomNameDraft, Mode=TwoWay}"
+                                 MaxLength="80"
                                  PlaceholderText="Room name (optional)"
                                  MinHeight="34">
                             <TextBox.KeyBindings>
@@ -315,6 +318,7 @@
                             </TextBox.KeyBindings>
                         </TextBox>
                         <TextBox Text="{Binding NewRoomPasswordDraft, Mode=TwoWay}"
+                                 MaxLength="128"
                                  PlaceholderText="Password (optional)"
                                  PasswordChar="•"
                                  Classes="revealPasswordButton"
@@ -330,6 +334,8 @@
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
                                 MinHeight="34" />
+                        <TextBlock Text="Open a second copy of playroom and join with the code or address. Both copies need access to the same files."
+                                   TextWrapping="Wrap" FontSize="12" Classes="muted" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="2"
@@ -484,10 +490,17 @@
                                            TextTrimming="CharacterEllipsis"
                                            VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1"
+                                           IsVisible="{Binding !CanChangeRole}"
                                            Text="{Binding RoleText}"
                                            Classes="muted"
                                            FontSize="12"
                                            VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1"
+                                          IsVisible="{Binding CanChangeRole}"
+                                          ItemsSource="{Binding AvailableRoles}"
+                                          SelectedItem="{Binding SelectedRole, Mode=TwoWay}"
+                                          MinWidth="110" MinHeight="28" FontSize="12"
+                                          ToolTip.Tip="Change this member's permissions" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -582,6 +595,7 @@
                                         Orientation="Horizontal"
                                         Spacing="8">
                                 <TextBox Text="{Binding UserNameDraft, Mode=TwoWay}"
+                                         MaxLength="48"
                                          PlaceholderText="{Binding UserName}"
                                          Width="200">
                                     <TextBox.KeyBindings>
@@ -752,6 +766,7 @@
                               ColumnSpacing="8"
                               Margin="8">
                             <TextBox x:Name="ChatInputBox"
+                                     MaxLength="2000"
                                      Grid.Column="0"
                                      Text="{Binding ChatDraft, Mode=TwoWay}"
                                      PlaceholderText="Message"

@@ -115,7 +115,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public bool IsChatEmptyInRoom => IsUserInRoom && ChatMessages.Count == 0;
 
-    public string StatusText => CurrentRoom?.StatusText ?? "Disconnected";
+    public string StatusText => CurrentRoom?.StatusText ?? (IsConnecting ? "Joining local room…" : "Disconnected");
 
     // join and create form fields
     private string _joinCodeDraft = string.Empty;
@@ -227,7 +227,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             {
                 SaveSettings(_settings with { UserName = trimmedName });
 
-                if (CurrentRoom?.LocalMember is { } localMember)
+                if (_session is not null)
+                {
+                    _session.Request(new(RoomAction.Rename, Text: trimmedName));
+                }
+                else if (CurrentRoom?.LocalMember is { } localMember)
                 {
                     localMember.Name = trimmedName;
                 }
@@ -290,8 +294,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     // loads saved settings when the window starts
     public MainWindowViewModel(Action exitApp, IMediaPlayer? mediaPlayer = null)
+        : this(exitApp, mediaPlayer, new JsonSettingsService())
     {
-        _settingsService = new JsonSettingsService();
+    }
+
+    internal MainWindowViewModel(Action exitApp, IMediaPlayer? mediaPlayer, JsonSettingsService settingsService)
+    {
+        _settingsService = settingsService;
         _settings = _settingsService.Load();
         _userName = string.IsNullOrWhiteSpace(_settings.UserName) ? "Guest" : _settings.UserName;
         _settings = _settings with { UserName = _userName };
@@ -315,8 +324,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
         _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
         CreateRoomCommand = new RelayCommand(CreateRoom);
-        JoinWithCodeCommand = new RelayCommand(JoinWithCode);
-        JoinLocalCommand = new RelayCommand(JoinLocal);
+        JoinWithCodeCommand = new AsyncRelayCommand(() => JoinAsync(withCode: true));
+        JoinLocalCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false));
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
@@ -340,7 +349,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         if (_isLocalMode)
         {
-            EnterRoom(_roomService.CreateLocalRoom(_userName));
+            StartSoloPlayback();
         }
     }
 
@@ -353,49 +362,69 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         var targetRoom = CurrentRoom;
         var addedBy = UserName;
+        if (_session is not null && filePaths.Count > HostedRoom.MaxTracks - Queue.Count)
+        {
+            ShowStatusError($"Room queues can hold up to {HostedRoom.MaxTracks} tracks.");
+            return;
+        }
 
         var (loadedTracks, missingCount) = await Task.Run(() =>
         {
-            var tracks = new List<QueueTrackViewModel>();
+            var tracks = new List<TrackOffer>();
             var missing = 0;
 
             foreach (var path in filePaths)
             {
-                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                if (string.IsNullOrWhiteSpace(path) ||
+                    (targetRoom?.IsLocal == false && !AudioMetadataReader.IsRoomFilePath(path)) ||
+                    !File.Exists(path))
                 {
                     missing++;
                     continue;
                 }
 
-                var source = MediaSource.FromFile(path);
-                var metadata = AudioMetadataReader.Read(path);
-                tracks.Add(new QueueTrackViewModel(source, metadata, addedBy, isReady: true));
+                var offer = new TrackOffer(path, AudioMetadataReader.Read(path));
+                if (targetRoom?.IsLocal == false && !AudioMetadataReader.IsValidOffer(offer))
+                {
+                    missing++;
+                    continue;
+                }
+
+                tracks.Add(offer);
             }
 
             return (tracks, missing);
         });
 
         // ignore if the user left or switched rooms while metadata was loading
-        if (!ReferenceEquals(CurrentRoom, targetRoom))
+        if (!ReferenceEquals(CurrentRoom, targetRoom) || !CanAddMedia)
         {
             return;
         }
 
-        foreach (var track in loadedTracks)
+        if (_session is not null && loadedTracks.Count > 0)
         {
-            Queue.Add(track);
+            _session.Request(new(RoomAction.Add, Tracks: [.. loadedTracks]));
+        }
+        else
+        {
+            foreach (var track in loadedTracks)
+            {
+                Queue.Add(new QueueTrackViewModel(MediaSource.FromFile(track.Path), track.Metadata, addedBy));
+            }
         }
 
         if (missingCount > 0)
         {
             ShowStatusError(missingCount == 1
-                ? "1 selected file could not be found."
-                : $"{missingCount} selected files could not be found.");
+                ? "1 file was missing or unsupported."
+                : $"{missingCount} files were missing or unsupported.");
         }
     }
 
     public void Dispose()
     {
+        CloseConnection();
         _statusErrorTimer.Stop();
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
@@ -454,7 +483,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     private readonly JsonSettingsService _settingsService;
-    private readonly FakeRoomService _roomService = new();
     private AppSettings _settings = new();
 
     // saves all local settings in one file
@@ -517,6 +545,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        if (_session is not null)
+        {
+            _session.Request(new(RoomAction.Remove, track.Id));
+            return;
+        }
+
         Player.OnTrackRemoved(track);
         Queue.Remove(track);
     }
@@ -528,74 +562,33 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        if (_session is not null)
+        {
+            _session.Request(new(RoomAction.Clear));
+            return;
+        }
+
         Player.Stop();
         Queue.Clear();
     }
 
-    private void CreateRoom()
+    private void ClearRoomForms()
     {
-        EnterRoom(_roomService.CreateRoom(UserName, NewRoomNameDraft, NewRoomPasswordDraft));
-    }
-
-    private void JoinWithCode()
-    {
-        if (_roomService.TryJoinWithCode(UserName, JoinCodeDraft, out var session, out var error))
-        {
-            EnterRoom(session!);
-        }
-        else
-        {
-            ShowStatusError(error);
-        }
-    }
-
-    private void JoinLocal()
-    {
-        if (_roomService.TryJoinLocal(UserName, LanAddressDraft, out var session, out var error))
-        {
-            EnterRoom(session!);
-        }
-        else
-        {
-            ShowStatusError(error);
-        }
-    }
-
-    // swaps in the new room's state and clears the forms
-    private void EnterRoom(RoomSession session)
-    {
-        Player.Stop();
-        Queue.Clear();
-
-        foreach (var track in session.Queue)
-        {
-            Queue.Add(track);
-        }
-
-        ChatMessages.Clear();
-        ChatDraft = string.Empty;
-        CurrentRoom = session.Room;
-
         JoinCodeDraft = string.Empty;
         LanAddressDraft = string.Empty;
+        JoinPasswordDraft = string.Empty;
         NewRoomNameDraft = string.Empty;
         NewRoomPasswordDraft = string.Empty;
         ClearStatusError();
         ClearCopyFeedback();
-
-        if (!session.Room.IsLocal)
-        {
-            AddRoomChatMessage(session.Room.IsHost
-                ? $"You created {session.Room.Name}."
-                : $"You joined {session.Room.Name}.");
-        }
     }
 
     private void ApplyLocalMode(bool enabled)
     {
         if (enabled)
         {
-            EnterRoom(_roomService.CreateLocalRoom(UserName));
+            LeaveRoom();
+            StartSoloPlayback();
         }
         else if (CurrentRoom?.IsLocal == true)
         {
@@ -605,6 +598,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void LeaveRoom()
     {
+        CloseConnection();
         Player.Stop();
         Queue.Clear();
         ChatMessages.Clear();
@@ -614,7 +608,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         CurrentRoom = null;
     }
 
-    // adds the current draft to chat
+    // wait for the host's echo before showing the message
     private void SendChatMessage()
     {
         if (!IsUserInRoom || IsLocalMode)
@@ -629,7 +623,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        ChatMessages.Add(new ChatMessageViewModel(UserName, message, DateTime.Now.ToShortTimeString(), isSystem: false));
+        _session?.Request(new(RoomAction.Chat, Text: message));
         ChatDraft = string.Empty;
     }
 

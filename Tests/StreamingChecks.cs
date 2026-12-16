@@ -90,8 +90,36 @@ internal static class StreamingChecks
         using var invalid = await GetRangeAsync(url, original.Length, null);
         Check(invalid.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable &&
               invalid.Content.Headers.ContentRange?.ToString() == $"bytes */{original.Length}", "HTTP 416 past end");
+        var sync = new PlaybackSync(new RoomClock(), media.PrepareAsync);
+        var duration = file.Metadata.Duration;
+        using var cancel = new CancellationTokenSource();
+        var buffered = new Playback(track.Id, true, 3000, sync.NowMs);
+        var stale = sync.PrepareAsync(buffered, duration, cancel.Token);
+        await Task.Delay(50);
+        Check(!stale.IsCompleted, "missing target delays a mid-track start");
+        cancel.Cancel();
+        try
+        {
+            await stale;
+            throw new InvalidOperationException("Superseded preparation completed.");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        var later = new Playback(track.Id, true, 8000, sync.NowMs);
+        await sync.PrepareAsync(later, duration, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+        Check(transport.Requests.ContainsKey(5) && !transport.Requests.ContainsKey(4),
+            "uncached seek prioritizes the target range past a stalled download");
+        buffered = buffered with { AtMs = sync.NowMs };
+        var late = sync.PrepareAsync(buffered, duration, CancellationToken.None);
+        await Task.Delay(850);
+        Check(!late.IsCompleted, "mid-track buffer held beyond the drift threshold");
         var pending = GetRangeAsync(url, block * 2, block * 2 + 5);
         transport.Release();
+        var caughtUp = await late.WaitAsync(TimeSpan.FromSeconds(2));
+        Check(caughtUp >= 3800 && Math.Abs(caughtUp - buffered.PositionAt(sync.NowMs)) < 100,
+            "buffered start catches up to the moving host timeline");
         using var awaited = await pending;
         Check(awaited.StatusCode == HttpStatusCode.PartialContent && transport.Requests[2] == 1,
             "prefetch and demand share one chunk request");

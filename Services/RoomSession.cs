@@ -20,7 +20,7 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
-    public const int Protocol = 5;
+    public const int Protocol = 6;
     private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _joining = new();
     private readonly HostedRoom? _host;
@@ -28,12 +28,16 @@ internal sealed class RoomSession : IDisposable
     private readonly MediaPeer? _server;
     private readonly RoomUpdate _initial;
     private readonly string? _fingerprint;
+    private readonly CancellationTokenSource _stopProbes = new();
+    private long? _probeSent;
     private bool _disposed;
 
     public event Action<RoomUpdate>? Updated;
     public event Action<string, bool>? Disconnected;
     public event Action<Guid, BufferState>? MemberBuffered;
     public RoomMedia Media { get; }
+    public RoomClock Clock { get; }
+    public PlaybackSync Sync { get; }
     public Welcome Welcome => _initial.Welcome!;
     public IPEndPoint Endpoint { get; }
     public int Port => Endpoint.Port;
@@ -45,15 +49,19 @@ internal sealed class RoomSession : IDisposable
         _listener = listener;
         _initial = host.Snapshot(host.OwnerId);
         Media = new RoomMedia(host.OwnerId, hosting: true);
+        Clock = new RoomClock();
+        Sync = new PlaybackSync(Clock, Media.PrepareAsync);
         Endpoint = new IPEndPoint(address, listener.Port);
         Kind = RoomAddress.IsLan(address) ? RoomConnectionKind.HostingOnLan : RoomConnectionKind.Hosting;
     }
 
     private RoomSession(IRoomTransport server, RoomUpdate initial, IPEndPoint endpoint, RoomConnectionKind kind,
-        string? fingerprint)
+        string? fingerprint, RoomClock clock)
     {
         _initial = initial;
         Media = new RoomMedia(Welcome.MemberId, hosting: false);
+        Clock = clock;
+        Sync = new PlaybackSync(clock, Media.PrepareAsync);
         _server = new MediaPeer(server, Media);
         Media.Progress += (id, percent, report) =>
         {
@@ -98,18 +106,26 @@ internal sealed class RoomSession : IDisposable
         var server = await TcpRoomTransport.ConnectAsync(endpoint, fingerprint, timeout.Token);
         try
         {
+            var sent = Environment.TickCount64;
             await server.SendAsync(new JoinRequest(name, password, code, Protocol, reconnectToken))
                 .WaitAsync(timeout.Token);
             var initial = await server.ReceiveAsync<RoomUpdate>(timeout.Token);
+            var received = Environment.TickCount64;
             if (initial.Error is not null)
             {
                 throw new InvalidDataException(initial.Error);
             }
 
-            ValidateUpdate(initial);
-            if (initial.Welcome is not { Protocol: Protocol, ReconnectToken: not null } welcome ||
-                initial.Queue is null || initial.Playback is null ||
-                initial.Queue.Any(t => t.UploaderId == welcome.MemberId) ||
+            var clock = new RoomClock();
+            if (initial.Welcome is not { Protocol: Protocol, ReconnectToken: not null, Stamp: { } stamp } welcome ||
+                !clock.Observe(sent, stamp, received) ||
+                initial.Playback is null || initial.Queue is null)
+            {
+                throw new InvalidDataException("Incomplete room information.");
+            }
+
+            ValidateUpdate(initial, clock.NowMs);
+            if (initial.Queue.Any(t => t.UploaderId == welcome.MemberId) ||
                 code is not null && welcome.Code != code ||
                 initial.Members?.Any(member => member.Id == welcome.MemberId) != true)
             {
@@ -118,12 +134,8 @@ internal sealed class RoomSession : IDisposable
 
             var kind = RoomAddress.IsLan(endpoint.Address) ? RoomConnectionKind.JoinedOnLan :
                 code is null ? RoomConnectionKind.JoinedOnLocalhost : RoomConnectionKind.JoinedWithCode;
-            if (kind == RoomConnectionKind.JoinedOnLan)
-            {
-                initial = initial with { Playback = initial.Playback.AtReceiveTime() };
-            }
 
-            return new RoomSession(server, initial, endpoint, kind, server.RemoteFingerprint);
+            return new RoomSession(server, initial, endpoint, kind, server.RemoteFingerprint, clock);
         }
         catch
         {
@@ -162,7 +174,28 @@ internal sealed class RoomSession : IDisposable
     {
         Media.Apply(_initial, _ => _server);
         Updated?.Invoke(_initial);
+        if (_server is not null)
+        {
+            _ = ProbeClockAsync(_stopProbes.Token);
+        }
+
         _ = _host is not null ? AcceptMembersAsync() : ReceiveUpdatesAsync();
+    }
+
+    private async Task ProbeClockAsync(CancellationToken cancellation)
+    {
+        try
+        {
+            while (!cancellation.IsCancellationRequested)
+            {
+                _probeSent = Environment.TickCount64;
+                await SendAsync(_server!, new(ProbeMs: _probeSent));
+                await Task.Delay(Clock.SampleCount < 4 ? 350 : 2500, cancellation);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
     }
 
     public void AddTracks(List<LocalTrack> tracks)
@@ -195,7 +228,7 @@ internal sealed class RoomSession : IDisposable
         {
             if (command.Action == RoomAction.Kick && _members.Remove(command.Target, out var removed))
             {
-                _ = CloseAsync(removed, "The owner removed you from the room.");
+                _ = removed.CloseAsync("The owner removed you from the room.");
             }
 
             // let the uploader register its accepted file IDs before anyone requests chunks
@@ -222,14 +255,9 @@ internal sealed class RoomSession : IDisposable
         }
     }
 
-    // different computers do not share an uptime clock
-    private RoomUpdate ForPeer(RoomUpdate update) =>
-        Kind == RoomConnectionKind.HostingOnLan && update.Playback is { } playback
-            ? update with { Playback = playback.AtSendTime() } : update;
-
     private void Publish(RoomUpdate update, Guid? uploader = null)
     {
-        var packet = new RoomPacket(Update: ForPeer(update));
+        var packet = new RoomPacket(Update: update);
         if (uploader is { } id && _members.TryGetValue(id, out var source))
         {
             _ = SendAsync(source, packet);
@@ -279,6 +307,7 @@ internal sealed class RoomSession : IDisposable
         {
             using var timeout = new CancellationTokenSource(JoinTimeout);
             var request = await peer.ReceiveAsync<JoinRequest>(timeout.Token);
+            var received = Clock.NowMs;
             if (_disposed)
             {
                 return;
@@ -294,17 +323,31 @@ internal sealed class RoomSession : IDisposable
             Publish(admission);
             _joining.Remove(peer);
             _members.Add(id, member);
-            await peer.SendAsync(ForPeer(_host.Snapshot(id)));
-            while (!_disposed)
+            var snapshot = _host.Snapshot(id);
+            await peer.SendAsync(snapshot with
+            {
+                Welcome = snapshot.Welcome! with { Stamp = new ClockStamp(received, Clock.NowMs) }
+            });
+            while (true)
             {
                 var packet = await member.ReceiveControlAsync();
-                if (_disposed || !_members.ContainsKey(id) || packet.Closed is not null)
+                if (packet.Closed is not null)
                 {
                     interrupted = false;
                     break;
                 }
 
-                if (packet.Command is { } command)
+                if (_disposed || !_members.ContainsKey(id))
+                {
+                    continue;
+                }
+
+                if (packet.ProbeMs is { } probe)
+                {
+                    var now = Clock.NowMs;
+                    _ = SendAsync(member, new(ProbeMs: probe, Stamp: new ClockStamp(now, now)));
+                }
+                else if (packet.Command is { } command)
                 {
                     Process(id, command);
                 }
@@ -332,9 +375,20 @@ internal sealed class RoomSession : IDisposable
     {
         try
         {
-            while (!_disposed)
+            while (true)
             {
                 var packet = await _server!.ReceiveControlAsync();
+                if (packet.Stamp is { } stamp && packet.ProbeMs is { } probe)
+                {
+                    if (probe == _probeSent)
+                    {
+                        _probeSent = null;
+                        Clock.Observe(probe, stamp, Environment.TickCount64);
+                    }
+
+                    continue;
+                }
+
                 if (packet.Closed is { } reason)
                 {
                     Disconnect(reason);
@@ -344,12 +398,7 @@ internal sealed class RoomSession : IDisposable
                 var update = packet.Update ?? throw new InvalidDataException("Expected room update.");
                 if (!_disposed)
                 {
-                    ValidateUpdate(update);
-                    if (Kind == RoomConnectionKind.JoinedOnLan && update.Playback is { } playback)
-                    {
-                        update = update with { Playback = playback.AtReceiveTime() };
-                    }
-
+                    ValidateUpdate(update, Clock.NowMs);
                     Media.Apply(update, _ => _server);
                     Updated?.Invoke(update);
                 }
@@ -359,9 +408,13 @@ internal sealed class RoomSession : IDisposable
         {
             Disconnect("Lost connection to the host.", retry: true);
         }
+        finally
+        {
+            _server!.Dispose();
+        }
     }
 
-    private static void ValidateUpdate(RoomUpdate update)
+    private static void ValidateUpdate(RoomUpdate update, long hostMs)
     {
         if (update.Members is { } members && (members.Length is < 1 or > 17 ||
                 members.Any(m => m is null || !Enum.IsDefined(m.Role)) ||
@@ -371,7 +424,8 @@ internal sealed class RoomSession : IDisposable
             update.Queue is { } queue && (queue.Select(t => t.File.FileId).Distinct().Count() != queue.Length ||
                 queue.Select(t => t.Id).Distinct().Count() != queue.Length) ||
             update.Playback is { } playback && (playback.PositionMs < 0 ||
-                playback.PositionMs > (long)TimeSpan.MaxValue.TotalMilliseconds / 2 || playback.AtMs < 0))
+                playback.PositionMs > (long)TimeSpan.MaxValue.TotalMilliseconds / 2 ||
+                playback.AtMs < 0 || playback.AtMs > hostMs + 10_000))
         {
             throw new InvalidDataException("Invalid room data.");
         }
@@ -394,22 +448,6 @@ internal sealed class RoomSession : IDisposable
         ex is IOException or SocketException or InvalidDataException or OperationCanceledException
             or ObjectDisposedException or JsonException or AuthenticationException or CryptographicException;
 
-    private static async Task CloseAsync(MediaPeer peer, string reason)
-    {
-        try
-        {
-            await SendAsync(peer, new(Closed: reason)).WaitAsync(TimeSpan.FromSeconds(1));
-        }
-        catch (TimeoutException)
-        {
-            // a stalled connection cannot hold up leaving the room
-        }
-        finally
-        {
-            peer.Dispose();
-        }
-    }
-
     private void Disconnect(string reason, bool retry = false)
     {
         if (!_disposed)
@@ -429,6 +467,8 @@ internal sealed class RoomSession : IDisposable
         }
 
         _disposed = true;
+        _stopProbes.Cancel();
+        _stopProbes.Dispose();
         Media.Dispose();
         foreach (var peer in _joining.ToArray())
         {
@@ -440,7 +480,7 @@ internal sealed class RoomSession : IDisposable
         {
             if (notify)
             {
-                _ = CloseAsync(_server, "Left");
+                _ = _server.CloseAsync("Left");
             }
             else
             {
@@ -450,7 +490,7 @@ internal sealed class RoomSession : IDisposable
 
         foreach (var peer in _members.Values.ToArray())
         {
-            _ = CloseAsync(peer, "The host closed the room.");
+            _ = peer.CloseAsync("The host closed the room.");
         }
     }
 }

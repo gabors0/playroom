@@ -46,6 +46,7 @@ internal static class Program
                 if (args.Length == 0 || args is ["--lan"])
                 {
                     LanChecks.CheckAddresses();
+                    await SyncChecks.CheckTimingAsync();
                     await StreamingChecks.RunAsync();
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);

@@ -235,13 +235,14 @@ internal sealed class HostedRoom
                 var requested = _queue.FindIndex(track => track.Id == command.Target);
                 return requested == -1 ? new(Error: "That track is no longer queued.") : Select(requested, true);
             case RoomAction.Resume:
-                return index == -1 ? Select(0, true) : Select(index, true, _playback.PositionNow());
+                return index == -1 ? Select(0, true) : Select(index, true, _playback.PositionAt(Environment.TickCount64));
             case RoomAction.Pause when index >= 0:
-                return Select(index, false, _playback.PositionNow());
+                return Select(index, false, _playback.PositionAt(Environment.TickCount64));
             case RoomAction.Seek when index >= 0 && command.Target == _playback.TrackId:
                 return Select(index, _playback.Playing, command.PositionMs);
             case RoomAction.Previous when index >= 0:
-                return Select(index == 0 || _playback.PositionNow() > 3000 ? index : index - 1, _playback.Playing);
+                return Select(index == 0 || _playback.PositionAt(Environment.TickCount64) > 3000 ? index : index - 1,
+                    _playback.Playing);
             case RoomAction.Next:
                 return Select(index + 1, _playback.Playing);
             case RoomAction.Ended when sender == OwnerId && command.Target == _playback.TrackId &&
@@ -268,7 +269,8 @@ internal sealed class HostedRoom
         var track = _queue[index];
         var duration = (long)track.File.Metadata.Duration.TotalMilliseconds;
         position = Math.Clamp(position, 0, duration > 0 ? duration : (long)TimeSpan.FromDays(7).TotalMilliseconds);
-        _playback = new Playback(track.Id, playing, position, Environment.TickCount64);
+        var start = Environment.TickCount64 + (playing ? PlaybackSync.StartLeadMs : 0);
+        _playback = new Playback(track.Id, playing, position, start);
         return new(Playback: _playback);
     }
 }

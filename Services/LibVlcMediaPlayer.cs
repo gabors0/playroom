@@ -236,7 +236,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
-            if (_mediaPlayer.State == VLCState.Paused)
+            // unpause even if a preceding Pause() or Seek() has not transitioned LibVLC to Paused yet
+            if (_mediaPlayer.State is VLCState.Paused or VLCState.Playing or VLCState.Buffering or VLCState.Opening)
             {
                 _mediaPlayer.SetPause(false);
             }

@@ -20,7 +20,7 @@ namespace playroom.Views;
 
 public partial class MainWindow : Window
 {
-    private const double WideLayoutBreakpoint = 930;
+    private const double WideLayoutBreakpoint = 800;
     private const double SeekStepSeconds = 5;
     private const double VolumeStep = 5;
     private const double AutoScrollThreshold = 80;

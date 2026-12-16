@@ -475,11 +475,11 @@ internal static class ExperienceChecks
         await vm.AddLocalFilesAsync([audio, audio, audio]);
         vm.Player.PlayPauseCommand.Execute(null);
         await SaveAsync("room");
-        vm.SpotifyLinks.Add(new SpotifyShare(Guid.NewGuid(), "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
-            "Global Warming", vm.UserName));
-        vm.OpenDiscoveryCommand.Execute("spotify");
-        await SaveAsync("spotify");
-        vm.OpenDiscoveryCommand.Execute("youtube");
+        vm.LinkDraft = "daft punk";
+        await SaveAsync("draft");
+        vm.LinkDraft = "";
+        vm.ImportFormat = "Audio only";
+        vm.DiscoverOpen = true;
         await SaveAsync("discover");
         vm.DiscoverOpen = false;
         if (sample != null)
@@ -529,11 +529,11 @@ internal static class ExperienceChecks
         Check(remote.CurrentRoom?.ConnectionKind == kind && !remote.CanAddMedia, $"invite opened as listener ({kind})");
         host.LinkDraft = "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy?si=test";
         await ((IAsyncRelayCommand)host.ImportCommand).ExecuteAsync(null);
-        await Until(() => remote.SpotifyLinks.Count == 1, "Spotify album shared with listener");
-        Check(remote.SpotifyLinks[0].Url.EndsWith("4aawyAB9vmqN3uQ7FjRGTy", StringComparison.Ordinal) &&
-            host.Queue.Count == 0, $"Spotify preview, no autoplay: {remote.SpotifyLinks[0].Title}");
-        host.RemoveSpotifyCommand.Execute(host.SpotifyLinks[0]);
-        await Until(() => remote.SpotifyLinks.Count == 0, "Spotify removal reaches listener");
+        Check(host.SearchError && host.SearchHint.Contains("Albums") && host.Matches.Length == 0, "Spotify album explains what works");
+        host.LinkDraft = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=test";
+        await ((IAsyncRelayCommand)host.ImportCommand).ExecuteAsync(null);
+        Check(host.SearchText == "Rick Astley Never Gonna Give You Up" && host.Matches.Length > 0 && host.Queue.Count == 0,
+            $"Spotify song finds YouTube matches without queueing: {host.Matches.FirstOrDefault()?.Title ?? host.SearchHint}");
         host.DiscoverOpen = false;
         remote.LinkDraft = url;
         await ((IAsyncRelayCommand)remote.ImportCommand).ExecuteAsync(null);
@@ -544,7 +544,7 @@ internal static class ExperienceChecks
             await ((IAsyncRelayCommand)host.SearchCommand).ExecuteAsync(null);
             Check(host.Matches.Length > 0 && host.Queue.Count == 0 && remote.Queue.Count == 0, "search does not enqueue without review");
             var selected = host.Matches.FirstOrDefault(m => m.Url == url);
-            if (selected != null) await ((IAsyncRelayCommand)host.AddMatchCommand).ExecuteAsync(selected);
+            if (selected != null) await ((IAsyncRelayCommand)host.AddMatchAsVideoCommand).ExecuteAsync(selected);
             else
             {
                 host.LinkDraft = url;

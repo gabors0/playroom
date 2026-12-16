@@ -318,20 +318,18 @@ public partial class MainWindowViewModel
         set
         {
             if (!SetProperty(ref _linkDraft, value)) return;
-            OnPropertyChanged(nameof(SpotifyDraft));
             OnPropertyChanged(nameof(IsSearchQueryDraft));
-            OnPropertyChanged(nameof(ShowVideoQualityPicker));
-            OnPropertyChanged(nameof(ShowAudioOnlyToggle));
+            OnPropertyChanged(nameof(ShowImportFormat));
             OnPropertyChanged(nameof(ImportLabel));
         }
     }
 
+    // spotify links count as searches because they only supply a song name
     public static bool IsSearchQuery(string? text)
     {
         var trimmed = text?.Trim();
         return !string.IsNullOrEmpty(trimmed) &&
-            !trimmed.Contains("://", StringComparison.Ordinal) &&
-            !trimmed.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase);
+            (!trimmed.Contains("://", StringComparison.Ordinal) || SpotifyTrack.IsSpotifyLink(trimmed));
     }
 
     public bool IsSearchQueryDraft => IsSearchQuery(LinkDraft);
@@ -345,16 +343,11 @@ public partial class MainWindowViewModel
             SaveSettings(_settings with { AudioOnly = value });
             OnPropertyChanged();
             OnPropertyChanged(nameof(ImportLabel));
-            OnPropertyChanged(nameof(ShowVideoQualityPicker));
-            OnPropertyChanged(nameof(AddMatchButtonLabel));
-            OnPropertyChanged(nameof(QuickAltMatchButtonLabel));
+            OnPropertyChanged(nameof(ImportFormat));
         }
     }
 
-    public bool ShowAudioOnlyToggle => !SpotifyDraft && !IsSearchQueryDraft;
-    public bool ShowVideoQualityPicker => !SpotifyDraft && !AudioOnly && !IsSearchQueryDraft;
-    public string AddMatchButtonLabel => AudioOnly ? "+ Audio" : "+ Video";
-    public string QuickAltMatchButtonLabel => AudioOnly ? "Video" : "Audio";
+    public bool ShowImportFormat => !IsSearchQueryDraft;
 
     public string LinkStatus
     {
@@ -373,6 +366,22 @@ public partial class MainWindowViewModel
             if (index < 0 || VideoQuality == value) return;
             SaveSettings(_settings with { VideoQuality = LinkImport.Qualities[index] });
             OnPropertyChanged();
+            OnPropertyChanged(nameof(ImportFormat));
+        }
+    }
+
+    private const string AudioOnlyFormat = "Audio only";
+    public string[] ImportFormats { get; } = [AudioOnlyFormat, .. LinkImport.Qualities.Select(q => $"{q}p")];
+
+    // one choice for new links: audio only, or video at a preferred quality
+    public string ImportFormat
+    {
+        get => AudioOnly ? AudioOnlyFormat : VideoQuality;
+        set
+        {
+            if (Array.IndexOf(ImportFormats, value) < 0) return;
+            if (value != AudioOnlyFormat) VideoQuality = value;
+            AudioOnly = value == AudioOnlyFormat;
         }
     }
 
@@ -382,9 +391,7 @@ public partial class MainWindowViewModel
         OriginalLink(track) != null;
     private bool? _needsTool;
     public bool NeedsTool => _needsTool ??= LinkImport.NeedsSetup;
-    public string ImportLabel => SpotifyDraft
-        ? (IsLocalMode ? "Save Spotify" : "Share Spotify")
-        : IsSearchQueryDraft ? "Search"
+    public string ImportLabel => IsSearchQueryDraft ? "Search"
         : NeedsTool ? "Set up links"
         : AudioOnly ? "Add audio"
         : "Add link";
@@ -407,7 +414,6 @@ public partial class MainWindowViewModel
             var query = LinkDraft.Trim();
             LinkDraft = "";
             SearchText = query;
-            SpotifyTab = false;
             DiscoverOpen = true;
             await SearchAsync();
             return false;
@@ -423,11 +429,6 @@ public partial class MainWindowViewModel
         {
             var link = replace != null ? OriginalLink(replace) : null;
             var draft = urlOverride ?? LinkDraft;
-            if (replace == null && SpotifyShare.Parse(draft) is { } spotify)
-            {
-                await ShareSpotifyAsync(spotify, import.Token, clearLinkDraft: urlOverride == null);
-                return false;
-            }
             var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
             if (replace == null && !string.IsNullOrWhiteSpace(draft)) link = MediaLink.Parse(draft);
             if (NeedsTool) await SetupAsync(import.Token);

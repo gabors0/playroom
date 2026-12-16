@@ -64,7 +64,7 @@ internal static class MediaImportChecks
         var match = new VideoMatch("https://www.youtube.com/watch?v=aqz-KE_bpKQ", "Big Buck Bunny", subtitle,
             "Blender", "10:34", "1.2M views", "https://i.ytimg.com/vi/aqz-KE_bpKQ/mqdefault.jpg");
         using var row = new VideoMatchViewModel(match);
-        Check(row.HasDuration && row.HasViews && row.MetaLine == "Blender  ·  1.2M views" && row.IsIdle,
+        Check(row.HasDuration && row.HasViews && row.MetaLine == "Blender  ·  1.2M views" && !row.IsAdding && !row.IsAdded,
             "VideoMatchViewModel exposes duration, views, and meta line");
     }
 
@@ -75,32 +75,27 @@ internal static class MediaImportChecks
         {
             var settings = new JsonSettingsService(Path.Combine(temp.FullName, "settings.json"));
             using var vm = new MainWindowViewModel(() => { }, null, settings);
-            Check(!vm.IsSearchQueryDraft && !vm.SpotifyDraft && vm.ShowAudioOnlyToggle && vm.ShowVideoQualityPicker,
+            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
                 "empty link draft is not a search query");
 
             vm.LinkDraft = "daft punk instant crush";
-            Check(vm.IsSearchQueryDraft && !vm.SpotifyDraft && vm.ImportLabel == "Search" &&
-                  !vm.ShowVideoQualityPicker && !vm.ShowAudioOnlyToggle,
+            Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
+                  !vm.ShowImportFormat,
                 "plain text in queue bar switches to Search mode");
 
             vm.LinkDraft = "https://youtu.be/aqz-KE_bpKQ";
-            Check(!vm.IsSearchQueryDraft && !vm.SpotifyDraft && vm.ShowAudioOnlyToggle && vm.ShowVideoQualityPicker,
+            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
                 "YouTube URL in queue bar enables media options");
-            vm.AudioOnly = true;
-            Check(!vm.ShowVideoQualityPicker && (vm.NeedsTool ? vm.ImportLabel == "Set up links" : vm.ImportLabel == "Add audio"),
-                "AudioOnly hides video quality picker and updates import label");
+            vm.ImportFormat = "720p";
+            Check(!vm.AudioOnly && vm.VideoQuality == "720p", "picking a resolution selects video");
+            vm.ImportFormat = "Audio only";
+            Check(vm.AudioOnly && vm.VideoQuality == "720p" && (vm.NeedsTool ? vm.ImportLabel == "Set up links" : vm.ImportLabel == "Add audio"),
+                "Audio only keeps the preferred resolution and updates import label");
 
             vm.LinkDraft = "https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy";
-            Check(vm.SpotifyDraft && !vm.IsSearchQueryDraft && vm.ImportLabel == "Share Spotify" &&
-                  !vm.ShowVideoQualityPicker && !vm.ShowAudioOnlyToggle,
-                "Spotify URL in queue bar switches to Share Spotify mode");
-
-            // SpotifyLinkDraft stays independent from LinkDraft
-            Check(vm.SpotifyLinkDraft == "" && !vm.HasValidSpotifyDraft,
-                "Spotify tab draft is independent from queue bar LinkDraft");
-            vm.SpotifyLinkDraft = "spotify:album:4aawyAB9vmqN3uQ7FjRGTy";
-            Check(vm.HasValidSpotifyDraft && vm.LinkDraft == "https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy",
-                "updating SpotifyLinkDraft validates independently without altering LinkDraft");
+            Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
+                  !vm.ShowImportFormat,
+                "Spotify song link in queue bar switches to Search mode");
         }
         finally { temp.Delete(recursive: true); }
     }
@@ -141,39 +136,30 @@ internal static class MediaImportChecks
     private static void CheckSpotify()
     {
         const string id = "4aawyAB9vmqN3uQ7FjRGTy";
-        const string album = "https://open.spotify.com/album/" + id;
-        foreach (var kind in new[] { "album", "track", "playlist", "artist", "show", "episode", "audiobook", "chapter" })
+        foreach (var link in new[] { $"spotify:track:{id}", $"https://open.spotify.com/track/{id}",
+            $"https://open.spotify.com/intl-nl/track/{id}?si=share#fragment" })
+            Check(SpotifyTrack.IsSpotifyLink(link) && SpotifyTrack.ParseId(link) == id, $"Spotify song link: {link}");
+
+        foreach (var link in new[] { $"spotify:album:{id}", $"https://open.spotify.com/playlist/{id}",
+            "https://open.spotify.com/socialsession/AbcDe123", "https://spotify.link/AbcDe123", "spotify:track:abc" })
         {
-            var canonical = $"https://open.spotify.com/{kind}/{id}";
-            Check(SpotifyShare.Parse($"spotify:{kind}:{id}") == canonical &&
-                SpotifyShare.Parse($"https://open.spotify.com/intl-nl/{kind}/{id}?si=share#fragment") == canonical,
-                $"Spotify {kind} URI and link");
+            Check(SpotifyTrack.IsSpotifyLink(link), $"recognize unsupported Spotify link: {link}");
+            try { SpotifyTrack.ParseId(link); }
+            catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException($"Accepted an unsupported Spotify link: {link}");
         }
-        Check(SpotifyShare.Parse("https://spotify.link/AbcDe123?si=share") == "https://spotify.link/AbcDe123" &&
-            SpotifyShare.Parse("https://open.spotify.com/socialsession/AbcDe123") != null, "Spotify Jam invite");
-        foreach (var invalid in new[] { "spotify:track:abc", "https://open.spotify.com/test/" + id,
-            "https://open.spotify.com.example.com/album/" + id, "https://other@open.spotify.com/album/" + id,
-            "https://open.spotify.com:123/album/" + id, "https://spotify.link/a/b", "http://spotify.link/A12" })
-            Check(SpotifyShare.Parse(invalid) == null, "reject malformed Spotify links");
+        foreach (var text in new[] { "", "spotify: a history", "daft punk", "https://open.spotify.com.example.com/track/" + id })
+            Check(!SpotifyTrack.IsSpotifyLink(text), $"not a Spotify link: '{text}'");
 
-        var validShare = new SpotifyShare(Guid.NewGuid(), album, "Album", "Guest");
-        Check(validShare.IsValid() &&
-            !(validShare with { Title = "Album\nName" }).IsValid() &&
-            !(validShare with { AddedBy = "Guest\0" }).IsValid(),
-            "reject control characters in Spotify share metadata");
-
-        var host = new HostedRoom("Owner", "Tests", "");
-        var member = Guid.NewGuid();
-        host.Join(member, new JoinRequest("Guest", "", null, RoomSession.Protocol));
-        var share = new RoomCommand(RoomAction.ShareSpotify, Text: album, DisplayTitle: "Album");
-        Check(host.Apply(member, share, _ => false).Error != null, "guest cannot publish Spotify links");
-        host.Apply(host.OwnerId, new(RoomAction.SetRole, member, Role: RoomRole.Member), _ => false);
-        var item = host.Apply(member, share, _ => false).Spotify!.Single();
-        Check(host.Snapshot(member).Spotify is [{ AddedBy: "Guest", Url: album }] &&
-            host.Apply(member, share, _ => false).Error != null, "Spotify shared once, also in join snapshot");
-        var remove = new RoomCommand(RoomAction.RemoveSpotify, item.Id);
-        Check(host.Apply(member, remove, _ => false).Error != null &&
-            host.Apply(host.OwnerId, remove, _ => false).Spotify is [], "only queue editors can remove Spotify links");
+        static string Page(string entity) =>
+            "<html><script id=\"__NEXT_DATA__\" type=\"application/json\">{\"props\":{\"pageProps\":{\"state\":{\"data\":{\"entity\":" +
+            entity + "}}}}}</script></html>";
+        Check(SpotifyTrack.ParseQuery(Page("""{"name":"Get Lucky","artists":[{"name":"Daft Punk"},{"name":"Pharrell Williams"}]}""")) ==
+            "Daft Punk Pharrell Williams Get Lucky", "Spotify search includes every artist");
+        foreach (var page in new[] { "", "<html></html>", Page("null"), Page("""{"name":"Home"}"""),
+            Page("""{"name":"Home","artists":[]}"""), Page("""{"name":4,"artists":[7]}"""), Page("{"),
+            """<script id="__NEXT_DATA__">{"props":{"pageProps":{"status":404}}}</script>""" })
+            Check(SpotifyTrack.ParseQuery(page) == null, "unreadable Spotify page gives no search");
     }
 
     private static void CheckVideoChanges()

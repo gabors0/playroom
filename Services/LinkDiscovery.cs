@@ -24,7 +24,56 @@ public sealed record VideoMatch(
     string ViewsText = "",
     string ThumbnailUrl = "");
 
-/// <summary>Public link previews and independent searches requested by the local user.</summary>
+/// <summary>Spotify song links, used only to look up a song name for a YouTube search.</summary>
+internal static class SpotifyTrack
+{
+    public static bool IsSpotifyLink(string? input)
+    {
+        var text = input?.Trim() ?? "";
+        return Regex.IsMatch(text, @"^spotify:[a-z]+:\S+$", RegexOptions.IgnoreCase) ||
+            Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" &&
+            uri.IdnHost is "open.spotify.com" or "spotify.link" or "spotify.app.link" or "spoti.fi";
+    }
+
+    // returns the song id, or explains why this kind of link cannot be used
+    public static string ParseId(string input)
+    {
+        var text = input.Trim();
+        var path = text.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase)
+            ? text[8..].Replace(':', '/')
+            : Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.IdnHost == "open.spotify.com"
+                ? uri.AbsolutePath.Trim('/')
+                : throw new InvalidDataException("Open this short Spotify link in a browser, then copy the full song link.");
+        var id = Regex.Match(path, @"^(?:intl-[a-zA-Z-]{2,12}/)?(?:embed/)?track/([A-Za-z0-9]{22})$").Groups[1].Value;
+        return id.Length > 0 ? id : throw new InvalidDataException(
+            "Only links to single Spotify songs work. Albums, playlists and Jams are not supported.");
+    }
+
+    // reads "artist title" from the public embed page
+    public static string? ParseQuery(string html)
+    {
+        var data = Regex.Match(html, @"<script id=""__NEXT_DATA__""[^>]*>(.*?)</script>", RegexOptions.Singleline);
+        if (!data.Success) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(data.Groups[1].Value);
+            var song = doc.RootElement;
+            foreach (var key in new[] { "props", "pageProps", "state", "data", "entity" })
+                if (song.ValueKind != JsonValueKind.Object || !song.TryGetProperty(key, out song)) return null;
+            if (Text(song, "name") is not { Length: > 0 } name || !song.TryGetProperty("artists", out var artists) ||
+                artists.ValueKind != JsonValueKind.Array) return null;
+            var names = artists.EnumerateArray().Select(a => Text(a, "name")).Where(a => a.Length > 0).ToArray();
+            return names.Length == 0 ? null : LinkImport.Clean($"{string.Join(" ", names)} {name}");
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static string Text(JsonElement item, string key) =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var value) &&
+        value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";
+}
+
+/// <summary>Song lookups and YouTube searches requested by the local user.</summary>
 internal static partial class LinkImport
 {
     private static readonly HttpClient PreviewClient = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -39,27 +88,19 @@ internal static partial class LinkImport
         MaxResponseContentBufferSize = 512 * 1024
     };
 
-    public static async Task<string> SpotifyTitleAsync(string url, CancellationToken token)
+    public static async Task<string> SpotifyQueryAsync(string link, CancellationToken token)
     {
-        // Only the person explicitly sharing a link requests its preview.
-        if (url.StartsWith("https://open.spotify.com/", StringComparison.Ordinal) &&
-            !url.Contains("/socialsession/") && !url.Contains("/jam/"))
+        var id = SpotifyTrack.ParseId(link);
+        try
         {
-            try
-            {
-                var response = await PreviewClient.GetStringAsync(
-                    "https://open.spotify.com/oembed?url=" + Uri.EscapeDataString(url), token);
-                using var preview = JsonDocument.Parse(response);
-                if (preview.RootElement.TryGetProperty("title", out var title) &&
-                    title.ValueKind == JsonValueKind.String && Clean(title.GetString()) is { Length: > 0 } text)
-                    return text;
-            }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
-            {
-                token.ThrowIfCancellationRequested();
-            }
+            var page = await PreviewClient.GetStringAsync("https://open.spotify.com/embed/track/" + id, token);
+            if (SpotifyTrack.ParseQuery(page) is { } query) return query;
         }
-        return SpotifyShare.FallbackTitle(url);
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            token.ThrowIfCancellationRequested();
+        }
+        throw new InvalidDataException("Could not look up this Spotify song. Search for its title and artist instead.");
     }
 
     public static async Task<byte[]?> LoadThumbnailBytesAsync(string url, CancellationToken token)
@@ -105,7 +146,7 @@ internal static partial class LinkImport
     internal static string BuildMatchSubtitle(string channel, string viewsText, string durationText) =>
         string.Join("  ·  ", new[] { channel, viewsText, durationText }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
-    private static string Clean(string? field)
+    internal static string Clean(string? field)
     {
         var text = Regex.Replace(field ?? "", @"[\s\p{C}]+", " ").Trim();
         return text.Length <= 180 ? text : text[..179] + "…";

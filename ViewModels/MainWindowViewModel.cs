@@ -64,7 +64,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
                 OnPropertyChanged(nameof(IsReconnectingInRoom));
                 OnPropertyChanged(nameof(ImportLabel));
-                OnPropertyChanged(nameof(SpotifyActionLabel));
                 _sendChatMessageCommand.NotifyCanExecuteChanged();
             }
         }

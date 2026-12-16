@@ -57,8 +57,7 @@ public sealed class VideoMatchViewModel : ViewModelBase, IDisposable
         get => _isAdding;
         set
         {
-            if (SetProperty(ref _isAdding, value))
-                OnPropertyChanged(nameof(IsIdle));
+            SetProperty(ref _isAdding, value);
         }
     }
 
@@ -67,12 +66,9 @@ public sealed class VideoMatchViewModel : ViewModelBase, IDisposable
         get => _isAdded;
         set
         {
-            if (SetProperty(ref _isAdded, value))
-                OnPropertyChanged(nameof(IsIdle));
+            SetProperty(ref _isAdded, value);
         }
     }
-
-    public bool IsIdle => !IsAdding && !IsAdded;
 
     internal void SetThumbnail(Bitmap? bitmap)
     {
@@ -97,28 +93,20 @@ public sealed class VideoMatchViewModel : ViewModelBase, IDisposable
     }
 }
 
-/// <summary>Room Spotify links and review of YouTube search results before adding a queue item.</summary>
+/// <summary>Review of YouTube search results before adding a queue item.</summary>
 public partial class MainWindowViewModel
 {
     private const string DefaultSearchHint = "Search by song, artist, or paste a link to find tracks on YouTube.";
     private bool _discoverOpen;
-    private bool _spotifyTab;
     private string _searchText = "";
-    private string _spotifyLinkDraft = "";
     private string _searchHint = DefaultSearchHint;
     private bool _isSearching;
     private bool _searchError;
     private VideoMatch[] _matches = [];
     private CancellationTokenSource? _thumbnails;
 
-    public ObservableCollection<SpotifyShare> SpotifyLinks { get; } = new();
     public ObservableCollection<VideoMatchViewModel> MatchItems { get; } = new();
-    public string SpotifyLabel => SpotifyLinks.Count == 0 ? "Spotify" : $"Spotify · {SpotifyLinks.Count}";
-    public string SpotifyActionLabel => IsLocalMode ? "Save link" : "Share link";
-    public bool HasSpotify => SpotifyLinks.Count > 0;
     public string SearchLabel => NeedsTool ? "Set up & search" : "Search";
-    public bool SpotifyDraft => SpotifyShare.Parse(LinkDraft) != null;
-    public bool HasValidSpotifyDraft => SpotifyShare.Parse(SpotifyLinkDraft) != null;
     public bool HasSearchText => !string.IsNullOrEmpty(SearchText);
     public bool HasMatches => MatchItems.Count > 0;
     public bool ShowSearchEmpty => !IsSearching && !HasMatches;
@@ -130,12 +118,6 @@ public partial class MainWindowViewModel
         set => SetProperty(ref _discoverOpen, value);
     }
 
-    public bool SpotifyTab
-    {
-        get => _spotifyTab;
-        set => SetProperty(ref _spotifyTab, value);
-    }
-
     public string SearchText
     {
         get => _searchText;
@@ -143,16 +125,6 @@ public partial class MainWindowViewModel
         {
             if (SetProperty(ref _searchText, value))
                 OnPropertyChanged(nameof(HasSearchText));
-        }
-    }
-
-    public string SpotifyLinkDraft
-    {
-        get => _spotifyLinkDraft;
-        set
-        {
-            if (SetProperty(ref _spotifyLinkDraft, value))
-                OnPropertyChanged(nameof(HasValidSpotifyDraft));
         }
     }
 
@@ -190,35 +162,13 @@ public partial class MainWindowViewModel
     public ICommand SearchCommand { get; private set; } = null!;
     public ICommand ClearSearchCommand { get; private set; } = null!;
     public ICommand RetrySearchCommand { get; private set; } = null!;
-    public ICommand AddMatchCommand { get; private set; } = null!;
     public ICommand AddMatchAsAudioCommand { get; private set; } = null!;
     public ICommand AddMatchAsVideoCommand { get; private set; } = null!;
-    public ICommand AddMatchQuickAltCommand { get; private set; } = null!;
-    public ICommand AddSpotifyDraftCommand { get; private set; } = null!;
-    public ICommand FindSpotifyOnYouTubeCommand { get; private set; } = null!;
-    public ICommand RemoveSpotifyCommand { get; private set; } = null!;
-    public ICommand OpenDiscoveryCommand { get; private set; } = null!;
     public ICommand CloseDiscoveryCommand { get; private set; } = null!;
 
     private void InitializeDiscovery()
     {
-        SpotifyLinks.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(SpotifyLabel));
-            OnPropertyChanged(nameof(HasSpotify));
-        };
-        OpenDiscoveryCommand = new RelayCommand<string>(tab =>
-        {
-            SpotifyTab = tab == "spotify" || !CanAddMedia;
-            DiscoverOpen = true;
-        });
         CloseDiscoveryCommand = new RelayCommand(() => DiscoverOpen = false);
-        RemoveSpotifyCommand = new RelayCommand<SpotifyShare>(share =>
-        {
-            if (share == null || !CanEditQueue) return;
-            if (_session is { } session) session.Request(new(RoomAction.RemoveSpotify, share.Id));
-            else SpotifyLinks.Remove(share);
-        });
         SearchCommand = new AsyncRelayCommand(SearchAsync);
         RetrySearchCommand = new AsyncRelayCommand(SearchAsync);
         ClearSearchCommand = new RelayCommand(() =>
@@ -229,20 +179,14 @@ public partial class MainWindowViewModel
             DisposeMatchItems();
             SearchHint = DefaultSearchHint;
         });
-        AddMatchCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnlyOverride: null));
-        AddMatchAsAudioCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnlyOverride: true));
-        AddMatchAsVideoCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnlyOverride: false));
-        AddMatchQuickAltCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnlyOverride: !AudioOnly));
-        AddSpotifyDraftCommand = new AsyncRelayCommand(AddSpotifyDraftAsync);
-        FindSpotifyOnYouTubeCommand = new AsyncRelayCommand<SpotifyShare>(FindSpotifyOnYouTubeAsync);
+        AddMatchAsAudioCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: true));
+        AddMatchAsVideoCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: false));
     }
 
     private void ClearDiscovery()
     {
-        SpotifyLinks.Clear();
         DiscoverOpen = false;
         SearchText = "";
-        SpotifyLinkDraft = "";
         SearchError = false;
         SearchHint = DefaultSearchHint;
         Matches = [];
@@ -266,74 +210,20 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(ShowSearchEmpty));
     }
 
-    private async Task AddMatchCoreAsync(VideoMatch? match, bool? audioOnlyOverride)
+    private async Task AddMatchCoreAsync(VideoMatch? match, bool audioOnly)
     {
         if (!CanAddMedia || IsImporting || match == null || !Matches.Contains(match)) return;
         var item = MatchItems.FirstOrDefault(m => m.Match == match);
         if (item != null) item.IsAdding = true;
         try
         {
-            var added = await ImportAsync(urlOverride: match.Url, audioOnlyOverride: audioOnlyOverride);
+            var added = await ImportAsync(urlOverride: match.Url, audioOnlyOverride: audioOnly);
             if (item != null && added) item.IsAdded = true;
         }
         finally
         {
             if (item != null) item.IsAdding = false;
         }
-    }
-
-    private async Task FindSpotifyOnYouTubeAsync(SpotifyShare? share)
-    {
-        if (share == null || !CanAddMedia || IsImporting) return;
-        SearchText = share.Title;
-        SpotifyTab = false;
-        DiscoverOpen = true;
-        await SearchAsync();
-    }
-
-    private async Task AddSpotifyDraftAsync()
-    {
-        if (IsImporting || !CanAddMedia || CurrentRoom == null) return;
-        var draft = SpotifyLinkDraft;
-        if (SpotifyShare.Parse(draft) is not { } url) return;
-        using var import = new CancellationTokenSource();
-        _import = import;
-        OnPropertyChanged(nameof(IsImporting));
-        OnPropertyChanged(nameof(IsDownloading));
-        ClearStatusError();
-        try
-        {
-            await ShareSpotifyAsync(url, import.Token, clearLinkDraft: false);
-            if (SpotifyLinkDraft == draft) SpotifyLinkDraft = "";
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Net.Http.HttpRequestException or
-            UnauthorizedAccessException or OperationCanceledException or JsonException)
-        {
-            if (!import.IsCancellationRequested)
-                ShowStatusError(ex is InvalidDataException ? ex.Message : "Could not share this Spotify link.");
-        }
-        finally
-        {
-            _import = null;
-            LinkStatus = "";
-            OnPropertyChanged(nameof(IsImporting));
-            OnPropertyChanged(nameof(IsDownloading));
-        }
-    }
-
-    private async Task ShareSpotifyAsync(string url, CancellationToken token, bool clearLinkDraft = true)
-    {
-        if (SpotifyLinks.Any(s => s.Url == url)) throw new InvalidDataException("This Spotify link is already shared.");
-        if (SpotifyLinks.Count >= SpotifyShare.Maximum) throw new InvalidDataException("Remove a Spotify link to make space.");
-        LinkStatus = "Getting the Spotify link title…";
-        var title = await LinkImport.SpotifyTitleAsync(url, token);
-        if (!CanAddMedia || token.IsCancellationRequested) return;
-        if (_session is { } session)
-            session.Request(new(RoomAction.ShareSpotify, Text: url, DisplayTitle: title));
-        else SpotifyLinks.Insert(0, new SpotifyShare(Guid.NewGuid(), url, title, UserName));
-        if (clearLinkDraft) LinkDraft = "";
-        SpotifyTab = true;
-        DiscoverOpen = true;
     }
 
     private async Task SetupAsync(CancellationToken token)
@@ -355,15 +245,8 @@ public partial class MainWindowViewModel
     {
         if (!CanAddMedia || IsImporting || string.IsNullOrWhiteSpace(SearchText)) return;
         var query = SearchText.Trim();
-        if (SpotifyShare.Parse(query) is { } spotifyUrl)
-        {
-            SearchText = "";
-            SpotifyLinkDraft = spotifyUrl;
-            SpotifyTab = true;
-            await AddSpotifyDraftAsync();
-            return;
-        }
-        if (query.Contains("://", StringComparison.Ordinal))
+        var fromSpotify = SpotifyTrack.IsSpotifyLink(query);
+        if (!fromSpotify && query.Contains("://", StringComparison.Ordinal))
         {
             try
             {
@@ -376,7 +259,8 @@ public partial class MainWindowViewModel
                 return;
             }
             SearchError = false;
-            var added = await ImportAsync(urlOverride: query);
+            // the search window only offers video qualities
+            var added = await ImportAsync(urlOverride: query, audioOnlyOverride: false);
             if (added && SearchText.Trim() == query) SearchText = "";
             return;
         }
@@ -392,6 +276,12 @@ public partial class MainWindowViewModel
         SearchHint = "";
         try
         {
+            if (fromSpotify)
+            {
+                LinkStatus = "Looking up the Spotify song…";
+                query = await LinkImport.SpotifyQueryAsync(query, import.Token);
+                SearchText = query;
+            }
             if (NeedsTool) await SetupAsync(import.Token);
             LinkStatus = "Searching YouTube…";
             var results = await LinkImport.SearchAsync(query, import.Token);

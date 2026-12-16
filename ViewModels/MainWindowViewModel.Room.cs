@@ -320,12 +320,6 @@ public partial class MainWindowViewModel
             ApplyMembers(update.Members);
         }
 
-        if (update.Spotify is { } spotify)
-        {
-            SpotifyLinks.Clear();
-            foreach (var link in spotify) SpotifyLinks.Add(link);
-        }
-
         if (update.Queue is not null)
         {
             // preserve existing track objects so edits do not interrupt the active track

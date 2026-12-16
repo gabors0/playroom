@@ -53,10 +53,10 @@ internal static class SettingsChecks
             "AMOLED black theme, custom accent, opacity, AudioOnly, and Doki fields normalize and persist");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.AudioOnly && !vm.ShowVideoQualityPicker, "AudioOnly preference loads into view model and hides video quality picker");
-            vm.AudioOnly = false;
-            Check(!vm.AudioOnly && vm.ShowVideoQualityPicker && !settings.Load().AudioOnly,
-                "toggling AudioOnly persists to settings and restores video quality picker");
+            Check(vm.AudioOnly && vm.ImportFormat == "Audio only", "AudioOnly preference loads into the format picker");
+            vm.ImportFormat = "1080p";
+            Check(!vm.AudioOnly && vm.ImportFormat == "1080p" && !settings.Load().AudioOnly,
+                "picking a resolution turns AudioOnly off and persists");
         }
 
         // PNG magic-byte verification

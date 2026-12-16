@@ -49,7 +49,7 @@ internal sealed record MediaLink(string Provider, string Url)
             return new("SoundCloud", $"https://soundcloud.com{path}");
         if (host == "dailymotion.com" && Regex.IsMatch(path, @"^/video/[\w-]+$"))
             return new("Dailymotion", $"https://www.dailymotion.com{path}");
-        throw new InvalidDataException("Paste one YouTube, TikTok, Spotify, Vimeo, Dailymotion or SoundCloud link.");
+        throw new InvalidDataException("Paste one YouTube, TikTok, Vimeo, Dailymotion, SoundCloud or Spotify song link.");
     }
 }
 

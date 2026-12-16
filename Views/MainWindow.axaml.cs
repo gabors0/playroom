@@ -116,8 +116,7 @@ public partial class MainWindow : Window
         {
             ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
         }
-        if (e.PropertyName is nameof(MainWindowViewModel.DiscoverOpen) or nameof(MainWindowViewModel.SpotifyTab) &&
-            _viewModel is { DiscoverOpen: true, SpotifyTab: false })
+        if (e.PropertyName == nameof(MainWindowViewModel.DiscoverOpen) && _viewModel is { DiscoverOpen: true })
         {
             Dispatcher.UIThread.Post(() =>
             {

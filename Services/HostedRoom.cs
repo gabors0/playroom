@@ -17,7 +17,6 @@ internal sealed class HostedRoom
     private readonly Dictionary<Guid, Guid> _tokens = new();
     private readonly Dictionary<Guid, (RoomRole Role, long Expires)> _returning = new();
     private readonly List<RoomTrack> _queue = new();
-    private readonly List<SpotifyShare> _spotify = new();
     private readonly string _password;
     private readonly string _name;
     private Playback _playback = Playback.Stopped;
@@ -55,7 +54,7 @@ internal sealed class HostedRoom
     public RoomUpdate Snapshot(Guid id) => new(
         new Welcome(id, _name, Code, _password.Length != 0, RoomSession.Protocol,
             _tokens.TryGetValue(id, out var token) ? token : null),
-        [.. _members.Values], [.. _queue], _playback, Spotify: [.. _spotify]);
+        [.. _members.Values], [.. _queue], _playback);
 
     public RoomUpdate Join(Guid id, JoinRequest request)
     {
@@ -175,18 +174,6 @@ internal sealed class HostedRoom
                 }
 
                 return Leave(command.Target, cached, kicked: true);
-
-            case RoomAction.ShareSpotify when role.CanAddMedia():
-                if (SpotifyShare.Parse(command.Text) is not { } url || _spotify.Count >= SpotifyShare.Maximum ||
-                    command.DisplayTitle is not { Length: > 0 and <= 180 } title || title.Any(char.IsControl))
-                    return new(Error: "Check the Spotify link. Rooms can hold up to 50 shared links.");
-                if (_spotify.Any(s => s.Url == url)) return new(Error: "This Spotify link is already shared.");
-                _spotify.Insert(0, new SpotifyShare(Guid.NewGuid(), url, title, member.Name));
-                return new(Spotify: [.. _spotify], Message: new("room", $"{member.Name} shared a Spotify link.", DateTimeOffset.UtcNow, true));
-
-            case RoomAction.RemoveSpotify when role.CanEditQueue():
-                _spotify.RemoveAll(s => s.Id == command.Target);
-                return new(Spotify: [.. _spotify]);
 
             case RoomAction.ReplaceVideo when role.CanEditQueue():
                 var active = _queue.FindIndex(t => t.Id == command.Target && t.UploaderId == sender);

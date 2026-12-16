@@ -13,14 +13,8 @@ using System.Threading.Tasks;
 
 namespace playroom.Services;
 
-/// <summary>The caller must confirm the room code before any join details are sent.</summary>
-internal sealed class RoomVerificationRequired(string fingerprint) : IOException
-{
-    public string Fingerprint { get; } = fingerprint;
-
-    public static string DisplayCode(string hash) =>
-        $"{hash[..4]}-{hash[4..8]}-{hash[8..12]}-{hash[12..16]}";
-}
+/// <summary>The LAN endpoint now presents a different room certificate.</summary>
+internal sealed class HostIdentityChangedException() : IOException("The host identity changed.");
 
 /// <summary>Listens on one interface. LAN rooms have a per-room TLS identity.</summary>
 internal sealed class TcpRoomListener : IRoomListener
@@ -42,8 +36,6 @@ internal sealed class TcpRoomListener : IRoomListener
             if (RoomAddress.IsLan(address))
             {
                 _certificate = CreateIdentity();
-                VerificationCode = RoomVerificationRequired.DisplayCode(
-                    _certificate.GetCertHashString(HashAlgorithmName.SHA256));
             }
         }
         catch
@@ -54,7 +46,6 @@ internal sealed class TcpRoomListener : IRoomListener
     }
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
-    public string? VerificationCode { get; }
 
     private static X509Certificate2 CreateIdentity()
     {
@@ -129,12 +120,16 @@ internal sealed class TcpRoomTransport : IRoomTransport
     private Task _lastWrite = Task.CompletedTask;
     private int _pendingWrites;
 
-    public TcpRoomTransport(TcpClient client, Stream stream, X509Certificate2? serverCertificate = null)
+    public string? RemoteFingerprint { get; }
+
+    public TcpRoomTransport(TcpClient client, Stream stream, X509Certificate2? serverCertificate = null,
+        string? remoteFingerprint = null)
     {
         client.NoDelay = true;
         _client = client;
         _stream = stream;
         _serverCertificate = serverCertificate;
+        RemoteFingerprint = remoteFingerprint;
         // detect a lost network even when the room is idle
         client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
         try
@@ -149,7 +144,7 @@ internal sealed class TcpRoomTransport : IRoomTransport
         }
     }
 
-    public static async Task<IRoomTransport> ConnectAsync(IPEndPoint endpoint, string? fingerprint,
+    public static async Task<TcpRoomTransport> ConnectAsync(IPEndPoint endpoint, string? expectedFingerprint,
         CancellationToken cancellation)
     {
         var client = new TcpClient(AddressFamily.InterNetwork);
@@ -172,7 +167,7 @@ internal sealed class TcpRoomTransport : IRoomTransport
             tls = new SslStream(client.GetStream(), false, (_, certificate, _, _) =>
             {
                 observed = certificate?.GetCertHashString(HashAlgorithmName.SHA256);
-                return observed is not null && observed == fingerprint;
+                return observed is not null && (expectedFingerprint is null || observed == expectedFingerprint);
             });
             try
             {
@@ -182,12 +177,13 @@ internal sealed class TcpRoomTransport : IRoomTransport
                     AllowTlsResume = false
                 }, cancellation).ConfigureAwait(false);
             }
-            catch (AuthenticationException) when (observed is not null && observed != fingerprint)
+            catch (AuthenticationException) when (expectedFingerprint is not null && observed is not null &&
+                observed != expectedFingerprint)
             {
-                throw new RoomVerificationRequired(observed);
+                throw new HostIdentityChangedException();
             }
 
-            return new TcpRoomTransport(client, tls);
+            return new TcpRoomTransport(client, tls, remoteFingerprint: observed);
         }
         catch
         {

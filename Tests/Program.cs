@@ -54,9 +54,9 @@ internal static class Program
                     await LanChecks.CheckRoomAsync(vm, directory, path, lan: args.Length != 0);
                     await HostAsync(path, shorter);
                 }
-                else if (args is ["--lan-listener", var address, var code])
+                else if (args is ["--lan-listener", var address])
                 {
-                    await LanChecks.ListenAsync(vm, _engine, address, code);
+                    await LanChecks.ListenAsync(vm, _engine, address);
                 }
                 else
                 {

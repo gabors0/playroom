@@ -59,7 +59,7 @@ public sealed class RoomViewModel : ViewModelBase
     public string ConnectionSummary => ConnectionKind switch
     {
         RoomConnectionKind.Local => "Local playback only",
-        RoomConnectionKind.HostingOnLan => "Hosting on LAN · Share the address and check the room code together",
+        RoomConnectionKind.HostingOnLan => "Hosting on LAN · Share the address below",
         RoomConnectionKind.JoinedOnLan => "Connected over LAN · Encrypted",
         RoomConnectionKind.Hosting => "Hosting on this computer · Assign roles below",
         RoomConnectionKind.JoinedWithCode => "Connected by code on this computer",

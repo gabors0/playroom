@@ -288,20 +288,10 @@
                                 </TextBox.KeyBindings>
                             </TextBox>
                             <Button Content="Join by address"
-                                    IsVisible="{Binding !NeedsConfirmation}"
                                     Command="{Binding JoinLocalCommand}"
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Center"
                                     MinHeight="34" />
-                            <StackPanel IsVisible="{Binding NeedsConfirmation}" Spacing="6">
-                                <TextBlock Text="Check this code with the host before joining."
-                                           TextWrapping="Wrap" FontSize="12" Classes="muted" />
-                                <SelectableTextBlock Text="{Binding VerificationCode}" FontFamily="monospace"
-                                                     FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                <Button Content="Codes match · Join" Classes="Primary"
-                                        Command="{Binding ConfirmLanCommand}"
-                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                            </StackPanel>
                         </StackPanel>
 
                         <StackPanel Width="252" Margin="10 8"
@@ -319,13 +309,19 @@
                                         Command="{Binding RefreshNetworksCommand}"
                                         ToolTip.Tip="Refresh LAN addresses" />
                             </Grid>
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
                                 <ComboBox ItemsSource="{Binding HostAddresses}"
                                           SelectedItem="{Binding HostAddress, Mode=TwoWay}"
                                           HorizontalAlignment="Stretch" MinHeight="34" />
                                 <TextBox Grid.Column="1" Text="{Binding HostPort, Mode=TwoWay}"
                                          IsVisible="{Binding IsLanHosting}" Width="72" MaxLength="5"
-                                         PlaceholderText="Port" ToolTip.Tip="TCP port" MinHeight="34" />
+                                         Margin="6 0 0 0"
+                                         PlaceholderText="Port" ToolTip.Tip="TCP port" MinHeight="34">
+                                    <TextBox.KeyBindings>
+                                        <KeyBinding Gesture="Enter"
+                                                    Command="{Binding CreateRoomCommand}" />
+                                    </TextBox.KeyBindings>
+                                </TextBox>
                             </Grid>
                             <TextBox Text="{Binding NewRoomNameDraft, Mode=TwoWay}"
                                      MaxLength="80"
@@ -413,24 +409,28 @@
                         Background="{DynamicResource SemiColorFill0}">
                     <Grid ColumnDefinitions="Auto,*,Auto"
                           RowDefinitions="Auto,Auto,Auto"
-                          ColumnSpacing="12"
-                          RowSpacing="4">
+                          ColumnSpacing="12">
                         <Label Grid.Row="0" Grid.Column="0"
                                Content="Room code"
                                Classes="muted"
+                               IsVisible="{Binding CurrentRoom.HasJoinCode}"
                                VerticalAlignment="Center"
+                               Margin="0 0 0 4"
                                Padding="0" />
                         <SelectableTextBlock Grid.Row="0" Grid.Column="1"
                                              Text="{Binding CurrentRoom.JoinCodeText}"
+                                             IsVisible="{Binding CurrentRoom.HasJoinCode}"
                                              TextWrapping="Wrap" FontSize="12"
                                              FontFamily="monospace"
                                              FontWeight="SemiBold"
+                                             Margin="0 0 0 4"
                                              VerticalAlignment="Center" />
                         <Button Grid.Row="0" Grid.Column="2"
                                 Theme="{DynamicResource BorderlessButton}"
                                 Focusable="False"
                                 IsVisible="{Binding CurrentRoom.HasJoinCode}"
                                 Click="OnCopyJoinCodeClick"
+                                Margin="0 0 0 4"
                                 Padding="5"
                                 MinHeight="0"
                                 MinWidth="0"
@@ -451,17 +451,20 @@
                                Content="Address"
                                Classes="muted"
                                VerticalAlignment="Center"
+                               Margin="0 0 0 4"
                                Padding="0" />
                         <SelectableTextBlock Grid.Row="1" Grid.Column="1"
                                              Text="{Binding CurrentRoom.LanAddressText}"
                                              TextWrapping="Wrap" FontSize="12"
                                              FontFamily="monospace"
+                                             Margin="0 0 0 4"
                                              VerticalAlignment="Center" />
                         <Button Grid.Row="1" Grid.Column="2"
                                 Theme="{DynamicResource BorderlessButton}"
                                 Focusable="False"
                                 IsVisible="{Binding CurrentRoom.HasLanAddress}"
                                 Click="OnCopyLanAddressClick"
+                                Margin="0 0 0 4"
                                 Padding="5"
                                 MinHeight="0"
                                 MinWidth="0"
@@ -1035,7 +1038,9 @@
                            Height="7"
                            VerticalAlignment="Center">
                         <Ellipse Fill="{DynamicResource SemiColorSuccess}"
-                                 IsVisible="{Binding IsInNetworkedRoom}" />
+                                 IsVisible="{Binding IsConnectedToNetworkedRoom}" />
+                        <Ellipse Fill="{DynamicResource SemiColorWarning}"
+                                 IsVisible="{Binding IsReconnectingInRoom}" />
                         <Ellipse Fill="{DynamicResource SemiColorPrimary}"
                                  IsVisible="{Binding IsLocalMode}" />
                         <Ellipse Fill="{DynamicResource SemiColorText3}"

@@ -3,35 +3,57 @@ using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
+using playroom.Services;
 
 namespace playroom.ViewModels;
 
 /// <summary>
-/// Simulated playback over the room queue. Phase 2 swaps the timer for real audio.
+/// Controls local audio playback over the room queue via IMediaPlayer (LibVLCSharp at runtime).
 /// </summary>
-public sealed class PlayerViewModel : ViewModelBase
+public sealed class PlayerViewModel : ViewModelBase, IDisposable
 {
-    private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(250);
-
     // going back within this many seconds jumps to the previous track instead of restarting
     private const double RestartThresholdSeconds = 3;
     private const double DefaultVolume = 50;
 
-    private readonly ObservableCollection<QueueTrackViewModel> _queue;
-    private readonly DispatcherTimer _timer;
-    private bool _isSeeking;
+    // ignores stale LibVLC TimeChanged callbacks right after a user seek
+    private const long SeekGuardMilliseconds = 350;
 
-    public PlayerViewModel(ObservableCollection<QueueTrackViewModel> queue)
+    private readonly ObservableCollection<QueueTrackViewModel> _queue;
+    private readonly IMediaPlayer _mediaPlayer;
+    private readonly Action<Action> _dispatchToUi;
+
+    private bool _isSeeking;
+    private bool _isUpdatingPositionFromPlayer;
+    private bool _hasLoadedCurrentTrack;
+    private long _seekGuardUntilMs;
+    private bool _disposed;
+
+    public PlayerViewModel(
+        ObservableCollection<QueueTrackViewModel> queue,
+        IMediaPlayer mediaPlayer,
+        Action<Action>? dispatchToUi = null)
     {
         _queue = queue;
-        _timer = new DispatcherTimer { Interval = TickInterval };
-        _timer.Tick += OnTick;
+        _mediaPlayer = mediaPlayer;
+        _dispatchToUi = dispatchToUi ?? (action => Dispatcher.UIThread.Post(action));
+
+        _mediaPlayer.PositionChanged += OnMediaPositionChanged;
+        _mediaPlayer.DurationChanged += OnMediaDurationChanged;
+        _mediaPlayer.PlaybackStateChanged += OnMediaPlaybackStateChanged;
+        _mediaPlayer.MediaEnded += OnMediaEnded;
+        _mediaPlayer.PlaybackError += OnMediaPlaybackError;
+
+        _mediaPlayer.SetVolume((int)Math.Round(_volume));
+        _mediaPlayer.SetMute(IsVolumeOff);
 
         PlayPauseCommand = new RelayCommand(PlayPause);
         NextCommand = new RelayCommand(() => SkipTo(FindReadyTrack(CurrentIndex + 1, 1)));
         PreviousCommand = new RelayCommand(Previous);
         ToggleMuteCommand = new RelayCommand(ToggleMute);
     }
+
+    public event Action<string>? ErrorOccurred;
 
     public ICommand PlayPauseCommand { get; }
 
@@ -40,6 +62,8 @@ public sealed class PlayerViewModel : ViewModelBase
     public ICommand PreviousCommand { get; }
 
     public ICommand ToggleMuteCommand { get; }
+
+    public bool IsEngineAvailable => _mediaPlayer.IsAvailable;
 
     // the track loaded in the player
     private QueueTrackViewModel? _currentTrack;
@@ -67,6 +91,7 @@ public sealed class PlayerViewModel : ViewModelBase
             }
 
             _position = 0;
+            _hasLoadedCurrentTrack = false;
             OnPropertyChanged(nameof(HasCurrentTrack));
             OnPropertyChanged(nameof(DurationSeconds));
             OnPropertyChanged(nameof(SeekMaximum));
@@ -83,20 +108,7 @@ public sealed class PlayerViewModel : ViewModelBase
     public bool IsPlaying
     {
         get => _isPlaying;
-        private set
-        {
-            if (SetProperty(ref _isPlaying, value))
-            {
-                if (value)
-                {
-                    _timer.Start();
-                }
-                else
-                {
-                    _timer.Stop();
-                }
-            }
-        }
+        private set => SetProperty(ref _isPlaying, value);
     }
 
     // playback position in seconds, two-way bound to the seek bar
@@ -107,11 +119,19 @@ public sealed class PlayerViewModel : ViewModelBase
         get => _position;
         set
         {
-            var clamped = Math.Clamp(value, 0, DurationSeconds);
+            var max = DurationSeconds > 0 ? DurationSeconds : Math.Max(value, 0);
+            var clamped = Math.Clamp(value, 0, max);
 
-            if (SetProperty(ref _position, clamped))
+            if (!SetProperty(ref _position, clamped))
             {
-                OnPropertyChanged(nameof(TimeText));
+                return;
+            }
+
+            OnPropertyChanged(nameof(TimeText));
+
+            if (!_isUpdatingPositionFromPlayer && !_isSeeking && CurrentTrack is not null && _hasLoadedCurrentTrack)
+            {
+                CommitSeek(clamped);
             }
         }
     }
@@ -123,9 +143,9 @@ public sealed class PlayerViewModel : ViewModelBase
 
     public string TimeText =>
         $"{QueueTrackViewModel.FormatTime(TimeSpan.FromSeconds(Math.Floor(Position)))} / " +
-        $"{QueueTrackViewModel.FormatTime(CurrentTrack?.Duration ?? TimeSpan.Zero)}";
+        $"{(CurrentTrack is null ? "0:00" : CurrentTrack.DurationText)}";
 
-    public string NowPlayingText => CurrentTrack?.Title ?? string.Empty;
+    public string NowPlayingText => CurrentTrack?.DisplayTitle ?? string.Empty;
 
     // local volume, 0 to 100; not synced to the room
     private double _volume = DefaultVolume;
@@ -151,6 +171,7 @@ public sealed class PlayerViewModel : ViewModelBase
 
                 if (changed || muteChanged)
                 {
+                    ApplyVolumeToEngine();
                     NotifyVolumeDerivedProperties();
                 }
 
@@ -163,6 +184,7 @@ public sealed class PlayerViewModel : ViewModelBase
 
             if (volumeChanged || unmuteChanged)
             {
+                ApplyVolumeToEngine();
                 NotifyVolumeDerivedProperties();
             }
         }
@@ -195,6 +217,7 @@ public sealed class PlayerViewModel : ViewModelBase
             _isMuted = true;
         }
 
+        ApplyVolumeToEngine();
         OnPropertyChanged(nameof(Volume));
         OnPropertyChanged(nameof(IsMuted));
         NotifyVolumeDerivedProperties();
@@ -207,7 +230,7 @@ public sealed class PlayerViewModel : ViewModelBase
 
     public void SeekBy(double deltaSeconds)
     {
-        if (CurrentTrack is null)
+        if (CurrentTrack is null || DurationSeconds <= 0)
         {
             return;
         }
@@ -215,10 +238,23 @@ public sealed class PlayerViewModel : ViewModelBase
         Position = Math.Clamp(Position + deltaSeconds, 0, DurationSeconds);
     }
 
-    // pauses timer writes to Position while the user is dragging the seek thumb
+    // pauses player writes to Position while the user is dragging the seek thumb
     public void BeginSeek() => _isSeeking = true;
 
-    public void EndSeek() => _isSeeking = false;
+    public void EndSeek()
+    {
+        if (!_isSeeking)
+        {
+            return;
+        }
+
+        _isSeeking = false;
+
+        if (CurrentTrack is not null && _hasLoadedCurrentTrack)
+        {
+            CommitSeek(_position);
+        }
+    }
 
     // starts a specific ready track from the queue, or toggles pause if it is already loaded
     public bool PlayTrack(QueueTrackViewModel track)
@@ -234,17 +270,57 @@ public sealed class PlayerViewModel : ViewModelBase
             return true;
         }
 
-        CurrentTrack = track;
-        IsPlaying = true;
+        LoadAndPlayTrack(track);
         return true;
     }
 
-    // unloads the current track, used when leaving a room
+    // called when a track is removed from the queue
+    public void OnTrackRemoved(QueueTrackViewModel track)
+    {
+        if (ReferenceEquals(CurrentTrack, track))
+        {
+            Stop();
+        }
+    }
+
+    // unloads the current track, used when leaving a room or reaching the end of the queue
     public void Stop()
     {
         _isSeeking = false;
+        _hasLoadedCurrentTrack = false;
+        _mediaPlayer.Stop();
         IsPlaying = false;
         CurrentTrack = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        _mediaPlayer.PositionChanged -= OnMediaPositionChanged;
+        _mediaPlayer.DurationChanged -= OnMediaDurationChanged;
+        _mediaPlayer.PlaybackStateChanged -= OnMediaPlaybackStateChanged;
+        _mediaPlayer.MediaEnded -= OnMediaEnded;
+        _mediaPlayer.PlaybackError -= OnMediaPlaybackError;
+
+        _mediaPlayer.Dispose();
+    }
+
+    private void ApplyVolumeToEngine()
+    {
+        _mediaPlayer.SetVolume((int)Math.Round(_volume));
+        _mediaPlayer.SetMute(IsVolumeOff);
+    }
+
+    private void CommitSeek(double targetSeconds)
+    {
+        _seekGuardUntilMs = Environment.TickCount64 + SeekGuardMilliseconds;
+        _mediaPlayer.Seek(TimeSpan.FromSeconds(Math.Max(0, targetSeconds)));
     }
 
     private void NotifyVolumeDerivedProperties()
@@ -262,20 +338,42 @@ public sealed class PlayerViewModel : ViewModelBase
     {
         if (IsPlaying)
         {
+            _mediaPlayer.Pause();
             IsPlaying = false;
             return;
         }
 
         if (CurrentTrack is null)
         {
-            CurrentTrack = FindReadyTrack(0, 1);
+            var firstReady = FindReadyTrack(0, 1);
+
+            if (firstReady is not null)
+            {
+                LoadAndPlayTrack(firstReady);
+            }
+
+            return;
         }
 
-        IsPlaying = CurrentTrack is not null;
+        if (_hasLoadedCurrentTrack)
+        {
+            _mediaPlayer.Resume();
+            IsPlaying = true;
+        }
+        else
+        {
+            var startPosition = _position > 0 ? TimeSpan.FromSeconds(_position) : (TimeSpan?)null;
+            LoadAndPlayTrack(CurrentTrack, startPosition);
+        }
     }
 
     private void Previous()
     {
+        if (CurrentTrack is null)
+        {
+            return;
+        }
+
         var previousTrack = FindReadyTrack(CurrentIndex - 1, -1);
 
         if (Position > RestartThresholdSeconds || previousTrack is null)
@@ -296,7 +394,58 @@ public sealed class PlayerViewModel : ViewModelBase
             return;
         }
 
+        if (IsPlaying)
+        {
+            LoadAndPlayTrack(track);
+        }
+        else
+        {
+            _mediaPlayer.Stop();
+            CurrentTrack = track;
+        }
+    }
+
+    private bool LoadAndPlayTrack(QueueTrackViewModel track, TimeSpan? startPosition = null)
+    {
+        if (!_mediaPlayer.IsAvailable)
+        {
+            ErrorOccurred?.Invoke(_mediaPlayer.UnavailableReason ?? "Audio engine is unavailable.");
+            return false;
+        }
+
         CurrentTrack = track;
+        ApplyVolumeToEngine();
+
+        if (startPosition is { TotalSeconds: > 0 } start)
+        {
+            SetPositionFromPlayer(start.TotalSeconds);
+        }
+
+        var started = _mediaPlayer.Play(track.Source, startPosition);
+
+        if (!started)
+        {
+            _hasLoadedCurrentTrack = false;
+            IsPlaying = false;
+            return false;
+        }
+
+        _hasLoadedCurrentTrack = true;
+        IsPlaying = true;
+        return true;
+    }
+
+    private void SetPositionFromPlayer(double seconds)
+    {
+        _isUpdatingPositionFromPlayer = true;
+        try
+        {
+            Position = seconds;
+        }
+        finally
+        {
+            _isUpdatingPositionFromPlayer = false;
+        }
     }
 
     // walks the queue from start in the given direction, skipping tracks still downloading
@@ -313,23 +462,66 @@ public sealed class PlayerViewModel : ViewModelBase
         return null;
     }
 
-    private void OnTick(object? sender, EventArgs e)
+    private void OnMediaPositionChanged(TimeSpan position)
     {
-        if (CurrentTrack is null)
+        _dispatchToUi(() =>
         {
-            IsPlaying = false;
-            return;
-        }
+            if (_disposed || CurrentTrack is null || _isSeeking)
+            {
+                return;
+            }
 
-        if (_isSeeking)
+            if (Environment.TickCount64 < _seekGuardUntilMs)
+            {
+                return;
+            }
+
+            SetPositionFromPlayer(position.TotalSeconds);
+        });
+    }
+
+    private void OnMediaDurationChanged(TimeSpan duration)
+    {
+        _dispatchToUi(() =>
         {
-            return;
-        }
+            if (_disposed || CurrentTrack is null || duration <= TimeSpan.Zero)
+            {
+                return;
+            }
 
-        var next = Position + TickInterval.TotalSeconds;
+            if (CurrentTrack.Duration <= TimeSpan.Zero ||
+                Math.Abs((CurrentTrack.Duration - duration).TotalMilliseconds) >= 250)
+            {
+                CurrentTrack.Duration = duration;
+                OnPropertyChanged(nameof(DurationSeconds));
+                OnPropertyChanged(nameof(SeekMaximum));
+                OnPropertyChanged(nameof(TimeText));
+            }
+        });
+    }
 
-        if (next >= DurationSeconds)
+    private void OnMediaPlaybackStateChanged(bool isPlaying)
+    {
+        _dispatchToUi(() =>
         {
+            if (_disposed || CurrentTrack is null)
+            {
+                return;
+            }
+
+            IsPlaying = isPlaying;
+        });
+    }
+
+    private void OnMediaEnded()
+    {
+        _dispatchToUi(() =>
+        {
+            if (_disposed || CurrentTrack is null)
+            {
+                return;
+            }
+
             var nextTrack = FindReadyTrack(CurrentIndex + 1, 1);
 
             if (nextTrack is null)
@@ -338,12 +530,23 @@ public sealed class PlayerViewModel : ViewModelBase
             }
             else
             {
-                CurrentTrack = nextTrack;
+                LoadAndPlayTrack(nextTrack);
+            }
+        });
+    }
+
+    private void OnMediaPlaybackError(string message)
+    {
+        _dispatchToUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
             }
 
-            return;
-        }
-
-        Position = next;
+            _hasLoadedCurrentTrack = false;
+            IsPlaying = false;
+            ErrorOccurred?.Invoke(message);
+        });
     }
 }

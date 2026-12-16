@@ -1,9 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Data.Core;
-using Avalonia.Data.Core.Plugins;
-using System.Linq;
 using Avalonia.Markup.Xaml;
+using playroom.Services;
 using playroom.ViewModels;
 using playroom.Views;
 
@@ -20,9 +18,12 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            var mainViewModel = new MainWindowViewModel(() => desktop.Shutdown(), new LibVlcMediaPlayer());
+            desktop.Exit += (_, _) => mainViewModel.Dispose();
+
             desktop.MainWindow = new MainWindow
             {
-                DataContext = new MainWindowViewModel(() => desktop.Shutdown()),
+                DataContext = mainViewModel,
             };
         }
 

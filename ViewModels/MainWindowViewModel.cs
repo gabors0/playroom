@@ -1,5 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Styling;
@@ -10,7 +13,7 @@ using playroom.Services;
 
 namespace playroom.ViewModels;
 
-public partial class MainWindowViewModel : ViewModelBase
+public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     // sender name used for room events shown in chat
     private const string RoomChatSender = "room";
@@ -21,7 +24,7 @@ public partial class MainWindowViewModel : ViewModelBase
     // holds messages shown in chat
     public ObservableCollection<ChatMessageViewModel> ChatMessages { get; } = new();
 
-    // simulated playback over the queue
+    // local audio playback over the queue
     public PlayerViewModel Player { get; }
 
     // stores and applies the selected theme
@@ -56,12 +59,16 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
                 OnPropertyChanged(nameof(CanControlPlayback));
+                OnPropertyChanged(nameof(CanAddMedia));
+                OnPropertyChanged(nameof(CanEditQueue));
                 OnPropertyChanged(nameof(CanSeek));
                 OnPropertyChanged(nameof(StatusText));
                 OnPropertyChanged(nameof(HasQueueTracks));
                 OnPropertyChanged(nameof(IsQueueEmptyInRoom));
                 OnPropertyChanged(nameof(IsChatEmptyInRoom));
                 _sendChatMessageCommand.NotifyCanExecuteChanged();
+                _removeTrackCommand.NotifyCanExecuteChanged();
+                _clearQueueCommand.NotifyCanExecuteChanged();
             }
         }
     }
@@ -69,14 +76,20 @@ public partial class MainWindowViewModel : ViewModelBase
     // controls the room join screen
     public bool IsUserInRoom => CurrentRoom is not null;
 
-    // only owners and djs get working player controls
+    // only owners and admins get working player controls
     public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;
 
-    public bool CanSeek => CanControlPlayback && Player.HasCurrentTrack;
+    public bool CanAddMedia => CurrentRoom?.LocalMember?.Role.CanAddMedia() ?? false;
+
+    public bool CanEditQueue => CurrentRoom?.LocalMember?.Role.CanEditQueue() ?? false;
+
+    public bool CanSeek => CanControlPlayback && Player.HasCurrentTrack && Player.DurationSeconds > 0;
 
     public bool HasQueueTracks => IsUserInRoom && Queue.Count > 0;
 
     public bool IsQueueEmptyInRoom => IsUserInRoom && Queue.Count == 0;
+
+    public string QueueCountText => Queue.Count == 1 ? "1 track" : $"{Queue.Count} tracks";
 
     public bool IsChatEmptyInRoom => IsUserInRoom && ChatMessages.Count == 0;
 
@@ -223,6 +236,8 @@ public partial class MainWindowViewModel : ViewModelBase
     // commands used by the window
     private readonly RelayCommand _sendChatMessageCommand;
     private readonly RelayCommand _saveUserNameCommand;
+    private readonly RelayCommand<QueueTrackViewModel> _removeTrackCommand;
+    private readonly RelayCommand _clearQueueCommand;
 
     public ICommand ExitCommand { get; }
 
@@ -240,13 +255,17 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public ICommand PlayTrackCommand { get; }
 
+    public ICommand RemoveTrackCommand => _removeTrackCommand;
+
+    public ICommand ClearQueueCommand => _clearQueueCommand;
+
     public MainWindowViewModel()
-        : this(static () => { })
+        : this(static () => { }, new NullMediaPlayer())
     {
     }
 
     // loads saved settings when the window starts
-    public MainWindowViewModel(Action exitApp)
+    public MainWindowViewModel(Action exitApp, IMediaPlayer? mediaPlayer = null)
     {
         _settingsService = new JsonSettingsService();
         _settings = _settingsService.Load();
@@ -255,19 +274,33 @@ public partial class MainWindowViewModel : ViewModelBase
         _themePreference = _settings.Theme;
         ApplyTheme(_themePreference);
 
-        Player = new PlayerViewModel(Queue);
+        Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
+        Player.ErrorOccurred += ShowStatusError;
         Player.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(PlayerViewModel.HasCurrentTrack))
+            if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
             }
         };
 
+        ExitCommand = new RelayCommand(exitApp);
+        _sendChatMessageCommand = new RelayCommand(SendChatMessage, () => IsUserInRoom && !string.IsNullOrWhiteSpace(ChatDraft));
+        _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
+        _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
+        _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
+        CreateRoomCommand = new RelayCommand(CreateRoom);
+        JoinWithCodeCommand = new RelayCommand(JoinWithCode);
+        JoinLocalCommand = new RelayCommand(JoinLocal);
+        LeaveRoomCommand = new RelayCommand(LeaveRoom);
+        PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
+
         Queue.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(HasQueueTracks));
             OnPropertyChanged(nameof(IsQueueEmptyInRoom));
+            OnPropertyChanged(nameof(QueueCountText));
+            _clearQueueCommand.NotifyCanExecuteChanged();
         };
 
         ChatMessages.CollectionChanged += (_, _) =>
@@ -275,18 +308,68 @@ public partial class MainWindowViewModel : ViewModelBase
             OnPropertyChanged(nameof(IsChatEmptyInRoom));
         };
 
-        ExitCommand = new RelayCommand(exitApp);
-        _sendChatMessageCommand = new RelayCommand(SendChatMessage, () => IsUserInRoom && !string.IsNullOrWhiteSpace(ChatDraft));
-        _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
-        CreateRoomCommand = new RelayCommand(CreateRoom);
-        JoinWithCodeCommand = new RelayCommand(JoinWithCode);
-        JoinLocalCommand = new RelayCommand(JoinLocal);
-        LeaveRoomCommand = new RelayCommand(LeaveRoom);
-        PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
-
         _statusErrorTimer.Tick += (_, _) => ClearStatusError();
         _copyFeedbackTimer.Tick += (_, _) => ClearCopyFeedback();
         _userNameSavedTimer.Tick += (_, _) => ClearUserNameSaved();
+    }
+
+    public async Task AddLocalFilesAsync(IReadOnlyList<string> filePaths)
+    {
+        if (!IsUserInRoom || !CanAddMedia || filePaths.Count == 0)
+        {
+            return;
+        }
+
+        var targetRoom = CurrentRoom;
+        var addedBy = UserName;
+
+        var (loadedTracks, missingCount) = await Task.Run(() =>
+        {
+            var tracks = new List<QueueTrackViewModel>();
+            var missing = 0;
+
+            foreach (var path in filePaths)
+            {
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                {
+                    missing++;
+                    continue;
+                }
+
+                var source = MediaSource.FromFile(path);
+                var metadata = AudioMetadataReader.Read(path);
+                tracks.Add(new QueueTrackViewModel(source, metadata, addedBy, isReady: true));
+            }
+
+            return (tracks, missing);
+        });
+
+        // ignore if the user left or switched rooms while metadata was loading
+        if (!ReferenceEquals(CurrentRoom, targetRoom))
+        {
+            return;
+        }
+
+        foreach (var track in loadedTracks)
+        {
+            Queue.Add(track);
+        }
+
+        if (missingCount > 0)
+        {
+            ShowStatusError(missingCount == 1
+                ? "1 selected file could not be found."
+                : $"{missingCount} selected files could not be found.");
+        }
+    }
+
+    public void Dispose()
+    {
+        _statusErrorTimer.Stop();
+        _copyFeedbackTimer.Stop();
+        _userNameSavedTimer.Stop();
+        Player.ErrorOccurred -= ShowStatusError;
+        Player.Dispose();
     }
 
     public void ClearStatusError()
@@ -394,6 +477,28 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             ShowStatusError("Track is still downloading.");
         }
+    }
+
+    private void RemoveTrack(QueueTrackViewModel? track)
+    {
+        if (track is null || !CanEditQueue)
+        {
+            return;
+        }
+
+        Player.OnTrackRemoved(track);
+        Queue.Remove(track);
+    }
+
+    private void ClearQueue()
+    {
+        if (!CanEditQueue || Queue.Count == 0)
+        {
+            return;
+        }
+
+        Player.Stop();
+        Queue.Clear();
     }
 
     private void CreateRoom()

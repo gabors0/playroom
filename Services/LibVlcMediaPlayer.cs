@@ -1,0 +1,711 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using LibVLCSharp.Shared;
+using playroom.Models;
+
+namespace playroom.Services;
+
+/// <summary>
+/// Cross-platform audio/media playback powered by LibVLCSharp.
+/// All LibVLC callbacks are dispatched onto the thread pool so subscribers can safely
+/// invoke player methods without risking LibVLC event-thread deadlocks.
+/// </summary>
+public sealed class LibVlcMediaPlayer : IMediaPlayer
+{
+    private static readonly object CoreInitLock = new();
+    private static bool _coreInitialized;
+    private static bool _linuxResolverRegistered;
+
+    private readonly object _stateLock = new();
+    private readonly LibVLC? _libVlc;
+    private readonly MediaPlayer? _mediaPlayer;
+
+    private Media? _currentMedia;
+    private long _playbackId;
+    private volatile bool _suppressStopped;
+    private bool _disposed;
+
+    private bool _isPlaying;
+    private TimeSpan _position;
+    private TimeSpan _duration;
+    private int _volume = 50;
+    private bool _isMuted;
+    private long? _pendingSeekMs;
+    private long _audioSyncUntilMs;
+    private int _audioSyncRetries;
+
+    public LibVlcMediaPlayer()
+    {
+        try
+        {
+            EnsureCoreInitialized();
+            _libVlc = new LibVLC("--no-metadata-network-access", "--quiet");
+            _libVlc.SetAppId("playroom", "0.1.0", "playroom");
+            _libVlc.SetUserAgent("playroom", "playroom/0.1");
+            _mediaPlayer = new MediaPlayer(_libVlc);
+
+            _mediaPlayer.TimeChanged += OnTimeChanged;
+            _mediaPlayer.LengthChanged += OnLengthChanged;
+            _mediaPlayer.Playing += OnPlaying;
+            _mediaPlayer.Paused += OnPaused;
+            _mediaPlayer.Stopped += OnStopped;
+            _mediaPlayer.EndReached += OnEndReached;
+            _mediaPlayer.EncounteredError += OnEncounteredError;
+            _mediaPlayer.VolumeChanged += OnVolumeChanged;
+            _mediaPlayer.Muted += OnMuted;
+            _mediaPlayer.Unmuted += OnUnmuted;
+
+            IsAvailable = true;
+        }
+        catch (Exception ex) when (ex is VLCException
+                                       or DllNotFoundException
+                                       or BadImageFormatException
+                                       or EntryPointNotFoundException
+                                       or TypeInitializationException)
+        {
+            IsAvailable = false;
+            UnavailableReason = OperatingSystem.IsLinux()
+                ? "Audio engine unavailable — install libvlc (e.g., vlc or libvlc package)."
+                : $"Audio engine unavailable: {ex.Message}";
+
+            _mediaPlayer?.Dispose();
+            _libVlc?.Dispose();
+            _mediaPlayer = null;
+            _libVlc = null;
+        }
+    }
+
+    public bool IsAvailable { get; }
+
+    public string? UnavailableReason { get; }
+
+    public bool IsPlaying => Volatile.Read(ref _isPlaying);
+
+    public TimeSpan Position
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _position;
+            }
+        }
+    }
+
+    public TimeSpan Duration
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _duration;
+            }
+        }
+    }
+
+    public event Action<TimeSpan>? PositionChanged;
+
+    public event Action<TimeSpan>? DurationChanged;
+
+    public event Action<bool>? PlaybackStateChanged;
+
+    public event Action? MediaEnded;
+
+    public event Action<string>? PlaybackError;
+
+    public bool Play(MediaSource source, TimeSpan? startPosition = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (!IsAvailable || _libVlc is null || _mediaPlayer is null)
+        {
+            DispatchError(UnavailableReason ?? "Audio engine is unavailable.");
+            return false;
+        }
+
+        if (source.Kind == MediaSourceKind.LocalFile && !File.Exists(source.Location))
+        {
+            DispatchError($"File not found: {Path.GetFileName(source.Location)}");
+            return false;
+        }
+
+        Media newMedia;
+        try
+        {
+            newMedia = source.Kind == MediaSourceKind.LocalFile
+                ? new Media(_libVlc, source.Location, FromType.FromPath)
+                : new Media(_libVlc, source.Location, FromType.FromLocation);
+
+            // Prevent embedded album art from opening a separate VLC video window.
+            newMedia.AddOption(":no-video");
+        }
+        catch (Exception ex)
+        {
+            DispatchError($"Could not open media: {ex.Message}");
+            return false;
+        }
+
+        Media? previousMedia;
+        long generation;
+        bool started;
+
+        lock (_stateLock)
+        {
+            if (_disposed)
+            {
+                newMedia.Dispose();
+                return false;
+            }
+
+            generation = Interlocked.Increment(ref _playbackId);
+            previousMedia = _currentMedia;
+            _currentMedia = newMedia;
+            _position = startPosition is { TotalMilliseconds: > 0 } start ? start : TimeSpan.Zero;
+            _duration = TimeSpan.Zero;
+            _pendingSeekMs = startPosition is { TotalMilliseconds: > 0 } s
+                ? (long)s.TotalMilliseconds
+                : null;
+            _audioSyncUntilMs = Environment.TickCount64 + 2000;
+            _audioSyncRetries = 3;
+
+            _suppressStopped = true;
+            try
+            {
+                started = _mediaPlayer.Play(newMedia);
+            }
+            finally
+            {
+                _suppressStopped = false;
+            }
+        }
+
+        previousMedia?.Dispose();
+
+        if (!started)
+        {
+            if (Volatile.Read(ref _playbackId) == generation)
+            {
+                Volatile.Write(ref _isPlaying, false);
+                DispatchError($"Could not start playback for {Path.GetFileName(source.Location)}.");
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    public void Pause()
+    {
+        if (_disposed || _mediaPlayer is null)
+        {
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            if (_mediaPlayer.State is VLCState.Playing or VLCState.Buffering or VLCState.Opening)
+            {
+                _mediaPlayer.SetPause(true);
+            }
+        }
+    }
+
+    public void Resume()
+    {
+        if (_disposed || _mediaPlayer is null)
+        {
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            if (_currentMedia is null)
+            {
+                return;
+            }
+
+            if (_mediaPlayer.State == VLCState.Paused)
+            {
+                _mediaPlayer.SetPause(false);
+            }
+            else if (_mediaPlayer.State is VLCState.Stopped or VLCState.Ended)
+            {
+                _mediaPlayer.Play(_currentMedia);
+            }
+        }
+    }
+
+    public void Stop()
+    {
+        if (_disposed || _mediaPlayer is null)
+        {
+            return;
+        }
+
+        Media? previousMedia;
+
+        lock (_stateLock)
+        {
+            Interlocked.Increment(ref _playbackId);
+            _pendingSeekMs = null;
+            _position = TimeSpan.Zero;
+            _duration = TimeSpan.Zero;
+            Volatile.Write(ref _isPlaying, false);
+
+            _suppressStopped = true;
+            try
+            {
+                if (_mediaPlayer.State != VLCState.Stopped)
+                {
+                    _mediaPlayer.Stop();
+                }
+            }
+            finally
+            {
+                _suppressStopped = false;
+            }
+
+            previousMedia = _currentMedia;
+            _currentMedia = null;
+        }
+
+        previousMedia?.Dispose();
+    }
+
+    public void Seek(TimeSpan position)
+    {
+        if (_disposed || _mediaPlayer is null)
+        {
+            return;
+        }
+
+        var targetMs = Math.Max(0L, (long)Math.Round(position.TotalMilliseconds));
+
+        lock (_stateLock)
+        {
+            if (_currentMedia is null)
+            {
+                return;
+            }
+
+            _position = TimeSpan.FromMilliseconds(targetMs);
+
+            var state = _mediaPlayer.State;
+            if (state is VLCState.Playing or VLCState.Paused or VLCState.Buffering)
+            {
+                _pendingSeekMs = null;
+                _mediaPlayer.Time = targetMs;
+            }
+            else if (state == VLCState.Opening)
+            {
+                _pendingSeekMs = targetMs;
+            }
+        }
+    }
+
+    public void SetVolume(int volume)
+    {
+        var clamped = Math.Clamp(volume, 0, 100);
+
+        lock (_stateLock)
+        {
+            _volume = clamped;
+            ApplyAudioOutputSettingsLocked();
+        }
+    }
+
+    public void SetMute(bool isMuted)
+    {
+        lock (_stateLock)
+        {
+            _isMuted = isMuted;
+            ApplyAudioOutputSettingsLocked();
+        }
+    }
+
+    public void Dispose()
+    {
+        Media? mediaToDispose;
+        MediaPlayer? playerToDispose;
+        LibVLC? libVlcToDispose;
+
+        lock (_stateLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            Interlocked.Increment(ref _playbackId);
+            Volatile.Write(ref _isPlaying, false);
+
+            mediaToDispose = _currentMedia;
+            _currentMedia = null;
+            playerToDispose = _mediaPlayer;
+            libVlcToDispose = _libVlc;
+        }
+
+        if (playerToDispose is not null)
+        {
+            playerToDispose.TimeChanged -= OnTimeChanged;
+            playerToDispose.LengthChanged -= OnLengthChanged;
+            playerToDispose.Playing -= OnPlaying;
+            playerToDispose.Paused -= OnPaused;
+            playerToDispose.Stopped -= OnStopped;
+            playerToDispose.EndReached -= OnEndReached;
+            playerToDispose.EncounteredError -= OnEncounteredError;
+            playerToDispose.VolumeChanged -= OnVolumeChanged;
+            playerToDispose.Muted -= OnMuted;
+            playerToDispose.Unmuted -= OnUnmuted;
+
+            try
+            {
+                if (playerToDispose.State != VLCState.Stopped)
+                {
+                    playerToDispose.Stop();
+                }
+            }
+            catch
+            {
+                // ignore errors during shutdown
+            }
+
+            playerToDispose.Dispose();
+        }
+
+        mediaToDispose?.Dispose();
+        libVlcToDispose?.Dispose();
+    }
+
+    private static void EnsureCoreInitialized()
+    {
+        if (_coreInitialized)
+        {
+            return;
+        }
+
+        lock (CoreInitLock)
+        {
+            if (_coreInitialized)
+            {
+                return;
+            }
+
+            if (OperatingSystem.IsLinux() && !_linuxResolverRegistered)
+            {
+                RegisterLinuxLibraryResolver();
+                _linuxResolverRegistered = true;
+            }
+
+            Core.Initialize();
+            _coreInitialized = true;
+        }
+    }
+
+    // Linux distros ship versioned libvlc.so.5 without the unversioned libvlc.so dev symlink.
+    private static void RegisterLinuxLibraryResolver()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(Core).Assembly, static (libraryName, assembly, searchPath) =>
+        {
+            string[]? candidates = libraryName switch
+            {
+                "libvlc" or "libvlc.so" => ["libvlc.so.5", "libvlc.so"],
+                "libvlccore" or "libvlccore.so" => ["libvlccore.so.9", "libvlccore.so"],
+                _ => null,
+            };
+
+            if (candidates is null)
+            {
+                return IntPtr.Zero;
+            }
+
+            foreach (var candidate in candidates)
+            {
+                if (NativeLibrary.TryLoad(candidate, assembly, searchPath, out var handle))
+                {
+                    return handle;
+                }
+            }
+
+            return IntPtr.Zero;
+        });
+    }
+
+    private void OnTimeChanged(object? sender, MediaPlayerTimeChangedEventArgs e)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+        var pos = TimeSpan.FromMilliseconds(Math.Max(0L, e.Time));
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                _position = pos;
+            }
+
+            PositionChanged?.Invoke(pos);
+        });
+    }
+
+    private void OnLengthChanged(object? sender, MediaPlayerLengthChangedEventArgs e)
+    {
+        if (e.Length <= 0)
+        {
+            return;
+        }
+
+        var gen = Volatile.Read(ref _playbackId);
+        var dur = TimeSpan.FromMilliseconds(e.Length);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                _duration = dur;
+            }
+
+            DurationChanged?.Invoke(dur);
+        });
+    }
+
+    private void OnPlaying(object? sender, EventArgs e)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            long? pendingSeek;
+            long lengthMs = 0;
+
+            lock (_stateLock)
+            {
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null)
+                {
+                    return;
+                }
+
+                Volatile.Write(ref _isPlaying, true);
+                pendingSeek = _pendingSeekMs;
+                _pendingSeekMs = null;
+
+                // re-apply audio output settings once playback starts, as some backends
+                // ignore volume/mute changes made while stopped
+                ApplyAudioOutputSettingsLocked();
+
+                if (pendingSeek is { } seekMs)
+                {
+                    _mediaPlayer.Time = seekMs;
+                }
+
+                if (_duration <= TimeSpan.Zero && _mediaPlayer.Length > 0)
+                {
+                    lengthMs = _mediaPlayer.Length;
+                    _duration = TimeSpan.FromMilliseconds(lengthMs);
+                }
+            }
+
+            if (lengthMs > 0)
+            {
+                DurationChanged?.Invoke(TimeSpan.FromMilliseconds(lengthMs));
+            }
+
+            PlaybackStateChanged?.Invoke(true);
+        });
+    }
+
+    private void OnPaused(object? sender, EventArgs e)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            Volatile.Write(ref _isPlaying, false);
+            PlaybackStateChanged?.Invoke(false);
+        });
+    }
+
+    private void OnStopped(object? sender, EventArgs e)
+    {
+        if (_suppressStopped)
+        {
+            return;
+        }
+
+        var gen = Volatile.Read(ref _playbackId);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            Volatile.Write(ref _isPlaying, false);
+            PlaybackStateChanged?.Invoke(false);
+        });
+    }
+
+    private void OnEndReached(object? sender, EventArgs e)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            Volatile.Write(ref _isPlaying, false);
+            PlaybackStateChanged?.Invoke(false);
+            MediaEnded?.Invoke();
+        });
+    }
+
+    private void OnEncounteredError(object? sender, EventArgs e)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            Volatile.Write(ref _isPlaying, false);
+            PlaybackStateChanged?.Invoke(false);
+            PlaybackError?.Invoke("Could not play this audio file.");
+        });
+    }
+
+    private void OnVolumeChanged(object? sender, MediaPlayerVolumeChangedEventArgs e)
+    {
+        if (e.Volume < 0f)
+        {
+            return;
+        }
+
+        var gen = Volatile.Read(ref _playbackId);
+        var reportedPercent = e.Volume * 100f;
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null)
+                {
+                    return;
+                }
+
+                // os mixers (pipewire/pulseaudio/wasapi) can restore a stale stream volume
+                // shortly after the audio output attaches; re-assert the app's volume once
+                var expectedVolume = _isMuted ? 0 : _volume;
+                if (Environment.TickCount64 <= _audioSyncUntilMs &&
+                    _audioSyncRetries > 0 &&
+                    Math.Abs(reportedPercent - expectedVolume) > 2f)
+                {
+                    _audioSyncRetries--;
+                    ApplyAudioOutputSettingsLocked();
+                }
+            }
+        });
+    }
+
+    private void OnMuted(object? sender, EventArgs e) => HandleMuteReported(reportedMuted: true);
+
+    private void OnUnmuted(object? sender, EventArgs e) => HandleMuteReported(reportedMuted: false);
+
+    private void HandleMuteReported(bool reportedMuted)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null)
+                {
+                    return;
+                }
+
+                if (Environment.TickCount64 <= _audioSyncUntilMs &&
+                    _audioSyncRetries > 0 &&
+                    _isMuted != reportedMuted)
+                {
+                    _audioSyncRetries--;
+                    ApplyAudioOutputSettingsLocked();
+                }
+            }
+        });
+    }
+
+    private void ApplyAudioOutputSettingsLocked()
+    {
+        if (_disposed || _mediaPlayer is null)
+        {
+            return;
+        }
+
+        if (_isMuted)
+        {
+            _mediaPlayer.Mute = true;
+            _mediaPlayer.Volume = 0;
+        }
+        else
+        {
+            _mediaPlayer.Mute = false;
+            _mediaPlayer.Volume = _volume;
+        }
+    }
+
+    private void DispatchError(string message)
+    {
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (!_disposed)
+            {
+                PlaybackError?.Invoke(message);
+            }
+        });
+    }
+}

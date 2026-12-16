@@ -6,9 +6,9 @@ namespace playroom.Models;
 public enum RoomRole
 {
     Owner,
-    DJ,
-    Uploader,
-    Listener,
+    Admin,
+    Member,
+    Guest,
 }
 
 /// <summary>
@@ -23,7 +23,15 @@ public enum RoomConnectionKind
 
 public static class RoomRoleExtensions
 {
-    // owner and dj can play, pause, seek and skip
+    // owner and admin can play, pause, seek and skip
     public static bool CanControlPlayback(this RoomRole role) =>
-        role is RoomRole.Owner or RoomRole.DJ;
+        role is RoomRole.Owner or RoomRole.Admin;
+
+    // owner, admin and member can add tracks to the queue
+    public static bool CanAddMedia(this RoomRole role) =>
+        role is RoomRole.Owner or RoomRole.Admin or RoomRole.Member;
+
+    // owner and admin can remove or clear queued tracks
+    public static bool CanEditQueue(this RoomRole role) =>
+        role is RoomRole.Owner or RoomRole.Admin;
 }

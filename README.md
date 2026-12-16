@@ -4,21 +4,23 @@ A cross-platform desktop app for listening to music together in private rooms, i
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Status: Phase 1 (app shell).** The UI is in place, but rooms, members, the queue and playback are all simulated locally by `FakeRoomService`. No audio plays yet and nothing goes over the network. See [Roadmap](#roadmap).
+> **Status: Phase 2 (local audio playback).** Local audio files can be queued and played with LibVLCSharp (with TagLibSharp metadata reading), while rooms and members are still simulated locally by `FakeRoomService`. Nothing goes over the network yet. See [Roadmap](#roadmap).
 
 ## Features (current)
 
 - **Create a room**: you get a readable join code (e.g. `J7K2-MP9`) and your LAN address, each with a copy button. The password field is optional.
 - **Join a room** by code or by local address (`host` or `host:port`, default port `48392`).
-- **Room view**: member list with roles, a queue table (tracks still downloading are skipped), and local chat with system messages for room events.
-- **Player controls**: play/pause, previous/next, a seek bar, seeking by a delta, volume and mute. Only **Owner** and **DJ** roles can control playback.
-- **Settings**: display name and theme (System / Light / Dark), saved to a JSON file.
+- **Queue & metadata**: pick local audio files (`Add files` or `Ctrl+O`), read title/artist/album/duration tags via TagLibSharp (falling back to filename), and remove or clear tracks.
+- **Local audio playback**: play, pause, seek, previous/next, live position and duration, volume and mute powered by LibVLCSharp. Only **Owner** and **Admin** roles can control playback or edit the queue; **Member** can also add tracks.
+- **Room view**: member list with roles and local chat with system messages for room events.
+- **Settings**: display name and theme (System / Light / Dark), saved to a JSON file, plus a keyboard shortcut reference.
 
 ## Getting started
 
 ### Requirements
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- **Linux**: system `libvlc` installed (e.g., `vlc` or `libvlc` from your distro's package manager). On **Windows**, LibVLC native libraries are bundled automatically via `VideoLAN.LibVLC.Windows`.
 
 ### Build and run
 
@@ -46,21 +48,25 @@ Settings are stored in `settings.json` under the local application data folder:
 ## Project layout
 
 ```text
-Program.cs, App.axaml(.cs)   App entry point and Avalonia setup
-Models/                      AppSettings, RoomRole, RoomConnectionKind
+Program.cs, App.axaml(.cs)   App entry point, Avalonia setup, and player lifetime
+Models/                      AppSettings, MediaSource, TrackMetadata, RoomRole, RoomConnectionKind
 Services/
+  AudioMetadataReader.cs     Reads audio tags and duration via TagLibSharp
   FakeRoomService.cs         Builds simulated rooms; join code and address parsing
+  IMediaPlayer.cs            Playback engine abstraction
   JsonSettingsService.cs     Loads and saves local settings
+  LibVlcMediaPlayer.cs       Cross-platform LibVLCSharp audio playback engine
+  NullMediaPlayer.cs         No-op player for the Avalonia designer and tests
 ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)
-  MainWindowViewModel.cs     Screens, forms, chat, settings, status bar
+  MainWindowViewModel.cs     Screens, forms, queue actions, chat, settings, status bar
   RoomViewModel.cs           Room info and members
-  QueueTrackViewModel.cs     One queued track
-  PlayerViewModel.cs         Simulated playback over the queue
+  QueueTrackViewModel.cs     One queued track and its metadata/source
+  PlayerViewModel.cs         Playback state and controls over the queue
 Views/MainWindow.axaml       The whole UI
 project_plan.md              Full architecture and roadmap
 ```
 
-**Stack:** Avalonia 12, [Semi.Avalonia](https://github.com/irihitech/Semi.Avalonia) theme, CommunityToolkit.Mvvm, compiled bindings by default.
+**Stack:** Avalonia 12, [Semi.Avalonia](https://github.com/irihitech/Semi.Avalonia) theme, CommunityToolkit.Mvvm, LibVLCSharp, TagLibSharp, compiled bindings by default.
 
 ## Architecture
 
@@ -74,19 +80,19 @@ The host never re-encodes or streams live audio. Instead:
 
 ### Roles
 
-| Role     | Description                                  |
-| -------- | -------------------------------------------- |
-| Owner    | Created the room; full control               |
-| DJ       | Controls playback and the queue              |
-| Uploader | Can add tracks                               |
-| Listener | Listens only                                 |
+| Role   | Description                                  |
+| ------ | -------------------------------------------- |
+| Owner  | Created the room; full control               |
+| Admin  | Controls playback and the queue              |
+| Member | Can add tracks                               |
+| Guest  | Listens only                                 |
 
 ## Roadmap
 
 Full details are in [`project_plan.md`](project_plan.md).
 
 1. ✅ **App shell**: UI with fake room state
-2. Local audio playback with LibVLCSharp
+2. ✅ **Local audio playback**: LibVLCSharp playback, local file picker, and TagLibSharp metadata
 3. Two-instance localhost prototype (host + client on one machine)
 4. Progressive chunked streaming and cache
 5. LAN rooms with permissions and reconnect handling

@@ -33,106 +33,178 @@
                            VerticalAlignment="Center"
                            Margin="20" />
 
-                <TextBlock Text="No tracks in the queue yet."
-                           IsVisible="{Binding IsQueueEmptyInRoom}"
-                           Classes="muted"
-                           TextWrapping="Wrap"
-                           TextAlignment="Center"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Margin="20" />
-
                 <Grid RowDefinitions="Auto,*"
-                      IsVisible="{Binding HasQueueTracks}">
+                      IsVisible="{Binding IsUserInRoom}">
+                    <!-- queue toolbar -->
                     <Border Grid.Row="0"
                             Background="{DynamicResource SemiColorFill0}"
                             BorderBrush="{DynamicResource SemiColorBorder}"
                             BorderThickness="0 0 0 1"
-                            Padding="8 5">
-                        <Grid ColumnDefinitions="22,*,96,48"
+                            Padding="8 4">
+                        <Grid ColumnDefinitions="*,Auto"
                               ColumnSpacing="8">
                             <TextBlock Grid.Column="0"
-                                       Text="#"
+                                       Text="{Binding QueueCountText}"
                                        FontSize="11"
                                        Classes="muted"
-                                       HorizontalAlignment="Center" />
-                            <TextBlock Grid.Column="1"
-                                       Text="Title"
-                                       FontSize="11"
-                                       Classes="muted" />
-                            <TextBlock Grid.Column="2"
-                                       Text="Added by"
-                                       FontSize="11"
-                                       Classes="muted" />
-                            <TextBlock Grid.Column="3"
-                                       Text="Time"
-                                       FontSize="11"
-                                       Classes="muted"
-                                       HorizontalAlignment="Right" />
+                                       VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        Spacing="4"
+                                        VerticalAlignment="Center">
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        Focusable="False"
+                                        IsVisible="{Binding CanAddMedia}"
+                                        Click="OnAddFilesClick"
+                                        Padding="6 3"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        ToolTip.Tip="Add local audio files (Ctrl+O)">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="5"
+                                                VerticalAlignment="Center">
+                                        <PathIcon Width="12" Height="12"
+                                                  Data="{StaticResource AddRegular}" />
+                                        <TextBlock Text="Add files"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        Focusable="False"
+                                        IsVisible="{Binding HasQueueTracks}"
+                                        IsEnabled="{Binding CanEditQueue}"
+                                        Command="{Binding ClearQueueCommand}"
+                                        Padding="5 3"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        ToolTip.Tip="Clear queue">
+                                    <PathIcon Width="13" Height="13"
+                                              Data="{StaticResource DeleteRegular}" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
                     </Border>
 
-                    <ListBox x:Name="QueueListBox"
-                             Grid.Row="1"
-                             Padding="0"
-                             ItemsSource="{Binding Queue}"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             Background="{DynamicResource SemiColorBackground0}"
-                             DoubleTapped="OnQueueDoubleTapped"
-                             KeyDown="OnQueueKeyDown">
-                        <ListBox.Styles>
-                            <Style Selector="ListBoxItem">
-                                <Setter Property="MinHeight" Value="0" />
-                                <Setter Property="Padding" Value="8 2" />
-                            </Style>
-                        </ListBox.Styles>
+                    <Panel Grid.Row="1">
+                        <StackPanel IsVisible="{Binding IsQueueEmptyInRoom}"
+                                    Spacing="10"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Margin="20">
+                            <TextBlock Text="No tracks in the queue yet."
+                                       Classes="muted"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       HorizontalAlignment="Center" />
+                            <Button Content="Add audio files"
+                                    Classes="Primary"
+                                    IsVisible="{Binding CanAddMedia}"
+                                    Click="OnAddFilesClick"
+                                    HorizontalAlignment="Center" />
+                        </StackPanel>
 
-                        <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="vm:QueueTrackViewModel">
+                        <Grid RowDefinitions="Auto,*"
+                              IsVisible="{Binding HasQueueTracks}">
+                            <Border Grid.Row="0"
+                                    Background="{DynamicResource SemiColorFill0}"
+                                    BorderBrush="{DynamicResource SemiColorBorder}"
+                                    BorderThickness="0 0 0 1"
+                                    Padding="8 5">
                                 <Grid ColumnDefinitions="22,*,96,48"
-                                      ColumnSpacing="8"
-                                      Height="24"
-                                      VerticalAlignment="Center"
-                                      Background="Transparent">
+                                      ColumnSpacing="8">
                                     <TextBlock Grid.Column="0"
-                                               Text="{Binding StatusSymbol}"
-                                               Classes.playing="{Binding IsCurrent}"
-                                               Classes.downloading="{Binding IsDownloading}"
-                                               ToolTip.Tip="{Binding StatusTooltip}"
-                                               FontSize="12"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
+                                               Text="#"
+                                               FontSize="11"
+                                               Classes="muted"
+                                               HorizontalAlignment="Center" />
                                     <TextBlock Grid.Column="1"
-                                               Text="{Binding Title}"
-                                               Classes.playing="{Binding IsCurrent}"
-                                               Classes.downloading="{Binding IsDownloading}"
-                                               ToolTip.Tip="{Binding Title}"
-                                               FontSize="12"
-                                               TextWrapping="NoWrap"
-                                               TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" />
+                                               Text="Title"
+                                               FontSize="11"
+                                               Classes="muted" />
                                     <TextBlock Grid.Column="2"
-                                               Text="{Binding AddedBy}"
-                                               Classes="muted"
-                                               Classes.downloading="{Binding IsDownloading}"
-                                               ToolTip.Tip="{Binding AddedBy}"
-                                               FontSize="12"
-                                               TextWrapping="NoWrap"
-                                               TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" />
+                                               Text="Added by"
+                                               FontSize="11"
+                                               Classes="muted" />
                                     <TextBlock Grid.Column="3"
-                                               Text="{Binding DurationText}"
+                                               Text="Time"
+                                               FontSize="11"
                                                Classes="muted"
-                                               Classes.downloading="{Binding IsDownloading}"
-                                               FontFeatures="tnum"
-                                               FontSize="12"
-                                               HorizontalAlignment="Right"
-                                               VerticalAlignment="Center" />
+                                               HorizontalAlignment="Right" />
                                 </Grid>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
+                            </Border>
+
+                            <ListBox x:Name="QueueListBox"
+                                     Grid.Row="1"
+                                     Padding="0"
+                                     ItemsSource="{Binding Queue}"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     Background="{DynamicResource SemiColorBackground0}"
+                                     DoubleTapped="OnQueueDoubleTapped"
+                                     KeyDown="OnQueueKeyDown">
+                                <ListBox.Styles>
+                                    <Style Selector="ListBoxItem">
+                                        <Setter Property="MinHeight" Value="0" />
+                                        <Setter Property="Padding" Value="8 2" />
+                                    </Style>
+                                </ListBox.Styles>
+
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:QueueTrackViewModel">
+                                        <Grid ColumnDefinitions="22,*,96,48"
+                                              ColumnSpacing="8"
+                                              Height="24"
+                                              VerticalAlignment="Center"
+                                              Background="Transparent">
+                                            <Grid.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Play"
+                                                              Click="OnQueueItemPlayClick" />
+                                                    <MenuItem Header="Remove from queue"
+                                                              Click="OnQueueItemRemoveClick" />
+                                                </ContextMenu>
+                                            </Grid.ContextMenu>
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding StatusSymbol}"
+                                                       Classes.playing="{Binding IsCurrent}"
+                                                       Classes.downloading="{Binding IsDownloading}"
+                                                       ToolTip.Tip="{Binding StatusTooltip}"
+                                                       FontSize="12"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding DisplayTitle}"
+                                                       Classes.playing="{Binding IsCurrent}"
+                                                       Classes.downloading="{Binding IsDownloading}"
+                                                       ToolTip.Tip="{Binding DetailsTooltip}"
+                                                       FontSize="12"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding AddedBy}"
+                                                       Classes="muted"
+                                                       Classes.downloading="{Binding IsDownloading}"
+                                                       ToolTip.Tip="{Binding AddedBy}"
+                                                       FontSize="12"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3"
+                                                       Text="{Binding DurationText}"
+                                                       Classes="muted"
+                                                       Classes.downloading="{Binding IsDownloading}"
+                                                       FontFeatures="tnum"
+                                                       FontSize="12"
+                                                       HorizontalAlignment="Right"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </Panel>
                 </Grid>
             </Panel>
         </DataTemplate>
@@ -483,7 +555,7 @@
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
                     <Grid ColumnDefinitions="Auto,*"
-                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                           ColumnSpacing="16"
                           RowSpacing="8">
                         <Border Grid.Row="0" Grid.Column="0" Classes="kbd">
@@ -512,29 +584,39 @@
                         <TextBlock Grid.Row="4" Grid.Column="1" Text="Increase or decrease volume" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="5" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+1–4" Classes="kbd" />
+                            <TextBlock Text="Ctrl+O" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Switch between Queue, Room, Chat, Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Add local audio files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="6" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+Tab" Classes="kbd" />
+                            <TextBlock Text="Delete" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Cycle through tabs" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Remove selected track from queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="7" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+," Classes="kbd" />
+                            <TextBlock Text="Ctrl+1–4" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Open Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Switch between Queue, Room, Chat, Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="8" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="/" Classes="kbd" />
+                            <TextBlock Text="Ctrl+Tab" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="8" Grid.Column="1" Text="Focus chat input" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="8" Grid.Column="1" Text="Cycle through tabs" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="9" Grid.Column="0" Classes="kbd">
+                            <TextBlock Text="Ctrl+," Classes="kbd" />
+                        </Border>
+                        <TextBlock Grid.Row="9" Grid.Column="1" Text="Open Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+
+                        <Border Grid.Row="10" Grid.Column="0" Classes="kbd">
+                            <TextBlock Text="/" Classes="kbd" />
+                        </Border>
+                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Focus chat input" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+
+                        <Border Grid.Row="11" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Esc" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="9" Grid.Column="1" Text="Leave text field or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Leave text field or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                     </Grid>
                 </StackPanel>
             </ScrollViewer>

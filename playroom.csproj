@@ -22,6 +22,7 @@
     <InternalsVisibleTo Include="Playroom.Integration" />
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets/avalonia-logo.ico" />
+    <AvaloniaResource Include="Assets/doki-themes.json" />
   </ItemGroup>
 
   <!-- Native packages also contribute debugging symbols and linker libraries. -->

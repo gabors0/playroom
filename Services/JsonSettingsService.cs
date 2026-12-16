@@ -40,6 +40,8 @@ public sealed class JsonSettingsService
                 ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsPath)) ?? new AppSettings()
                 : new AppSettings());
             var name = stored.UserName?.Trim();
+            var dokiThemeId = stored.DokiThemeId?.Trim();
+            var customBackgroundPath = stored.CustomBackgroundPath?.Trim();
             var service = "";
             if (!string.IsNullOrWhiteSpace(stored.SignalingUrl))
             {
@@ -56,7 +58,11 @@ public sealed class JsonSettingsService
                 Preset = string.IsNullOrWhiteSpace(stored.Preset) ? "Default" : stored.Preset,
                 VideoQuality = Array.IndexOf(LinkImport.Qualities, stored.VideoQuality) >= 0 ? stored.VideoQuality : 1080,
                 AccentMode = Enum.IsDefined(stored.AccentMode) ? stored.AccentMode : AccentSource.Default,
-                CustomAccent = ThemeAccentResolver.NormalizeHex(stored.CustomAccent)
+                CustomAccent = ThemeAccentResolver.NormalizeHex(stored.CustomAccent),
+                DokiThemeId = dokiThemeId is { Length: > 0 and <= 64 } && !dokiThemeId.Any(char.IsControl)
+                    ? dokiThemeId : "",
+                CustomBackgroundPath = customBackgroundPath is { Length: > 0 and <= 1024 } && !customBackgroundPath.Any(char.IsControl)
+                    ? customBackgroundPath : ""
             };
         }
         catch (IOException)

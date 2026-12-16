@@ -12,7 +12,10 @@ public sealed record AppSettings(
     string Preset = "Default",
     int VideoQuality = 1080,
     AccentSource AccentMode = AccentSource.Default,
-    string CustomAccent = "#0064FA");
+    string CustomAccent = "#0064FA",
+    string DokiThemeId = "",
+    bool ShowDokiArtwork = false,
+    string CustomBackgroundPath = "");
 
 /// <summary>
 /// Selects the base color scheme applied to the desktop window.

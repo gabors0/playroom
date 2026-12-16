@@ -1,6 +1,8 @@
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Windows.Input;
+using CommunityToolkit.Mvvm.Input;
 using playroom.Models;
 
 namespace playroom.ViewModels;
@@ -35,7 +37,7 @@ public sealed class RoomViewModel : ViewModelBase
 
     public bool HasPassword { get; }
 
-    public bool IsHost => ConnectionKind == RoomConnectionKind.Hosting;
+    public bool IsHost => ConnectionKind is RoomConnectionKind.Hosting or RoomConnectionKind.HostingOnLan;
 
     public bool IsLocal => ConnectionKind == RoomConnectionKind.Local;
 
@@ -57,6 +59,8 @@ public sealed class RoomViewModel : ViewModelBase
     public string ConnectionSummary => ConnectionKind switch
     {
         RoomConnectionKind.Local => "Local playback only",
+        RoomConnectionKind.HostingOnLan => "Hosting on LAN · Share the address below",
+        RoomConnectionKind.JoinedOnLan => "Connected over LAN · Encrypted",
         RoomConnectionKind.Hosting => "Hosting on this computer · Assign roles below",
         RoomConnectionKind.JoinedWithCode => "Connected by code on this computer",
         _ => "Connected on this computer",
@@ -68,6 +72,8 @@ public sealed class RoomViewModel : ViewModelBase
     public string StatusText => ConnectionKind switch
     {
         RoomConnectionKind.Local => "Local mode",
+        RoomConnectionKind.HostingOnLan => $"Hosting {Name} · {LanAddress}",
+        RoomConnectionKind.JoinedOnLan => $"Connected to {Name} · LAN",
         RoomConnectionKind.Hosting => $"Hosting {Name} · {JoinCode}",
         _ => $"Connected to {Name}",
     };
@@ -85,15 +91,18 @@ public sealed class RoomMemberViewModel : ViewModelBase
 
     // stores display data for one person in the room
     public RoomMemberViewModel(string name, RoomRole role, bool isLocal,
-        Action<RoomRole>? requestRole = null)
+        Action<RoomRole>? requestRole = null, Action? remove = null)
     {
         _name = name;
         _role = role;
         IsLocal = isLocal;
         _requestRole = requestRole;
+        RemoveCommand = remove is null ? null : new RelayCommand(remove);
     }
 
     public bool CanChangeRole => _requestRole is not null;
+
+    public ICommand? RemoveCommand { get; }
 
     public RoomRole[] AvailableRoles { get; } = [RoomRole.Guest, RoomRole.Member, RoomRole.Admin];
 

@@ -13,13 +13,15 @@ internal sealed class HostedRoom
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     internal const int MaxTracks = 250;
     private readonly Dictionary<Guid, RoomMember> _members = new();
+    private readonly Dictionary<Guid, Guid> _tokens = new();
+    private readonly Dictionary<Guid, (RoomRole Role, long Expires)> _returning = new();
     private readonly List<RoomTrack> _queue = new();
     private readonly string _password;
     private readonly string _name;
     private Playback _playback = Playback.Stopped;
 
     public Guid OwnerId { get; } = Guid.NewGuid();
-    public string Code { get; } = RandomNumberGenerator.GetString(Alphabet, 7).Insert(4, "-");
+    public string Code { get; }
 
     public HostedRoom(string ownerName, string roomName, string password)
     {
@@ -30,6 +32,7 @@ internal sealed class HostedRoom
 
         _name = string.IsNullOrWhiteSpace(roomName) ? $"{ownerName}'s room" : roomName.Trim();
         _password = password;
+        Code = RandomNumberGenerator.GetString(Alphabet, 7).Insert(4, "-");
         _members.Add(OwnerId, new RoomMember(OwnerId, ownerName.Trim(), RoomRole.Owner));
     }
 
@@ -48,7 +51,8 @@ internal sealed class HostedRoom
     }
 
     public RoomUpdate Snapshot(Guid id) => new(
-        new Welcome(id, _name, Code, _password.Length != 0, RoomSession.Protocol),
+        new Welcome(id, _name, Code, _password.Length != 0, RoomSession.Protocol,
+            _tokens.TryGetValue(id, out var token) ? token : null),
         [.. _members.Values], [.. _queue], _playback);
 
     public RoomUpdate Join(Guid id, JoinRequest request)
@@ -60,12 +64,7 @@ internal sealed class HostedRoom
 
         if (request.Code is not null && request.Code != Code)
         {
-            return new(Error: "That room code does not match the host on this computer.");
-        }
-
-        if (request.Password != _password)
-        {
-            return new(Error: "Incorrect room password.");
+            return new(Error: "That room code does not match the host.");
         }
 
         if (!ValidName(request.Name))
@@ -73,16 +72,49 @@ internal sealed class HostedRoom
             return new(Error: "Use a display name between 1 and 48 characters.");
         }
 
+        var role = RoomRole.Guest;
+        if (request.ReconnectToken is { } ticket)
+        {
+            if (!_returning.Remove(ticket, out var previous) || previous.Expires <= Environment.TickCount64)
+            {
+                return new(Error: "The previous connection cannot be resumed.");
+            }
+
+            role = previous.Role;
+        }
+        else if (request.Password != _password)
+        {
+            return new(Error: "Incorrect room password.");
+        }
+
         var name = request.Name.Trim();
-        _members.Add(id, new RoomMember(id, name, RoomRole.Guest));
-        return MembershipChanged($"{name} joined the room.");
+        _members.Add(id, new RoomMember(id, name, role));
+        _tokens.Add(id, Guid.NewGuid());
+        return MembershipChanged(request.ReconnectToken is null ? $"{name} joined the room." : $"{name} reconnected.");
     }
 
-    public RoomUpdate Leave(Guid id, Func<Guid, bool> cached)
+    public RoomUpdate Leave(Guid id, Func<Guid, bool> cached, bool interrupted = false, bool kicked = false)
     {
-        var name = _members[id].Name;
+        var member = _members[id];
         _members.Remove(id);
-        var update = MembershipChanged($"{name} left the room.");
+        if (_tokens.Remove(id, out var token) && interrupted && !kicked)
+        {
+            var now = Environment.TickCount64;
+            foreach (var expired in _returning.Where(pair => pair.Value.Expires <= now).Select(p => p.Key).ToArray())
+            {
+                _returning.Remove(expired);
+            }
+
+            if (_returning.Count >= 64)
+            {
+                _returning.Remove(_returning.MinBy(pair => pair.Value.Expires).Key);
+            }
+
+            _returning[token] = (member.Role, now + 30_000);
+        }
+
+        var update = MembershipChanged(kicked ? $"{member.Name} was removed by the owner." :
+            $"{member.Name} left the room.");
         var removed = _queue.RemoveAll(t => t.UploaderId == id && !cached(t.File.FileId));
         if (removed == 0)
         {
@@ -101,7 +133,7 @@ internal sealed class HostedRoom
     private RoomUpdate MembershipChanged(string message) =>
         new(Members: [.. _members.Values], Message: new("room", message, DateTimeOffset.UtcNow, true));
 
-    public RoomUpdate Apply(Guid sender, RoomCommand command)
+    public RoomUpdate Apply(Guid sender, RoomCommand command, Func<Guid, bool> cached)
     {
         var member = _members[sender];
         var role = member.Role;
@@ -134,6 +166,14 @@ internal sealed class HostedRoom
                 _members[target.Id] = target with { Role = command.Role.Value };
                 return MembershipChanged($"{target.Name} is now {command.Role}.");
 
+            case RoomAction.Kick when role.CanManageMembers():
+                if (!_members.TryGetValue(command.Target, out var removed) || removed.Role.CanManageMembers())
+                {
+                    return new(Error: "That member cannot be removed.");
+                }
+
+                return Leave(command.Target, cached, kicked: true);
+
             case RoomAction.Add when role.CanAddMedia():
                 if (command.Tracks is not { Length: > 0 } tracks || tracks.Length > MaxTracks - _queue.Count)
                 {
@@ -151,6 +191,17 @@ internal sealed class HostedRoom
                     _queue.Add(new RoomTrack(Guid.NewGuid(), file, sender, member.Name));
                 }
 
+                return new(Queue: [.. _queue]);
+
+            case RoomAction.MoveUp or RoomAction.MoveDown when role.CanEditQueue():
+                var from = _queue.FindIndex(track => track.Id == command.Target);
+                var to = from + (command.Action == RoomAction.MoveUp ? -1 : 1);
+                if (from < 0 || to < 0 || to >= _queue.Count)
+                {
+                    return new(Error: "That track cannot move any further.");
+                }
+
+                (_queue[from], _queue[to]) = (_queue[to], _queue[from]);
                 return new(Queue: [.. _queue]);
 
             case RoomAction.Remove when role.CanEditQueue():

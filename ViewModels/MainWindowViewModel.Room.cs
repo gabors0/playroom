@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using playroom.Models;
@@ -16,6 +18,8 @@ public partial class MainWindowViewModel
     private RoomSession? _session;
     private CancellationTokenSource? _joining;
     private string _joinPasswordDraft = string.Empty;
+    private string _hostAddress = RoomAddress.ThisComputer;
+    private string _hostPort = RoomAddress.DefaultPort.ToString();
     private readonly Dictionary<Guid, RoomMemberViewModel> _members = new();
 
     public string JoinPasswordDraft
@@ -25,6 +29,42 @@ public partial class MainWindowViewModel
     }
 
     public bool IsConnecting => _joining is not null;
+
+    public string[] HostAddresses { get; private set; } = RoomAddress.HostChoices();
+
+    public string HostAddress
+    {
+        get => _hostAddress;
+        set
+        {
+            if (SetProperty(ref _hostAddress, value ?? RoomAddress.ThisComputer))
+            {
+                OnPropertyChanged(nameof(IsLanHosting));
+            }
+        }
+    }
+
+    public bool IsLanHosting => HostAddress != RoomAddress.ThisComputer;
+
+    public string HostPort
+    {
+        get => _hostPort;
+        set => SetProperty(ref _hostPort, value);
+    }
+
+    private void RefreshNetworks()
+    {
+        ClearStatusError();
+        var previous = HostAddress;
+        HostAddresses = RoomAddress.HostChoices();
+        OnPropertyChanged(nameof(HostAddresses));
+        HostAddress = HostAddresses.Contains(previous) ? previous : RoomAddress.ThisComputer;
+        OnPropertyChanged(nameof(HostAddress));
+        if (HostAddresses.Length == 1)
+        {
+            ShowStatusError("No private IPv4 address found. Connect to a LAN and refresh.");
+        }
+    }
 
     private void StartSoloPlayback()
     {
@@ -43,16 +83,34 @@ public partial class MainWindowViewModel
 
         try
         {
-            EnterRoom(RoomSession.Create(UserName, NewRoomNameDraft, NewRoomPasswordDraft));
+            var endpoint = IsLanHosting ? RoomAddress.Parse($"{HostAddress}:{HostPort.Trim()}") :
+                new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort);
+            EnterRoom(RoomSession.Create(UserName, NewRoomNameDraft, NewRoomPasswordDraft,
+                endpoint.Port, endpoint.Address));
         }
         catch (SocketException)
         {
-            ShowStatusError($"Cannot host on port {LocalhostTransport.DefaultPort}. Is another room open?");
+            ShowStatusError(IsLanHosting ? "Cannot host here. Refresh the network list or try a different port." :
+                $"Cannot host on port {RoomAddress.DefaultPort}. Is another room open?");
+        }
+        catch (CryptographicException)
+        {
+            ShowStatusError("Could not create an encrypted LAN room.");
         }
         catch (InvalidDataException ex)
         {
             ShowStatusError(ex.Message);
         }
+    }
+
+    private void SetJoining(CancellationTokenSource? joining)
+    {
+        _joining = joining;
+        OnPropertyChanged(nameof(IsConnecting));
+        OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
+        OnPropertyChanged(nameof(IsReconnectingInRoom));
+        OnPropertyChanged(nameof(StatusText));
+        _sendChatMessageCommand.NotifyCanExecuteChanged();
     }
 
     private async Task JoinAsync(bool withCode)
@@ -63,21 +121,21 @@ public partial class MainWindowViewModel
         }
 
         using var joining = new CancellationTokenSource();
-        _joining = joining;
-        OnPropertyChanged(nameof(IsConnecting));
-        OnPropertyChanged(nameof(StatusText));
+        SetJoining(joining);
         ClearStatusError();
         try
         {
             var code = withCode ? HostedRoom.NormalizeCode(JoinCodeDraft) : null;
-            var port = withCode ? LocalhostTransport.DefaultPort : LocalhostTransport.ParsePort(LanAddressDraft);
-            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, port, joining.Token);
+            var endpoint = withCode ? new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort) :
+                RoomAddress.Parse(LanAddressDraft);
+            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, endpoint, joining.Token);
             if (joining.IsCancellationRequested)
             {
                 session.Dispose();
                 return;
             }
 
+            SetJoining(null);
             EnterRoom(session);
         }
         catch (Exception ex) when (RoomSession.IsConnectionError(ex))
@@ -85,27 +143,32 @@ public partial class MainWindowViewModel
             if (!joining.IsCancellationRequested)
             {
                 ShowStatusError(ex is InvalidDataException ? ex.Message :
-                    "Could not join. Check that the host is running on this computer.");
+                    "Could not join. Check the address, network and host.");
             }
         }
         finally
         {
-            _joining = null;
-            OnPropertyChanged(nameof(IsConnecting));
-            OnPropertyChanged(nameof(StatusText));
+            if (_joining == joining)
+            {
+                SetJoining(null);
+            }
         }
     }
 
-    private void EnterRoom(RoomSession session)
+    private void EnterRoom(RoomSession session, bool reconnected = false)
     {
         _session = session;
         Player.Session = session;
         var welcome = session.Welcome;
-        CurrentRoom = new RoomViewModel(welcome.RoomName, session.Kind, welcome.Code,
-            $"127.0.0.1:{session.Port}", welcome.HasPassword);
+        var joinCode = session.Kind is RoomConnectionKind.HostingOnLan or RoomConnectionKind.JoinedOnLan
+            ? ""
+            : welcome.Code;
+        CurrentRoom = new RoomViewModel(welcome.RoomName, session.Kind, joinCode,
+            session.Endpoint.ToString(), welcome.HasPassword);
 
         ClearRoomForms();
-        AddRoomChatMessage(CurrentRoom.IsHost
+        HostAddress = RoomAddress.ThisComputer;
+        AddRoomChatMessage(reconnected ? $"Reconnected to {CurrentRoom.Name}." : CurrentRoom.IsHost
             ? $"You created {CurrentRoom.Name}."
             : $"You joined {CurrentRoom.Name}.");
         session.Updated += ApplyUpdate;
@@ -155,10 +218,24 @@ public partial class MainWindowViewModel
                 }
             }
 
-            foreach (var track in update.Queue.Skip(Queue.Count))
+            for (var index = 0; index < update.Queue.Length; index++)
             {
-                Queue.Add(new QueueTrackViewModel(_session!.Media.Source(track.File.FileId),
-                    track.File.Metadata, track.AddedBy, id: track.Id, fileId: track.File.FileId));
+                var track = update.Queue[index];
+                if (index < Queue.Count && Queue[index].Id == track.Id)
+                {
+                    continue;
+                }
+
+                var existing = Queue.FirstOrDefault(item => item.Id == track.Id);
+                if (existing is null)
+                {
+                    Queue.Insert(index, new QueueTrackViewModel(_session!.Media.Source(track.File.FileId),
+                        track.File.Metadata, track.AddedBy, id: track.Id, fileId: track.File.FileId));
+                }
+                else
+                {
+                    Queue.Move(Queue.IndexOf(existing), index);
+                }
             }
         }
 
@@ -205,7 +282,8 @@ public partial class MainWindowViewModel
             var view = new RoomMemberViewModel(member.Name, member.Role, local,
                 room.IsHost && !local
                     ? role => session.Request(new(RoomAction.SetRole, member.Id, Role: role))
-                    : null);
+                    : null,
+                room.IsHost && !local ? () => session.Request(new(RoomAction.Kick, member.Id)) : null);
             _members.Add(member.Id, view);
             room.AddMember(view);
         }
@@ -218,15 +296,60 @@ public partial class MainWindowViewModel
         _clearQueueCommand.NotifyCanExecuteChanged();
     }
 
-    private void OnDisconnected(string reason)
+    private async void OnDisconnected(string reason, bool retry)
     {
-        LeaveRoom();
-        ShowStatusError(reason);
+        if (!retry || _session is not { } previous)
+        {
+            LeaveRoom();
+            ShowStatusError(reason);
+            return;
+        }
+
+        using var joining = new CancellationTokenSource();
+        SetJoining(joining);
+        Player.Stop();
+        Queue.Clear();
+        ApplyMembers([]);
+        DetachSession();
+        ClearStatusError();
+        AddRoomChatMessage("Connection lost. Reconnecting…");
+        RoomSession? next;
+        try
+        {
+            next = await previous.ReconnectAsync(UserName, joining.Token);
+        }
+        finally
+        {
+            if (_joining == joining)
+            {
+                SetJoining(null);
+            }
+        }
+
+        if (joining.IsCancellationRequested)
+        {
+            next?.Dispose();
+            return;
+        }
+
+        if (next is null)
+        {
+            LeaveRoom();
+            ShowStatusError("Could not reconnect to the host. Join again to retry.");
+            return;
+        }
+
+        EnterRoom(next, reconnected: true);
     }
 
     private void CloseConnection()
     {
         _joining?.Cancel();
+        DetachSession();
+    }
+
+    private void DetachSession()
+    {
         _members.Clear();
         Player.Session = null;
         if (_session is not null)

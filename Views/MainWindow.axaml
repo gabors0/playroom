@@ -239,11 +239,11 @@
                     <TextBlock Grid.Row="0"
                                Grid.Column="0"
                                Grid.ColumnSpan="3"
-                               Text="Rooms on this computer"
+                               Text="Welcome!"
                                HorizontalAlignment="Center"
                                FontSize="24"
                                FontWeight="SemiBold"
-                               Margin="0 0 0 12" />
+                               Margin="0 0 0 20" />
 
                     <StackPanel Grid.Row="1"
                                 Grid.Column="0"

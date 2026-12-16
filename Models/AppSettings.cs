@@ -9,13 +9,29 @@ public sealed record AppSettings(
     ThemePreference Theme = ThemePreference.System,
     bool LocalMode = false,
     string SignalingUrl = "",
-    string Preset = "Rem",
+    string Preset = "Default",
     bool ShowCharacter = true,
-    int VideoQuality = 1080);
+    int VideoQuality = 1080,
+    AccentSource AccentMode = AccentSource.Default,
+    string CustomAccent = "#0064FA");
 
+/// <summary>
+/// Selects the base color scheme applied to the desktop window.
+/// </summary>
 public enum ThemePreference
 {
-    System,
-    Dark,
-    Light,
+    System = 0,
+    Dark = 1,
+    Light = 2,
+    Black = 3,
+}
+
+/// <summary>
+/// Selects which accent color drives the Default theme.
+/// </summary>
+public enum AccentSource
+{
+    Default = 0,
+    System = 1,
+    Custom = 2,
 }

@@ -39,6 +39,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             {
                 SaveSettings(_settings with { Theme = value });
                 ApplyTheme(value);
+                OnPropertyChanged(nameof(IsAmoledBlack));
             }
         }
     }
@@ -321,6 +322,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _userName = string.IsNullOrWhiteSpace(_settings.UserName) ? "Guest" : _settings.UserName;
         _settings = _settings with { UserName = _userName };
         _themePreference = _settings.Theme;
+        _accentMode = _settings.AccentMode;
+        _customAccent = ThemeAccentResolver.NormalizeHex(_settings.CustomAccent);
+        _customAccentDraft = _customAccent;
         _isLocalMode = _settings.LocalMode;
         InitializeStudio(mediaPlayer);
         ApplyTheme(_themePreference);
@@ -357,6 +361,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
+        SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
+        SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
+        UseDefaultThemeCommand = new RelayCommand(() => Preset = Presets[0]);
 
         Queue.CollectionChanged += (_, _) =>
         {
@@ -554,7 +561,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // switches avalonia between system, light, and dark themes
+    // switches avalonia between system, light, dark, and black themes
     private static void ApplyTheme(ThemePreference preference)
     {
         if (Application.Current is null)
@@ -564,8 +571,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Application.Current.RequestedThemeVariant = preference switch
         {
+            ThemePreference.Dark or ThemePreference.Black => ThemeVariant.Dark,
             ThemePreference.Light => ThemeVariant.Light,
-            ThemePreference.Dark => ThemeVariant.Dark,
             _ => ThemeVariant.Default,
         };
     }

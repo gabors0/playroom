@@ -2,10 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using playroom.Models;
+using playroom.Services;
 
 namespace playroom.ViewModels;
 
@@ -60,6 +63,7 @@ public partial class MainWindowViewModel
 {
     public StudioPreset[] Presets { get; } =
     [
+        new("Default", "Classic Semi theme", "#0064FA", "#54A9FF", "#161B26", "#2A3A59"),
 #if CHARACTER_THEMES
         new("Rem", "Re:ZERO", "#335CD6", "#85B3FF", "#10235B", "#4875DA", 0),
         new("Ram", "Re:ZERO", "#B83970", "#FF9FC7", "#521834", "#BB537B", 1),
@@ -84,7 +88,7 @@ public partial class MainWindowViewModel
         .. ColorPresets.Create()
     ];
 
-    public bool HasCharacterThemes => Presets[0].Cell >= 0;
+    public bool HasCharacterThemes => Presets.Any(p => p.Cell >= 0);
     public string ThemeSearchHint => HasCharacterThemes ? "Search by name or series" : "Search colors";
 
     private StudioPreset _preset = null!;
@@ -145,7 +149,110 @@ public partial class MainWindowViewModel
             SaveSettings(_settings with { Preset = value.Name });
             OnPropertyChanged(nameof(GallerySelection));
             OnPropertyChanged(nameof(ShowPortrait));
+            OnPropertyChanged(nameof(IsDefaultPreset));
+            OnPropertyChanged(nameof(CanCustomizeAccent));
+            OnPropertyChanged(nameof(IsCustomAccentMode));
+            OnPropertyChanged(nameof(AccentHint));
+            OnPropertyChanged(nameof(EffectiveAccentHex));
         }
+    }
+
+    // default theme and accent customization state
+    private AccentSource _accentMode;
+    private string _customAccent = "#0064FA";
+    private string _customAccentDraft = "#0064FA";
+
+    public bool IsDefaultPreset => Preset.Name == "Default";
+    public bool IsAmoledBlack => ThemePreference == ThemePreference.Black;
+    public bool CanCustomizeAccent => IsDefaultPreset;
+    public IReadOnlyList<AccentSource> AccentModes { get; } = Enum.GetValues<AccentSource>();
+    public string[] QuickAccentSwatches => ThemeAccentResolver.QuickSwatches;
+    public bool IsCustomAccentMode => CanCustomizeAccent && AccentMode == AccentSource.Custom;
+    public bool IsSystemAccentAvailable => ThemeAccentResolver.GetSystemAccentColor() is not null;
+
+    public string AccentHint => !CanCustomizeAccent
+        ? "Switch to the Default theme to use a system or custom accent color."
+        : AccentMode == AccentSource.System && !IsSystemAccentAvailable
+            ? "System accent unavailable here; using default blue."
+            : string.Empty;
+
+    public string EffectiveAccentHex
+    {
+        get
+        {
+            if (!IsDefaultPreset) return Preset.Accent;
+            if (AccentMode == AccentSource.Custom) return CustomAccent;
+            if (AccentMode == AccentSource.System && ThemeAccentResolver.GetSystemAccentColor() is { } system)
+            {
+                return $"#{system.R:X2}{system.G:X2}{system.B:X2}";
+            }
+
+            return "#0064FA";
+        }
+    }
+
+    public AccentSource AccentMode
+    {
+        get => _accentMode;
+        set
+        {
+            if (!SetProperty(ref _accentMode, value)) return;
+            SaveSettings(_settings with { AccentMode = value });
+            OnPropertyChanged(nameof(IsCustomAccentMode));
+            OnPropertyChanged(nameof(AccentHint));
+            OnPropertyChanged(nameof(EffectiveAccentHex));
+        }
+    }
+
+    public string CustomAccent
+    {
+        get => _customAccent;
+        set
+        {
+            var normalized = ThemeAccentResolver.NormalizeHex(value, _customAccent);
+            if (!SetProperty(ref _customAccent, normalized)) return;
+            SaveSettings(_settings with { CustomAccent = normalized });
+            OnPropertyChanged(nameof(EffectiveAccentHex));
+        }
+    }
+
+    public string CustomAccentDraft
+    {
+        get => _customAccentDraft;
+        set => SetProperty(ref _customAccentDraft, value);
+    }
+
+    public ICommand SaveCustomAccentCommand { get; }
+    public ICommand SelectAccentSwatchCommand { get; }
+    public ICommand UseDefaultThemeCommand { get; }
+
+    private void SaveCustomAccent()
+    {
+        if (!ThemeAccentResolver.TryParseHexColor(CustomAccentDraft, out var color))
+        {
+            ShowStatusError("Enter a hex color like #0064FA.");
+            return;
+        }
+
+        var normalized = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        CustomAccent = normalized;
+        CustomAccentDraft = normalized;
+        AccentMode = AccentSource.Custom;
+        ClearStatusError();
+    }
+
+    private void SelectAccentSwatch(string? hex)
+    {
+        if (!ThemeAccentResolver.TryParseHexColor(hex, out var color))
+        {
+            return;
+        }
+
+        var normalized = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        CustomAccent = normalized;
+        CustomAccentDraft = normalized;
+        AccentMode = AccentSource.Custom;
+        ClearStatusError();
     }
 
     public bool ShowCharacter

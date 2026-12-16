@@ -53,7 +53,10 @@ public sealed class JsonSettingsService
                     ? name : "Guest",
                 Theme = Enum.IsDefined(stored.Theme) ? stored.Theme : ThemePreference.System,
                 SignalingUrl = service,
-                VideoQuality = Array.IndexOf(LinkImport.Qualities, stored.VideoQuality) >= 0 ? stored.VideoQuality : 1080
+                Preset = string.IsNullOrWhiteSpace(stored.Preset) ? "Default" : stored.Preset,
+                VideoQuality = Array.IndexOf(LinkImport.Qualities, stored.VideoQuality) >= 0 ? stored.VideoQuality : 1080,
+                AccentMode = Enum.IsDefined(stored.AccentMode) ? stored.AccentMode : AccentSource.Default,
+                CustomAccent = ThemeAccentResolver.NormalizeHex(stored.CustomAccent)
             };
         }
         catch (IOException)

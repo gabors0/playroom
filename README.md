@@ -4,12 +4,13 @@ A cross-platform desktop app for listening to music together in private rooms, i
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Phase 6 · Synchronized playback.** Rooms on one computer or a private IPv4 network now use a shared playback timeline. Internet joining is [planned](#roadmap).
+> **Phase 7 · Internet room codes.** Listen together on one computer or a private IPv4 network. An optional [Cloudflare signaling service](Signaling/README.md) connects hosts and listeners for setup. Internet playback and chat need the WebRTC transport planned for Phase 8.
 
 ## Features (current)
 
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
 - **Join a room** by private IPv4 address, `localhost` or `127.0.0.1` with an optional port. The default is `48392`. A short code also works on the same computer.
+- **Internet setup** lets an owner create a temporary code and see how many people are waiting for a connection. Local and LAN rooms continue to work with signaling disabled.
 - **Queue & metadata** — pick local audio files (`Add files` or `Ctrl+O`), read title/artist/album/duration tags via TagLibSharp (falling back to filename), and move, remove or clear tracks.
 - **Local audio playback**: play, pause, seek, previous/next, live position and duration, volume and mute powered by LibVLCSharp. Only **Owner** and **Admin** roles can control playback or edit the queue; **Member** can also add tracks.
 - **Room view** shows connected members and live chat. The owner can change roles or remove members. New and manual joins start as Guests.
@@ -17,7 +18,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Synchronized playback** schedules starts and seeks on the host's clock. Late listeners catch up after buffering. Large timing differences trigger a local correction.
 - **Progressive playback** starts while the rest of the track downloads. Seek to request a different part of a file. A thin line under a remote track shows progress until it finishes caching. Hover over the status icon for details.
 - **Local mode** keeps solo playback available without opening a network connection.
-- **Settings**: display name and theme (System / Light / Dark), saved to a JSON file, plus a keyboard shortcut reference.
+- **Settings** save the display name, theme, local mode and optional signaling service address in a JSON file.
 
 ## Getting started
 
@@ -42,7 +43,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 ### Listen on two computers
 
-1. Use the same Phase 6 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
+1. Use the same Phase 7 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
 2. On the host, choose your private IPv4 address under **Host on**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
 3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password, then select **Join by address**. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
 4. Add an audio file with **Ctrl+O** and start playback. Right-click a track to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
@@ -54,6 +55,15 @@ The host listens on the selected address only. Supported LAN ranges are `10.0.0.
 Open two copies of playroom. Leave **Host on** set to **This computer only** and create a room. In the second copy, enter the password if required, then use the short code and **Join on this computer** or join by address at `127.0.0.1:48392`. Loopback messages are unencrypted. Use a room-specific password on a trusted computer.
 
 Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a connection drops, the client retries for up to 25 seconds using a one-use, in-memory return ticket. On LAN it also checks the same host certificate. Leaving as host closes the room. A new room at the same address needs a fresh join.
+
+### Try internet codes
+
+1. Start the [local Worker](Signaling/README.md#local-development) for a same-computer test, or use a trusted deployment. Under **Settings → Internet codes**, save the same service address on both copies of playroom. Leaving this setting blank disables internet codes.
+2. Create a room and select **Create internet code**. Share that code privately. The local room code has a separate purpose.
+3. In the other window, enter the new code under **Internet setup** and select **Connect**. The host sees a waiting count. The listener remains outside the room until a media transport is available.
+4. Select **Stop** on the host to retire the code while keeping the local room open. Leaving the room also closes the code. Codes expire after four hours and a pending connection lasts up to two minutes.
+
+The app sends setup messages to the service. It keeps passwords, member names, playback, playlists and audio on the existing room connection. Use a localhost or LAN room for listening until Phase 8.
 
 ### Playback timing
 
@@ -103,6 +113,7 @@ Services/
   AudioMetadataReader.cs     Reads audio tags and duration via TagLibSharp
   HostedRoom.cs              Host decisions, role checks and playback state
   RoomSession.cs             Join handshake, member lifecycle and ordered updates
+  SignalingClient.cs         Temporary internet codes and WebSocket setup messages
   RoomClock.cs               Host clock estimate from recent round trips
   PlaybackSync.cs            Queue item scheduling, late starts and drift thresholds
   RoomAddress.cs             Private IPv4 interface selection and endpoint parsing
@@ -118,10 +129,12 @@ Services/
 ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)
   MainWindowViewModel.cs     Screens, forms, queue actions, chat, settings, status bar
   MainWindowViewModel.Room.cs Session lifecycle and room updates
+  MainWindowViewModel.Signaling.cs  Signaling settings, code controls and waiting status
   RoomViewModel.cs           Room info and members
   QueueTrackViewModel.cs     One queued track and its metadata/source
   PlayerViewModel.cs         Playback state and controls over the queue
 Views/MainWindow.axaml       The whole UI
+Signaling/                   Cloudflare Worker, Durable Object, tests and deployment instructions
 project_plan.md              Full architecture and roadmap
 ```
 
@@ -136,7 +149,7 @@ The host never re-encodes or streams live audio. Instead:
 - **Playback follows the host clock**. The scheduler works with queue item IDs and time positions. Media preparation handles the underlying source. The host alone advances the queue when playback ends. Volume and mute are independent.
 - **Progressive streaming** uses 128 KiB chunks over the room connection. LibVLC requests byte ranges from a per-session HTTP proxy bound to `127.0.0.1` on a dynamic port. Cache misses go to the host, which reads its own originals or requests chunks from the uploader.
 - **Transport is abstracted** through `IRoomTransport`. LAN rooms use TLS with a new certificate for each room. Same-computer rooms use loopback TCP. WebRTC is planned.
-- **Internet joining** will go through a small signaling service (Cloudflare Worker + Durable Object) that only exchanges room codes and WebRTC setup. It stores no music, accounts or history.
+- **Internet setup** uses a Cloudflare Worker and one temporary Durable Object per code. It routes WebRTC offers, answers and ICE candidates between a host and individual joiners. See the [service protocol and tests](Signaling/README.md).
 
 ### Roles
 
@@ -157,7 +170,7 @@ Full details are in [`project_plan.md`](project_plan.md).
 4. ✅ Progressive chunked streaming and cache
 5. ✅ LAN rooms with permissions and reconnect handling
 6. ✅ Host-authoritative playback sync
-7. Cloudflare signaling service for room codes
+7. ✅ Cloudflare signaling service for room codes
 8. WebRTC transport
 9. UX polish: invite links, drag and drop, connection status, album art
 10. Packaging: Windows installer, Linux Flatpak/AppImage

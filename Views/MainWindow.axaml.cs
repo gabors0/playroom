@@ -415,6 +415,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnCopyInternetCodeClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is { HasInternetCode: true } vm && await TryCopyTextAsync(vm.InternetCode))
+        {
+            vm.NotifyInternetCodeCopied();
+        }
+    }
+
     private async void OnCopyLanAddressClick(object? sender, RoutedEventArgs e)
     {
         if (_viewModel?.CurrentRoom is not { HasLanAddress: true } room)

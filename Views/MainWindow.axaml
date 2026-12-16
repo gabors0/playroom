@@ -292,6 +292,27 @@
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Center"
                                     MinHeight="34" />
+                            <Border Height="1" Background="{DynamicResource SemiColorBorder}" Margin="0 6" />
+                            <TextBlock Text="Internet setup" FontWeight="SemiBold" />
+                            <TextBlock IsVisible="{Binding !HasSignalingService}" Classes="muted" FontSize="12"
+                                       TextWrapping="Wrap" Text="Add a signaling service in Settings to use internet codes." />
+                            <StackPanel IsVisible="{Binding HasSignalingService}" Spacing="6">
+                                <TextBlock Text="Setup only. Internet audio requires Phase 8."
+                                           TextWrapping="Wrap" FontSize="12" Classes="muted" />
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding !IsSignaling}">
+                                    <TextBox Text="{Binding InternetJoinDraft, Mode=TwoWay}" MaxLength="24"
+                                             PlaceholderText="Internet code">
+                                        <TextBox.KeyBindings>
+                                            <KeyBinding Gesture="Enter" Command="{Binding StartSignalingCommand}" />
+                                        </TextBox.KeyBindings>
+                                    </TextBox>
+                                    <Button Grid.Column="1" Content="Connect" Command="{Binding StartSignalingCommand}" />
+                                </Grid>
+                                <TextBlock IsVisible="{Binding IsSignaling}" Text="{Binding SignalingStatus}"
+                                           TextWrapping="Wrap" FontSize="12" />
+                                <Button IsVisible="{Binding IsSignaling}" Command="{Binding StopSignalingCommand}"
+                                        Content="Disconnect setup" />
+                            </StackPanel>
                         </StackPanel>
 
                         <StackPanel Width="252" Margin="10 8"
@@ -408,7 +429,7 @@
                         Padding="12 8"
                         Background="{DynamicResource SemiColorFill0}">
                     <Grid ColumnDefinitions="Auto,*,Auto"
-                          RowDefinitions="Auto,Auto,Auto"
+                          RowDefinitions="Auto,Auto,Auto,Auto"
                           ColumnSpacing="12">
                         <Label Grid.Row="0" Grid.Column="0"
                                Content="Room code"
@@ -490,6 +511,25 @@
                                    Grid.ColumnSpan="2"
                                    Text="{Binding CurrentRoom.PasswordText}"
                                    VerticalAlignment="Center" />
+                        <StackPanel Grid.Row="3" Grid.ColumnSpan="3" IsVisible="{Binding CanOfferInternetCode}"
+                                    Spacing="5" Margin="0 4 0 0">
+                            <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
+                            <Button Content="Create internet code" IsVisible="{Binding !IsSignaling}"
+                                    Command="{Binding StartSignalingCommand}" MinHeight="28" FontSize="12" />
+                            <Grid IsVisible="{Binding IsSignaling}" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
+                                <SelectableTextBlock Text="{Binding InternetCode}" FontFamily="monospace"
+                                                     FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" IsVisible="{Binding HasInternetCode}"
+                                        Content="{Binding CopyInternetCodeText}" Click="OnCopyInternetCodeClick"
+                                        MinHeight="26" Padding="6 2" FontSize="12" />
+                                <Button Grid.Column="2" Content="Stop" Command="{Binding StopSignalingCommand}"
+                                        MinHeight="26" Padding="6 2" FontSize="12" />
+                            </Grid>
+                            <TextBlock Text="{Binding SignalingStatus}" IsVisible="{Binding IsSignaling}"
+                                       FontSize="12" TextWrapping="Wrap" />
+                            <TextBlock Text="Internet setup only. Audio requires Phase 8."
+                                       TextWrapping="Wrap" FontSize="12" Classes="muted" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -652,6 +692,23 @@
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </Grid>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6" IsVisible="{Binding !IsLocalMode}">
+                        <TextBlock Text="Internet codes" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
+                        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                                   Text="Use the same trusted signaling service as your friends. Leave it blank to disable internet codes." />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBox Text="{Binding SignalingUrlDraft, Mode=TwoWay}" MaxLength="512"
+                                     PlaceholderText="https://your-worker.workers.dev">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter" Command="{Binding SaveSignalingUrlCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button Grid.Column="1" Content="Save" Command="{Binding SaveSignalingUrlCommand}" />
+                        </Grid>
+                        <TextBlock FontSize="12" Text="{Binding ServiceFeedback}" TextWrapping="Wrap" />
                     </StackPanel>
 
                     <!-- keyboard shortcuts -->

@@ -157,6 +157,7 @@ public partial class MainWindowViewModel
 
     private void EnterRoom(RoomSession session, bool reconnected = false)
     {
+        StopSignaling();
         _session = session;
         Player.Session = session;
         var welcome = session.Welcome;
@@ -344,6 +345,7 @@ public partial class MainWindowViewModel
 
     private void CloseConnection()
     {
+        StopSignaling();
         _joining?.Cancel();
         DetachSession();
     }

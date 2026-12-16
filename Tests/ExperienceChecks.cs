@@ -475,12 +475,14 @@ internal static class ExperienceChecks
         await vm.AddLocalFilesAsync([audio, audio, audio]);
         vm.Player.PlayPauseCommand.Execute(null);
         await SaveAsync("room");
+        await CheckQualityPickersAsync(vm, window);
         vm.LinkDraft = "daft punk";
         await SaveAsync("draft");
         vm.LinkDraft = "";
         vm.ImportFormat = "Audio only";
         vm.DiscoverOpen = true;
         await SaveAsync("discover");
+        await CheckQualityPickersAsync(vm, window);
         vm.DiscoverOpen = false;
         if (sample != null)
         {
@@ -502,6 +504,31 @@ internal static class ExperienceChecks
         await SaveAsync("compact");
         vm.IsLocalMode = true;
         await SaveAsync("solo");
+    }
+
+    // needs real fonts, so it runs with the rendered previews
+    private static async Task CheckQualityPickersAsync(MainWindowViewModel vm, MainWindow window)
+    {
+        var (selected, format) = (vm.VideoQuality, vm.ImportFormat);
+        foreach (var choice in vm.ImportFormats)
+        {
+            vm.ImportFormat = choice;
+            await Task.Delay(50);
+            var pickers = window.GetVisualDescendants().OfType<ComboBox>()
+                .Where(c => c.IsEffectivelyVisible && (ReferenceEquals(c.ItemsSource, vm.VideoQualities) ||
+                    ReferenceEquals(c.ItemsSource, vm.ImportFormats))).ToArray();
+            Check(pickers.Length > 0, "quality picker shown");
+            foreach (var picker in pickers)
+            {
+                var shown = (string)picker.SelectedItem!;
+                var text = picker.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == shown);
+                var needed = text.TextLayout.WidthIncludingTrailingWhitespace;
+                var available = text.GetVisualAncestors().TakeWhile(v => v != picker).Min(v => v.Bounds.Width);
+                Check(needed <= available, $"{shown} fits its picker ({needed:0.#} of {available:0.#} px, picker {picker.Bounds.Width:0.#})");
+            }
+        }
+        vm.VideoQuality = selected;
+        vm.ImportFormat = format;
     }
 
     internal static async Task LinkAsync(MainWindowViewModel host, MainWindow window, LibVlcMediaPlayer player, DirectoryInfo directory,

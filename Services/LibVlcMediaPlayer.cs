@@ -145,6 +145,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
             // Prevent embedded album art from opening a separate VLC video window.
             newMedia.AddOption(":no-video");
+            if (source.Kind == MediaSourceKind.Uri && new Uri(source.Location).IsLoopback)
+            {
+                newMedia.AddOption(":network-caching=150");
+            }
         }
         catch (Exception ex)
         {

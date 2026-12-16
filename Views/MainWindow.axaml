@@ -178,6 +178,11 @@
                                                        FontSize="12"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
+                                            <ProgressBar Grid.Column="1" Height="2" Margin="8 0"
+                                                         VerticalAlignment="Bottom"
+                                                         IsVisible="{Binding ShowCacheProgress}"
+                                                         Maximum="100" Value="{Binding CachedPercent, Mode=OneWay}"
+                                                         ToolTip.Tip="{Binding StatusTooltip}" />
                                             <TextBlock Grid.Column="1"
                                                        Text="{Binding DisplayTitle}"
                                                        Classes.playing="{Binding IsCurrent}"
@@ -234,11 +239,11 @@
                     <TextBlock Grid.Row="0"
                                Grid.Column="0"
                                Grid.ColumnSpan="3"
-                               Text="Rooms on this computer"
+                               Text="Welcome!"
                                HorizontalAlignment="Center"
                                FontSize="24"
                                FontWeight="SemiBold"
-                               Margin="0 0 0 12" />
+                               Margin="0 0 0 20" />
 
                     <StackPanel Grid.Row="1"
                                 Grid.Column="0"
@@ -334,7 +339,7 @@
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
                                 MinHeight="34" />
-                        <TextBlock Text="Open a second copy of playroom and join with the code or address. Both copies need access to the same files."
+                        <TextBlock Text="Open a second copy of playroom and join with the code or address. Shared audio streams through the host."
                                    TextWrapping="Wrap" FontSize="12" Classes="muted" />
                     </StackPanel>
 

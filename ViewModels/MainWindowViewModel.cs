@@ -370,7 +370,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         var (loadedTracks, missingCount) = await Task.Run(() =>
         {
-            var tracks = new List<TrackOffer>();
+            var tracks = new List<LocalTrack>();
             var missing = 0;
 
             foreach (var path in filePaths)
@@ -383,14 +383,23 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                     continue;
                 }
 
-                var offer = new TrackOffer(path, AudioMetadataReader.Read(path));
-                if (targetRoom?.IsLocal == false && !AudioMetadataReader.IsValidOffer(offer))
+                try
+                {
+                    var info = new FileInfo(path);
+                    var offer = new MediaOffer(Guid.NewGuid(), info.Length, info.Extension.ToLowerInvariant(),
+                        AudioMetadataReader.Read(path));
+                    if (targetRoom?.IsLocal == false && !AudioMetadataReader.IsValidOffer(offer))
+                    {
+                        missing++;
+                        continue;
+                    }
+
+                    tracks.Add(new LocalTrack(path, offer, info.LastWriteTimeUtc));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     missing++;
-                    continue;
                 }
-
-                tracks.Add(offer);
             }
 
             return (tracks, missing);
@@ -404,13 +413,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         if (_session is not null && loadedTracks.Count > 0)
         {
-            _session.Request(new(RoomAction.Add, Tracks: [.. loadedTracks]));
+            _session.AddTracks(loadedTracks);
         }
         else
         {
             foreach (var track in loadedTracks)
             {
-                Queue.Add(new QueueTrackViewModel(MediaSource.FromFile(track.Path), track.Metadata, addedBy));
+                Queue.Add(new QueueTrackViewModel(MediaSource.FromFile(track.Path), track.Offer.Metadata, addedBy));
             }
         }
 

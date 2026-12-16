@@ -3,7 +3,7 @@ using System;
 namespace playroom.Models;
 
 /// <summary>First message on a new connection. Passwords never appear in room state.</summary>
-internal sealed record JoinRequest(string Name, string Password, string? Code);
+internal sealed record JoinRequest(string Name, string Password, string? Code, int Protocol = 0);
 
 /// <summary>Actions a member can request. The connection determines the sender.</summary>
 internal enum RoomAction
@@ -13,13 +13,33 @@ internal enum RoomAction
 
 /// <summary>One request to the host. Target identifies a member or queue entry.</summary>
 internal sealed record RoomCommand(RoomAction Action, Guid Target = default, string? Text = null,
-    long PositionMs = 0, RoomRole? Role = null, TrackOffer[]? Tracks = null);
+    long PositionMs = 0, RoomRole? Role = null, MediaOffer[]? Tracks = null);
 
-/// <summary>Phase 3 shares file paths between processes on the same machine only.</summary>
-internal sealed record TrackOffer(string Path, TrackMetadata Metadata);
+/// <summary>A shared file descriptor. Only the uploader knows its filesystem path.</summary>
+internal sealed record MediaOffer(Guid FileId, long Size, string Extension, TrackMetadata Metadata,
+    int ChunkSize = MediaOffer.BlockSize)
+{
+    public const int BlockSize = 128 * 1024;
+    public int ChunkCount => (int)((Size - 1) / ChunkSize + 1);
+    public int LengthOf(int index) => index >= 0 && index < ChunkCount
+        ? (int)Math.Min(ChunkSize, Size - (long)index * ChunkSize) : 0;
+}
+
+/// <summary>Requests one aligned chunk, including a possibly shorter last chunk.</summary>
+internal sealed record ChunkRequest(Guid RequestId, Guid FileId, int Index);
+
+/// <summary>Replies to exactly one request. A missing payload means the chunk is unavailable.</summary>
+internal sealed record ChunkData(Guid RequestId, byte[]? Bytes);
+
+/// <summary>Reports a playable prefix or a complete cached file to the host.</summary>
+internal sealed record BufferState(Guid FileId, bool Complete);
+
+/// <summary>Multiplexes control traffic and transfers over the same ordered connection.</summary>
+internal sealed record RoomPacket(RoomCommand? Command = null, RoomUpdate? Update = null,
+    ChunkRequest? Request = null, ChunkData? Data = null, BufferState? Buffer = null);
 
 /// <summary>Each addition has its own identity, even when a file is repeated.</summary>
-internal sealed record RoomTrack(Guid Id, TrackOffer File, string AddedBy);
+internal sealed record RoomTrack(Guid Id, MediaOffer File, Guid UploaderId, string AddedBy);
 
 /// <summary>Identity and permissions assigned by the host.</summary>
 internal sealed record RoomMember(Guid Id, string Name, RoomRole Role);
@@ -36,8 +56,9 @@ internal sealed record Playback(Guid TrackId, bool Playing, long PositionMs, lon
 internal sealed record RoomMessage(string Sender, string Body, DateTimeOffset SentAt, bool System = false);
 
 /// <summary>Connection details returned only on successful admission.</summary>
-internal sealed record Welcome(Guid MemberId, string RoomName, string Code, bool HasPassword);
+internal sealed record Welcome(Guid MemberId, string RoomName, string Code, bool HasPassword, int Protocol = 0);
 
 /// <summary>The first update is complete. Subsequent updates contain only changed sections.</summary>
 internal sealed record RoomUpdate(Welcome? Welcome = null, RoomMember[]? Members = null,
-    RoomTrack[]? Queue = null, Playback? Playback = null, RoomMessage? Message = null, string? Error = null);
+    RoomTrack[]? Queue = null, Playback? Playback = null, RoomMessage? Message = null, string? Error = null,
+    Guid[]? RejectedFiles = null);

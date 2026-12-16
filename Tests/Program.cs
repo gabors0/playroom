@@ -45,11 +45,16 @@ internal static class Program
                 _window.Show();
                 if (args.Length == 0)
                 {
-                    await HostAsync(CreateSilence(directory));
+                    await StreamingChecks.RunAsync();
+                    var path = CreateSilence(directory);
+                    var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await StreamingChecks.PlayBeforeCompletionAsync(path);
+                    await StreamingChecks.CheckUploaderExitAsync(path);
+                    await HostAsync(path, shorter);
                 }
                 else
                 {
-                    await ClientAsync(args[0], args[1]);
+                    await ClientAsync(args[0], CreateSilence(directory, name: "Upload.wav", upload: true));
                 }
 
                 _window.Close();
@@ -69,7 +74,7 @@ internal static class Program
         return result;
     }
 
-    private static async Task HostAsync(string path)
+    private static async Task HostAsync(string path, string shorter)
     {
         _vm.UserName = "Owner";
         _vm.NewRoomNameDraft = "Test room";
@@ -78,6 +83,9 @@ internal static class Program
         Check(_vm.CurrentRoom is { IsHost: true, Members.Count: 1 }, "host started");
         await _vm.AddLocalFilesAsync([path, path]);
         Check(_vm.Queue.Count == 2 && _vm.Queue[0].Id != _vm.Queue[1].Id, "independent duplicate tracks");
+        _vm.RemoveTrackCommand.Execute(_vm.Queue[1]);
+        await _vm.AddLocalFilesAsync([shorter]);
+        Check(_vm.Queue.Count == 2, "queued shorter second track");
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.Position.TotalSeconds > 0.4, "host playing");
 
@@ -94,7 +102,6 @@ internal static class Program
         }
 
         start.ArgumentList.Add(_vm.CurrentRoom!.JoinCode);
-        start.ArgumentList.Add(path);
         using var client = Process.Start(start)!;
         client.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
         client.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
@@ -113,6 +120,9 @@ internal static class Program
         RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Member);
         await Until(() => _vm.Queue.Count == 3, "member added a track");
         Check(_vm.Queue[2].AddedBy == "Client", "host assigned member");
+        Check(_vm.Queue[2].IsRemote, "uploaded file uses the host proxy");
+        await StreamingChecks.CheckRelayAsync(_vm.Queue[2].FileId, _vm.CurrentRoom.JoinCode);
+        await Until(() => _vm.CurrentRoom.Members.Count == 2, "relay listener disconnected");
         RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Admin);
         await Until(() => !Player.IsPlaying && Math.Abs(Player.Position - 6) < 0.05, "admin paused and sought");
         Check(!_engine.IsPlaying && Player.Volume == 50, "paused engine and independent volume");
@@ -120,9 +130,12 @@ internal static class Program
         await Until(() => _engine.Position.TotalSeconds > 6.1 && _engine.IsPlaying, "both resumed");
         Chat("resumed");
         await Until(() => Received("advance") && _vm.Queue.Count == 2, "admin controls and removal");
+        RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Guest);
         Player.Position = 19;
-        await Until(() => Player.CurrentTrack == _vm.Queue[1] && _engine.IsPlaying, "host auto-advance");
+        await Until(() => Player.CurrentTrack == _vm.Queue[1] && _engine.IsPlaying && Player.Position < 5,
+            "host auto-advance to shorter track");
         await Until(() => Received("clear"), "client followed auto-advance");
+        Check(_vm.StatusError.Length == 0 && _engine.IsPlaying, "host stayed playing on shorter track");
         _vm.ClearQueueCommand.Execute(null);
         await Until(() => Received("cleared"), "clear confirmed");
         await _vm.AddLocalFilesAsync([path]);
@@ -167,6 +180,7 @@ internal static class Program
         await ((IAsyncRelayCommand)_vm.JoinWithCodeCommand).ExecuteAsync(null);
         Check(_vm.CurrentRoom is { IsHost: false, Name: "Test room", Members.Count: 2 } &&
               _vm.Queue.Count == 2 && !_vm.CanControlPlayback && !_vm.CanAddMedia, "code join and snapshot");
+        Check(_vm.Queue.All(t => t.IsRemote && new Uri(t.Source.Location).IsLoopback), "local HTTP playback sources");
         await Until(() => _engine.IsPlaying && Interlocked.Read(ref _playbackOrigin) != 0, "client playing");
         Player.NextCommand.Execute(null);
         await Until(() => _vm.StatusError.Contains("role"), "host rejected guest command");
@@ -175,6 +189,9 @@ internal static class Program
         Chat($"origin {Interlocked.Read(ref _playbackOrigin)}");
         Chat("ready");
         await Until(() => Received("welcome") && _vm.CanAddMedia, "chat and member permission");
+        await Until(() => _vm.Queue[0].CachedPercent == 100 && !_vm.Queue[0].ShowCacheProgress &&
+            _vm.Queue[1].CachedPercent == 100 && !_vm.Queue[1].ShowCacheProgress,
+            "current and next tracks cached with progress bars hidden");
         Check(!_vm.CanEditQueue && !_vm.CanControlPlayback, "member restrictions");
         await _vm.AddLocalFilesAsync([path]);
         await Until(() => _vm.CanControlPlayback && _vm.Queue.Count == 3, "admin granted");
@@ -194,7 +211,10 @@ internal static class Program
         _vm.RemoveTrackCommand.Execute(_vm.Queue[2]);
         await Until(() => _vm.Queue.Count == 2 && Player.IsPlaying, "remove preserved playback");
         Chat("advance");
-        await Until(() => Player.CurrentTrack == _vm.Queue[1] && _engine.IsPlaying, "automatic next");
+        await Until(() => !_vm.CanControlPlayback && Player.CurrentTrack == _vm.Queue[1] &&
+            _engine.IsPlaying && Player.Position < 5, "guest followed auto-advance to shorter track");
+        await Task.Delay(150);
+        Check(_vm.StatusError.Length == 0, "no spurious seek error on shorter track");
         Chat("clear");
         await Until(() => _vm.Queue.Count == 0 && !Player.HasCurrentTrack && !_engine.IsPlaying, "clear stops playback");
         Chat("cleared");
@@ -217,7 +237,7 @@ internal static class Program
         _vm.SendChatMessageCommand.Execute(null);
     }
 
-    private static void Check(bool success, string step)
+    internal static void Check(bool success, string step)
     {
         if (!success)
         {
@@ -227,7 +247,7 @@ internal static class Program
         Console.WriteLine($"{Environment.ProcessId}: {step}");
     }
 
-    private static async Task Until(Func<bool> condition, string step)
+    internal static async Task Until(Func<bool> condition, string step)
     {
         var timer = Stopwatch.StartNew();
         while (!condition() && timer.Elapsed < TimeSpan.FromSeconds(10))
@@ -238,10 +258,12 @@ internal static class Program
         Check(condition(), step);
     }
 
-    private static string CreateSilence(DirectoryInfo directory)
+    private static string CreateSilence(DirectoryInfo directory, string name = "Silent test.wav",
+        int seconds = 20, bool upload = false)
     {
-        var path = Path.Combine(directory.FullName, "Silent test.wav");
-        const int rate = 44100, bytes = rate * 2 * 20;
+        var path = Path.Combine(directory.FullName, name);
+        const int rate = 44100;
+        var bytes = rate * 2 * seconds;
         using var wav = new BinaryWriter(File.Create(path));
         wav.Write("RIFF"u8);
         wav.Write(bytes + 36);
@@ -255,7 +277,13 @@ internal static class Program
         wav.Write((short)16);
         wav.Write("data"u8);
         wav.Write(bytes);
-        wav.Write(new byte[bytes]);
+        var samples = new byte[bytes];
+        if (upload)
+        {
+            "relay test"u8.CopyTo(samples.AsSpan(bytes - 10));
+        }
+
+        wav.Write(samples);
         return path;
     }
 }

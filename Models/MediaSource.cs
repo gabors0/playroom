@@ -5,7 +5,7 @@ namespace playroom.Models;
 
 /// <summary>
 /// Where a queued media item is loaded from.
-/// Local files are used in Phase 2; HTTP Range proxy URLs and direct URLs plug in later.
+/// The uploader plays its original file. Receivers use their local HTTP Range proxy.
 /// </summary>
 public enum MediaSourceKind
 {

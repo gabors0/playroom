@@ -95,14 +95,23 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 value.IsCurrent = true;
             }
 
-            _position = 0;
-            _hasLoadedCurrentTrack = false;
-            OnPropertyChanged(nameof(HasCurrentTrack));
-            OnPropertyChanged(nameof(DurationSeconds));
-            OnPropertyChanged(nameof(SeekMaximum));
-            OnPropertyChanged(nameof(Position));
-            OnPropertyChanged(nameof(TimeText));
-            OnPropertyChanged(nameof(NowPlayingText));
+            var wasUpdating = _isUpdatingPositionFromPlayer;
+            _isUpdatingPositionFromPlayer = true;
+            try
+            {
+                _position = 0;
+                _hasLoadedCurrentTrack = false;
+                OnPropertyChanged(nameof(HasCurrentTrack));
+                OnPropertyChanged(nameof(Position));
+                OnPropertyChanged(nameof(DurationSeconds));
+                OnPropertyChanged(nameof(SeekMaximum));
+                OnPropertyChanged(nameof(TimeText));
+                OnPropertyChanged(nameof(NowPlayingText));
+            }
+            finally
+            {
+                _isUpdatingPositionFromPlayer = wasUpdating;
+            }
         }
     }
 
@@ -543,6 +552,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void SetPositionFromPlayer(double seconds)
     {
+        var wasUpdating = _isUpdatingPositionFromPlayer;
         _isUpdatingPositionFromPlayer = true;
         try
         {
@@ -550,7 +560,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
         finally
         {
-            _isUpdatingPositionFromPlayer = false;
+            _isUpdatingPositionFromPlayer = wasUpdating;
         }
     }
 
@@ -601,10 +611,19 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (CurrentTrack.Duration <= TimeSpan.Zero ||
                 Math.Abs((CurrentTrack.Duration - duration).TotalMilliseconds) >= 250)
             {
-                CurrentTrack.Duration = duration;
-                OnPropertyChanged(nameof(DurationSeconds));
-                OnPropertyChanged(nameof(SeekMaximum));
-                OnPropertyChanged(nameof(TimeText));
+                var wasUpdating = _isUpdatingPositionFromPlayer;
+                _isUpdatingPositionFromPlayer = true;
+                try
+                {
+                    CurrentTrack.Duration = duration;
+                    OnPropertyChanged(nameof(DurationSeconds));
+                    OnPropertyChanged(nameof(SeekMaximum));
+                    OnPropertyChanged(nameof(TimeText));
+                }
+                finally
+                {
+                    _isUpdatingPositionFromPlayer = wasUpdating;
+                }
             }
         });
     }

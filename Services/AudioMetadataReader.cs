@@ -46,16 +46,19 @@ public static class AudioMetadataReader
         return extension.Length > 0 && SupportedExtensionSet.Contains(extension);
     }
 
-    // shared paths are only for the same-machine prototype, never remote URLs or UNC paths
+    // only files explicitly selected on this device can become upload sources
     internal static bool IsRoomFilePath(string path) =>
         path.Length is > 1 and <= 1024 && Path.IsPathFullyQualified(path) &&
         !path.Contains('\0') && !path.StartsWith(@"\\") && !path.StartsWith("//") &&
         (!OperatingSystem.IsWindows() || (path[1] == ':' && !path.AsSpan(2).Contains(':'))) &&
         IsSupportedAudioFile(path);
 
-    internal static bool IsValidOffer(TrackOffer? track) =>
+    internal static bool IsValidOffer(MediaOffer? track) =>
         track is { Metadata.Title.Length: <= 256, Metadata.FileName.Length: <= 256 } &&
-        IsRoomFilePath(track.Path) && track.Metadata.Artist?.Length is not > 256 &&
+        track.FileId != Guid.Empty && track.ChunkSize == MediaOffer.BlockSize &&
+        track.Size is > 0 and <= 1L << 40 && SupportedExtensionSet.Contains(track.Extension) &&
+        track.Metadata.FileName.IndexOfAny(['/', '\\', '\0']) < 0 &&
+        track.Metadata.Artist?.Length is not > 256 &&
         track.Metadata.Album?.Length is not > 256 && track.Metadata.Duration >= TimeSpan.Zero;
 
     public static TrackMetadata Read(string filePath)

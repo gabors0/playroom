@@ -48,11 +48,16 @@ internal sealed class HostedRoom
     }
 
     public RoomUpdate Snapshot(Guid id) => new(
-        new Welcome(id, _name, Code, _password.Length != 0),
+        new Welcome(id, _name, Code, _password.Length != 0, RoomSession.Protocol),
         [.. _members.Values], [.. _queue], _playback);
 
     public RoomUpdate Join(Guid id, JoinRequest request)
     {
+        if (request.Protocol != RoomSession.Protocol)
+        {
+            return new(Error: "Use the same playroom version as the host.");
+        }
+
         if (request.Code is not null && request.Code != Code)
         {
             return new(Error: "That room code does not match the host on this computer.");
@@ -73,11 +78,24 @@ internal sealed class HostedRoom
         return MembershipChanged($"{name} joined the room.");
     }
 
-    public RoomUpdate Leave(Guid id)
+    public RoomUpdate Leave(Guid id, Func<Guid, bool> cached)
     {
         var name = _members[id].Name;
         _members.Remove(id);
-        return MembershipChanged($"{name} left the room.");
+        var update = MembershipChanged($"{name} left the room.");
+        var removed = _queue.RemoveAll(t => t.UploaderId == id && !cached(t.File.FileId));
+        if (removed == 0)
+        {
+            return update;
+        }
+
+        if (_queue.All(t => t.Id != _playback.TrackId))
+        {
+            _playback = Playback.Stopped;
+            return update with { Queue = [.. _queue], Playback = _playback };
+        }
+
+        return update with { Queue = [.. _queue] };
     }
 
     private RoomUpdate MembershipChanged(string message) =>
@@ -122,14 +140,15 @@ internal sealed class HostedRoom
                     return new(Error: $"Room queues can hold up to {MaxTracks} tracks.");
                 }
 
-                if (tracks.Any(t => !AudioMetadataReader.IsValidOffer(t) || !File.Exists(t.Path)))
+                var ids = _queue.Select(t => t.File.FileId).ToHashSet();
+                if (tracks.Any(t => !AudioMetadataReader.IsValidOffer(t) || !ids.Add(t.FileId)))
                 {
                     return new(Error: "Select readable local audio files on this computer.");
                 }
 
                 foreach (var file in tracks)
                 {
-                    _queue.Add(new RoomTrack(Guid.NewGuid(), file, member.Name));
+                    _queue.Add(new RoomTrack(Guid.NewGuid(), file, sender, member.Name));
                 }
 
                 return new(Queue: [.. _queue]);

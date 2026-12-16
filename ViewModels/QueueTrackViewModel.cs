@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using playroom.Models;
 
 namespace playroom.ViewModels;
@@ -8,9 +9,11 @@ namespace playroom.ViewModels;
 public sealed class QueueTrackViewModel : ViewModelBase
 {
     // stores display data and media source for one queued song
-    public QueueTrackViewModel(MediaSource source, TrackMetadata metadata, string addedBy, bool isReady = true, Guid id = default)
+    public QueueTrackViewModel(MediaSource source, TrackMetadata metadata, string addedBy, bool isReady = true,
+        Guid id = default, Guid fileId = default)
     {
         Id = id;
+        FileId = fileId;
         Source = source;
         Title = metadata.Title;
         Artist = metadata.Artist;
@@ -23,6 +26,40 @@ public sealed class QueueTrackViewModel : ViewModelBase
     }
 
     public Guid Id { get; }
+    public Guid FileId { get; }
+
+    private readonly Dictionary<Guid, bool> _buffers = new();
+    private int _cachedPercent;
+
+    public bool IsRemote => !Source.IsLocalFile;
+    public bool ShowCacheProgress => IsRemote && CachedPercent < 100;
+    public int CachedPercent
+    {
+        get => _cachedPercent;
+        internal set
+        {
+            if (SetProperty(ref _cachedPercent, value))
+            {
+                OnPropertyChanged(nameof(ShowCacheProgress));
+                OnPropertyChanged(nameof(StatusSymbol));
+                OnPropertyChanged(nameof(StatusTooltip));
+            }
+        }
+    }
+
+    internal void SetBufferState(Guid member, bool? complete)
+    {
+        if (complete.HasValue)
+        {
+            _buffers[member] = complete.Value;
+        }
+        else
+        {
+            _buffers.Remove(member);
+        }
+
+        OnPropertyChanged(nameof(StatusTooltip));
+    }
 
     public MediaSource Source { get; }
 
@@ -81,7 +118,7 @@ public sealed class QueueTrackViewModel : ViewModelBase
         }
     }
 
-    // false while the file is still downloading to this machine
+    // a proxy source is playable before the entire track is cached
     private bool _isReady;
 
     public bool IsReady
@@ -116,9 +153,21 @@ public sealed class QueueTrackViewModel : ViewModelBase
         }
     }
 
-    public string StatusSymbol => IsCurrent ? "▶" : IsReady ? "✓" : "⟳";
+    public string StatusSymbol => IsCurrent ? "▶" : IsRemote && CachedPercent < 100 ? "↓" : IsReady ? "✓" : "⟳";
 
-    public string StatusTooltip => IsCurrent ? "Now playing" : IsReady ? "Ready" : "Downloading...";
+    public string StatusTooltip
+    {
+        get
+        {
+            var status = IsRemote ? $"Cached {CachedPercent}%" : "Local file";
+            if (_buffers.Count > 0)
+            {
+                status += $" · {_buffers.Count} buffered · {_buffers.Values.Count(v => v)} cached";
+            }
+
+            return IsCurrent ? $"Now playing · {status}" : status;
+        }
+    }
 
     // formats as m:ss, or h:mm:ss for long files
     public static string FormatTime(TimeSpan time)

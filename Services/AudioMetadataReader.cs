@@ -30,6 +30,12 @@ public static class AudioMetadataReader
         ".wv",
         ".ape",
         ".mpc",
+        ".mp4",
+        ".m4v",
+        ".mov",
+        ".mkv",
+        ".avi",
+        ".weba",
     ];
 
     private static readonly HashSet<string> SupportedExtensionSet =

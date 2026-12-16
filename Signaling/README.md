@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm dev
 ```
 
-Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Internet codes** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then an internet code. In the second copy, enter the password if required and use the code under **Join over the internet**. Confirm that the room shows two people and the guest sees **WebRTC**. Add a track on the host. Retiring the code should leave the guest connected and playback working.
+Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Internet codes** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then an internet code. In the second copy, choose **Join an existing room**, check **Use an internet code**, enter the code and optional password and select **Join room**. Confirm that the room shows two people and the guest sees **WebRTC**. Add a track on the host. Retiring the code should leave the guest connected and playback working.
 
 Only loopback addresses can use HTTP. For a service on another computer use an HTTPS origin without a path, query string or credentials. The app saves the service address and keeps claim tokens in memory. New connections and automatic reconnects use signaling. Loopback tests skip external STUN discovery.
 
@@ -26,6 +26,8 @@ pnpm run check
 - The Worker tests start isolated local Miniflare runtimes. They exercise the HTTP API, simultaneous host claims, pending guests, routing and room isolation, invalid messages, capacity, alarms and disconnects.
 - The desktop test starts a temporary local Worker and runs the .NET integration project. It needs the .NET 10 SDK, LibVLC, the [WebRTC runtime dependencies](../README.md#requirements) and port 48392 free for a local room. It covers the signaling protocol, password checks, mixed local and remote membership, large queue updates, role changes, playback across two processes, upload relay, forced reconnect and teardown.
 - The last command builds a Wrangler deployment bundle in the ignored `dist/` directory using `--dry-run`. All three checks run without Cloudflare account credentials.
+
+For an optional live video test, run `pnpm run test:desktop "<public-video-url>"` with the [link tools](../README.md#share-a-video-or-song) installed. This uses the local Worker for signaling and contacts the provider for the video. It runs the video scenario in place of the general desktop checks.
 
 ## Deployment
 

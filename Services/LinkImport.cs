@@ -1,0 +1,325 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using playroom.Models;
+
+namespace playroom.Services;
+
+/// <summary>A public single-item link explicitly submitted by the local uploader.</summary>
+internal sealed record MediaLink(string Provider, string Url)
+{
+    public static MediaLink Parse(string input)
+    {
+        if (input.Length > 2048 || !Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo.Length != 0)
+        {
+            throw new InvalidDataException("Use an HTTPS link to one public video or song.");
+        }
+
+        var path = uri.AbsolutePath.TrimEnd('/');
+        var host = uri.IdnHost;
+        if (host.StartsWith("www.", StringComparison.Ordinal)) host = host[4..];
+        if (host is "youtu.be" or "youtube.com" or "music.youtube.com" or "m.youtube.com")
+        {
+            var id = host == "youtu.be" ? path.TrimStart('/') :
+                path == "/watch" ? Regex.Match(uri.Query, @"[?&]v=([^&]+)").Groups[1].Value :
+                Regex.Match(path, @"^/(?:shorts|embed|live)/([^/]+)$").Groups[1].Value;
+            if (Regex.IsMatch(id, @"^[A-Za-z0-9_-]{11}$"))
+                return new("YouTube", $"https://www.youtube.com/watch?v={id}");
+        }
+
+        if (host is "tiktok.com" or "m.tiktok.com" &&
+            Regex.IsMatch(path, @"^/(?:@[\w.]+/video/[0-9]{10,24}|t/[\w-]+)$"))
+            return new("TikTok", $"https://www.tiktok.com{path}");
+        if (host is "vm.tiktok.com" or "vt.tiktok.com" && Regex.IsMatch(path, @"^/[\w-]+$"))
+            return new("TikTok", $"https://{host}{path}/");
+        if (host == "vimeo.com" && Regex.IsMatch(path, @"^/[0-9]+(?:/[a-zA-Z0-9]+)?$"))
+            return new("Vimeo", $"https://vimeo.com{path}");
+        if (host == "soundcloud.com" && Regex.IsMatch(path, @"^/[\w-]+/[\w-]+$"))
+            return new("SoundCloud", $"https://soundcloud.com{path}");
+        if (host == "dailymotion.com" && Regex.IsMatch(path, @"^/video/[\w-]+$"))
+            return new("Dailymotion", $"https://www.dailymotion.com{path}");
+        throw new InvalidDataException("Paste one YouTube, TikTok, Spotify, Vimeo, Dailymotion or SoundCloud link.");
+    }
+}
+
+/// <summary>Prepares one temporary original for the existing uploader and room cache.</summary>
+internal static partial class LinkImport
+{
+    private const long Limit = 1024L * 1024 * 1024;
+    internal static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160];
+    private static readonly string? Tools = AppPaths.Data is { } folder ? Path.Combine(folder, "tools") : null;
+    private static string ProgramName(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
+
+    internal static bool IsExecutable(string path)
+    {
+        if (!File.Exists(path)) return false;
+        if (OperatingSystem.IsWindows()) return true;
+        try
+        {
+            return (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute |
+                UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static string? Find(string program)
+    {
+        var name = ProgramName(program);
+        if (Tools != null && IsExecutable(Path.Combine(Tools, name))) return Path.Combine(Tools, name);
+        return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Where(Path.IsPathFullyQualified).Select(folder => Path.Combine(folder, name))
+            .FirstOrDefault(IsExecutable);
+    }
+
+    private static string? Runtime => Find("deno") is { } deno ? "deno:" + deno :
+        Find("node") is { } node ? "node:" + node : null;
+    public static bool NeedsSetup => Find("yt-dlp") == null || Runtime == null || Find("ffmpeg") == null;
+
+    public static async Task InstallAsync(CancellationToken cancellation)
+    {
+        if (Tools == null) throw new InvalidDataException("No user folder is available. Install link tools on PATH.");
+        if (Find("yt-dlp") == null) await InstallToolAsync(Tools, "yt-dlp", cancellation);
+        if (Runtime == null) await InstallToolAsync(Tools, "deno", cancellation);
+        if (Find("ffmpeg") == null) await InstallToolAsync(Tools, "ffmpeg", cancellation);
+    }
+
+    internal static async Task InstallToolAsync(string folder, string program, CancellationToken cancellation)
+    {
+        var win = OperatingSystem.IsWindows();
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !(win || OperatingSystem.IsLinux()))
+            throw new InvalidDataException("Install yt-dlp, FFmpeg and Deno on PATH for this platform.");
+
+        var asset = (program, win) switch
+        {
+            ("yt-dlp", true) => ("yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+                "4ECF269CF8D492DF9A1E5C8B52658A2B531BB18CB7739045229707FA3D8C76B6"),
+            ("yt-dlp", false) => ("yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux",
+                "57FB976D662123BE366065E364F0F4A8924007C2988C7B1CA3B309201333CC7A"),
+            ("deno", true) => ("denoland/deno/releases/download/v2.9.9/deno-x86_64-pc-windows-msvc.zip",
+                "EFDEB5D780FABA02B4AF2DDDAAAE6B360C188F97F0E43774DF56E0240B7AEADE"),
+            ("deno", false) => ("denoland/deno/releases/download/v2.9.9/deno-x86_64-unknown-linux-gnu.zip",
+                "96D071A7EFE3104F3AAB665EA4CFD7BE8268A9B0E1ECDB4648B0108DA91DD909"),
+            ("ffmpeg", true) => ("eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-win32-x64.gz",
+                "8883A3DFFBD0A16CF4EF95206EA05283F78908DBFB118F73C83F4951DCC06D77"),
+            ("ffmpeg", false) => ("eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz",
+                "BFE8A8FC511530457B528C48D77B5737527B504A3797A9BC4866AECA69C2DFFA"),
+            _ => throw new ArgumentOutOfRangeException(nameof(program))
+        };
+        using var http = new HttpClient { MaxResponseContentBufferSize = 64 * 1024 * 1024 };
+        var bytes = await http.GetByteArrayAsync("https://github.com/" + asset.Item1, cancellation);
+        if (Convert.ToHexString(SHA256.HashData(bytes)) != asset.Item2)
+            throw new InvalidDataException("Download verification failed. Check your connection and try again.");
+
+        Directory.CreateDirectory(folder);
+        var name = ProgramName(program);
+        var target = Path.Combine(folder, name);
+        var temp = target + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            if (program == "ffmpeg")
+            {
+                using var input = new System.IO.Compression.GZipStream(new MemoryStream(bytes, writable: false),
+                    System.IO.Compression.CompressionMode.Decompress);
+                await using var output = File.Create(temp);
+                await input.CopyToAsync(output, cancellation);
+            }
+            else if (program == "deno")
+            {
+                using var archive = new System.IO.Compression.ZipArchive(new MemoryStream(bytes, writable: false));
+                using var input = archive.GetEntry(name)?.Open() ?? throw new InvalidDataException("Deno is missing.");
+                await using var output = File.Create(temp);
+                await input.CopyToAsync(output, cancellation);
+            }
+            else await File.WriteAllBytesAsync(temp, bytes, cancellation);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            cancellation.ThrowIfCancellationRequested();
+            CompleteInstall(temp, target);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
+    internal static void CompleteInstall(string temp, string target)
+    {
+        // two instances may have finished the same verified download
+        try { File.Move(temp, target); }
+        catch (IOException) when (File.Exists(target))
+        {
+            using var existing = File.OpenRead(target);
+            using var prepared = File.OpenRead(temp);
+            if (!IsExecutable(target) || existing.Length != prepared.Length ||
+                !SHA256.HashData(existing).AsSpan().SequenceEqual(SHA256.HashData(prepared)))
+                throw new InvalidDataException($"Check the existing {Path.GetFileName(target)} in the tools folder and try again.");
+        }
+    }
+
+    public static async Task<LocalTrack> PrepareAsync(MediaLink link, int quality, IProgress<string> progress,
+        CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (!Qualities.Contains(quality)) throw new InvalidDataException("Select a supported video resolution.");
+        var tool = Find("yt-dlp") ?? throw new InvalidDataException("Set up yt-dlp to add links.");
+        var ffmpeg = Find("ffmpeg") ?? throw new InvalidDataException("Set up FFmpeg to add HD video.");
+        var runtime = Runtime ?? throw new InvalidDataException("Set up Deno to add links.");
+        var temp = Directory.CreateTempSubdirectory("playroom-link-");
+        try
+        {
+            var start = new ProcessStartInfo(tool)
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = temp.FullName,
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+            };
+            foreach (var arg in new[]
+            {
+                "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-playlist",
+                "--no-cache-dir", "--js-runtimes", runtime, "--encoding", "utf-8",
+                "--socket-timeout", "15", "--retries", "2", "--extractor-retries", "1",
+                "--max-filesize", "1G", "--match-filters", "!is_live", "--no-progress",
+                "--playlist-end", "1", "--no-overwrites",
+                "--ffmpeg-location", ffmpeg, "--merge-output-format", "mp4/mkv",
+                // Allow room for the audio stream when choosing among known-size video variants.
+                "-f", link.Provider == "SoundCloud" ? "ba/b" : "bv*[filesize<?950M]+ba/b[filesize<?1G]",
+                "--format-sort-force", "-S", $"res:{quality},proto:https,vcodec:h264,acodec:aac,fps",
+                "-o", "media.%(ext)s", "--print", "after_move:%(.{title,uploader,duration,vcodec,acodec,width,height})j",
+                "--", link.Url
+            }) start.ArgumentList.Add(arg);
+
+            using var process = Process.Start(start) ?? throw new IOException("Cannot start yt-dlp.");
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromMinutes(10));
+            // Desktop shutdown can stop the dispatcher before async continuations run.
+            using var cancelProcess = deadline.Token.Register(() =>
+            {
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    process.WaitForExit(1000);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                Discard(temp);
+            });
+            try
+            {
+                var exit = process.WaitForExitAsync(deadline.Token);
+                while (!exit.IsCompleted)
+                {
+                    if (await Task.WhenAny(exit, Task.Delay(350, deadline.Token)) == exit) break;
+                    deadline.Token.ThrowIfCancellationRequested();
+                    var parts = temp.EnumerateFiles().ToArray();
+                    var merging = parts.Any(f => f.Name.Contains(".temp.", StringComparison.Ordinal));
+                    var size = parts.Where(f => !f.Name.Contains(".temp.", StringComparison.Ordinal)).Sum(f => f.Length);
+                    if (size > Limit) throw new InvalidDataException("Choose a lower resolution or a clip under 1 GiB.");
+                    if (size > 0) progress.Report(merging ? "Combining video and audio…" :
+                        $"{link.Provider}  ·  {size / 1048576d:0.0} MiB downloaded");
+                }
+                await exit;
+                deadline.Token.ThrowIfCancellationRequested();
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
+            }
+
+            var text = (await output).Trim();
+            var diagnostic = await errors;
+            if (process.ExitCode != 0 || text.Length == 0)
+            {
+                if (diagnostic.Contains("sign in", StringComparison.OrdinalIgnoreCase) ||
+                    diagnostic.Contains("logged-in", StringComparison.OrdinalIgnoreCase) ||
+                    diagnostic.Contains("login", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"{link.Provider} requires sign-in. Choose a public clip.");
+                throw new InvalidDataException($"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip under 1 GiB.");
+            }
+
+            using var metadata = JsonDocument.Parse(text);
+            var file = temp.EnumerateFiles("media.*").FirstOrDefault(f =>
+                f.Name == "media" + f.Extension && AudioMetadataReader.IsSupportedAudioFile(f.Name) && f.Length is > 0 and <= Limit)
+                ?? throw new InvalidDataException("No playable file was available under 1 GiB. Try a lower resolution.");
+            string? Field(string key)
+            {
+                if (!metadata.RootElement.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String)
+                    return null;
+                var clean = Regex.Replace(value.GetString()!, @"\s+", " ").Trim();
+                return clean.Length == 0 ? null : clean[..Math.Min(240, clean.Length)];
+            }
+
+            if (link.Provider == "SoundCloud" && file.Extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)
+                && Field("vcodec") == "none")
+                file.MoveTo(Path.ChangeExtension(file.FullName, ".weba"));
+            if (link.Provider != "SoundCloud" && (Field("vcodec") == "none" || Field("acodec") == "none" ||
+                !MediaSource.VideoExtension(file.Extension)))
+                throw new InvalidDataException($"{link.Provider} did not supply a playable video with audio.");
+            var tags = await Task.Run(() => AudioMetadataReader.Read(file.FullName), deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            var duration = tags.Duration;
+            if (duration <= TimeSpan.Zero && metadata.RootElement.TryGetProperty("duration", out var seconds) &&
+                seconds.ValueKind == JsonValueKind.Number && seconds.TryGetDouble(out var value) && value is > 0 and < 86400)
+                duration = TimeSpan.FromSeconds(value);
+            int Dimension(string key) => metadata.RootElement.TryGetProperty(key, out var item) &&
+                item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var n) ? n : 0;
+            var resolution = Math.Min(Dimension("width"), Dimension("height"));
+            tags = tags with { Title = Field("title") ?? link.Provider, Artist = Field("uploader"),
+                Album = resolution > 0 ? $"{link.Provider}  ·  {resolution}p" : link.Provider, Duration = duration };
+            var offer = new MediaOffer(Guid.NewGuid(), file.Length, file.Extension.ToLowerInvariant(), tags);
+            if (!AudioMetadataReader.IsValidOffer(offer)) throw new InvalidDataException("Invalid media metadata.");
+            return new LocalTrack(file.FullName, offer, file.LastWriteTimeUtc, temp, link);
+        }
+        catch
+        {
+            Discard(temp);
+            throw;
+        }
+    }
+
+    public static void Discard(DirectoryInfo? directory)
+    {
+        if (directory == null || !Directory.Exists(directory.FullName)) return;
+        try
+        {
+            foreach (var file in directory.EnumerateFiles()) file.Delete();
+            directory.Delete();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // a decoder may still be releasing the final file handle
+            _ = RetryDiscardAsync(directory);
+        }
+    }
+
+    private static async Task RetryDiscardAsync(DirectoryInfo directory)
+    {
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            await Task.Delay(500).ConfigureAwait(false);
+            if (!Directory.Exists(directory.FullName)) return;
+            try
+            {
+                foreach (var file in directory.EnumerateFiles()) file.Delete();
+                directory.Delete();
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+}

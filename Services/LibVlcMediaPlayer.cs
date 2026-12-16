@@ -21,6 +21,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private readonly object _stateLock = new();
     private readonly LibVLC? _libVlc;
     private readonly MediaPlayer? _mediaPlayer;
+    internal VideoFrames Frames { get; } = new();
 
     private Media? _currentMedia;
     private long _playbackId;
@@ -42,9 +43,11 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             EnsureCoreInitialized();
             _libVlc = new LibVLC("--no-metadata-network-access", "--quiet");
-            _libVlc.SetAppId("playroom", "0.1.0", "playroom");
-            _libVlc.SetUserAgent("playroom", "playroom/0.1");
+            var version = typeof(LibVlcMediaPlayer).Assembly.GetName().Version!.ToString(3);
+            _libVlc.SetAppId("playroom", version, "playroom");
+            _libVlc.SetUserAgent("playroom", $"playroom/{version}");
             _mediaPlayer = new MediaPlayer(_libVlc);
+            Frames.Attach(_mediaPlayer);
 
             _mediaPlayer.TimeChanged += OnTimeChanged;
             _mediaPlayer.LengthChanged += OnLengthChanged;
@@ -67,8 +70,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             IsAvailable = false;
             UnavailableReason = OperatingSystem.IsLinux()
-                ? "Audio engine unavailable — install libvlc (e.g., vlc or libvlc package)."
-                : $"Audio engine unavailable: {ex.Message}";
+                ? "Playback unavailable. Install VLC 3 with libvlc and its playback plugins, then restart Playroom."
+                : "Playback unavailable. Check the LibVLC installation and restart Playroom.";
 
             _mediaPlayer?.Dispose();
             _libVlc?.Dispose();
@@ -143,8 +146,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 ? new Media(_libVlc, source.Location, FromType.FromPath)
                 : new Media(_libVlc, source.Location, FromType.FromLocation);
 
-            // Prevent embedded album art from opening a separate VLC video window.
-            newMedia.AddOption(":no-video");
+            if (!source.IsVideo) newMedia.AddOption(":no-video");
             if (source.Kind == MediaSourceKind.Uri && new Uri(source.Location).IsLoopback)
             {
                 newMedia.AddOption(":network-caching=150");
@@ -169,6 +171,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             generation = Interlocked.Increment(ref _playbackId);
+            Frames.Reset();
             previousMedia = _currentMedia;
             _currentMedia = newMedia;
             _position = startPosition is { TotalMilliseconds: > 0 } start ? start : TimeSpan.Zero;
@@ -280,6 +283,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
             previousMedia = _currentMedia;
             _currentMedia = null;
+            Frames.Reset();
         }
 
         previousMedia?.Dispose();
@@ -388,6 +392,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         }
 
         mediaToDispose?.Dispose();
+        Frames.Reset();
         libVlcToDispose?.Dispose();
     }
 
@@ -609,7 +614,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
             Volatile.Write(ref _isPlaying, false);
             PlaybackStateChanged?.Invoke(false);
-            PlaybackError?.Invoke("Could not play this audio file.");
+            PlaybackError?.Invoke("Could not play this item. Check that the source is available.");
         });
     }
 

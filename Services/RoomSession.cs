@@ -20,7 +20,7 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
-    public const int Protocol = 6;
+    public const int Protocol = 8;
     private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _joining = new();
     private readonly HostedRoom? _host;
@@ -226,10 +226,11 @@ internal sealed class RoomSession : IDisposable
         }
     }
 
-    public void AddTracks(List<LocalTrack> tracks)
+    public void AddTracks(List<LocalTrack> tracks, Guid replaceVideo = default)
     {
         Media.Register(tracks);
-        Request(new(RoomAction.Add, Tracks: tracks.Select(t => t.Offer).ToArray()));
+        Request(new(replaceVideo == Guid.Empty ? RoomAction.Add : RoomAction.ReplaceVideo,
+            replaceVideo, Tracks: tracks.Select(t => t.Offer).ToArray()));
     }
 
     public void Request(RoomCommand command)
@@ -260,11 +261,11 @@ internal sealed class RoomSession : IDisposable
             }
 
             // let the uploader register its accepted file IDs before anyone requests chunks
-            Publish(update, command.Action == RoomAction.Add ? sender : null);
+            Publish(update, command.Action is RoomAction.Add or RoomAction.ReplaceVideo ? sender : null);
             return;
         }
 
-        if (command.Action == RoomAction.Add && command.Tracks is { } files)
+        if (command.Action is RoomAction.Add or RoomAction.ReplaceVideo && command.Tracks is { } files)
         {
             update = update with
             {
@@ -451,6 +452,8 @@ internal sealed class RoomSession : IDisposable
         if (update.Members is { } members && (members.Length is < 1 or > 17 ||
                 members.Any(m => m is null || !Enum.IsDefined(m.Role)) ||
                 members.Select(m => m.Id).Distinct().Count() != members.Length) ||
+            update.Spotify is { Length: > SpotifyShare.Maximum } ||
+            update.Spotify?.Any(s => s == null || !s.IsValid()) == true ||
             update.Queue is { Length: > HostedRoom.MaxTracks } ||
             update.Queue?.Any(t => t is null || !AudioMetadataReader.IsValidOffer(t.File)) == true ||
             update.Queue is { } queue && (queue.Select(t => t.File.FileId).Distinct().Count() != queue.Length ||

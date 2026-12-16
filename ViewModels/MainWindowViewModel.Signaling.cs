@@ -83,9 +83,11 @@ public partial class MainWindowViewModel
                 StopSignaling();
                 SaveSettings(_settings with { SignalingUrl = url });
             }
+            else if (SettingsUnsaved) SaveSettings(_settings);
 
             SignalingUrlDraft = url;
-            ServiceFeedback = url.Length == 0 ? "Internet codes disabled." : "Service address saved.";
+            ServiceFeedback = SettingsUnsaved ? "Changed for this session only." :
+                url.Length == 0 ? "Internet codes disabled." : "Service address saved.";
             OnPropertyChanged(nameof(HasSignalingService));
             OnPropertyChanged(nameof(CanOfferInternetCode));
         }
@@ -110,9 +112,12 @@ public partial class MainWindowViewModel
         NotifySignalingState();
         try
         {
-            if (!CanOfferInternetCode)
+            var hosting = CanOfferInternetCode;
+            if (!hosting) SetJoining(opening);
+            await Task.Run(WebRtcRoomTransport.EnsureAvailable, opening.Token);
+            if (opening.IsCancellationRequested) return;
+            if (!hosting)
             {
-                SetJoining(opening);
                 var room = await RoomSession.JoinInternetAsync(UserName, JoinPasswordDraft, _settings.SignalingUrl,
                     InternetJoinDraft, opening.Token);
                 if (opening.IsCancellationRequested)
@@ -208,6 +213,7 @@ public partial class MainWindowViewModel
     {
         OnPropertyChanged(nameof(IsSignaling));
         OnPropertyChanged(nameof(InternetCode));
+        OnPropertyChanged(nameof(InviteLink));
         OnPropertyChanged(nameof(HasInternetCode));
     }
 }

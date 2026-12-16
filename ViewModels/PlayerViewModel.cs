@@ -85,6 +85,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     public ICommand ToggleMuteCommand { get; }
 
     public bool IsEngineAvailable => _mediaPlayer.IsAvailable;
+    public string EngineWarning => _mediaPlayer.UnavailableReason ?? "Media playback is unavailable.";
 
     // the track loaded in the player
     private QueueTrackViewModel? _currentTrack;
@@ -118,6 +119,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 _position = 0;
                 _hasLoadedCurrentTrack = false;
                 OnPropertyChanged(nameof(HasCurrentTrack));
+                OnPropertyChanged(nameof(HasVideo));
+                // reset the thumb before a shorter range can write a clamped position back
                 OnPropertyChanged(nameof(Position));
                 OnPropertyChanged(nameof(DurationSeconds));
                 OnPropertyChanged(nameof(SeekMaximum));
@@ -132,6 +135,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     }
 
     public bool HasCurrentTrack => CurrentTrack is not null;
+    public bool HasVideo => CurrentTrack?.Source.IsVideo == true;
 
     private bool _isPlaying;
 
@@ -149,6 +153,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         get => _position;
         set
         {
+            if (CurrentTrack == null) return;
             var max = DurationSeconds > 0 ? DurationSeconds : Math.Max(value, 0);
             var clamped = Math.Clamp(value, 0, max);
 
@@ -441,6 +446,16 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         {
             OnPropertyChanged(nameof(NowPlayingText));
         }
+    }
+
+    internal void ReplaceLocalVideo(QueueTrackViewModel replacement)
+    {
+        var position = Position;
+        var playing = IsPlaying;
+        _mediaPlayer.Stop();
+        CurrentTrack = replacement;
+        SetPositionFromPlayer(position);
+        if (playing) LoadAndPlayTrack(replacement, TimeSpan.FromSeconds(position));
     }
 
     // called when a track is removed from the queue

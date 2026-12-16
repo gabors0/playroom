@@ -8,7 +8,10 @@ public sealed record AppSettings(
     string UserName = "Guest",
     ThemePreference Theme = ThemePreference.System,
     bool LocalMode = false,
-    string SignalingUrl = "");
+    string SignalingUrl = "",
+    string Preset = "Rem",
+    bool ShowCharacter = true,
+    int VideoQuality = 1080);
 
 public enum ThemePreference
 {

@@ -16,20 +16,23 @@ public enum MediaSourceKind
 /// <summary>
 /// Backing media reference for a queue item.
 /// </summary>
-public sealed record MediaSource(MediaSourceKind Kind, string Location)
+public sealed record MediaSource(MediaSourceKind Kind, string Location, bool IsVideo = false)
 {
+    public static bool VideoExtension(string extension) => extension.ToLowerInvariant() is
+        ".mp4" or ".m4v" or ".webm" or ".mov" or ".mkv" or ".avi";
+
     public bool IsLocalFile => Kind == MediaSourceKind.LocalFile;
 
     public static MediaSource FromFile(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
-        return new MediaSource(MediaSourceKind.LocalFile, Path.GetFullPath(filePath));
+        return new MediaSource(MediaSourceKind.LocalFile, Path.GetFullPath(filePath), VideoExtension(Path.GetExtension(filePath)));
     }
 
-    public static MediaSource FromUri(Uri uri)
+    public static MediaSource FromUri(Uri uri, bool isVideo = false)
     {
         ArgumentNullException.ThrowIfNull(uri);
-        return new MediaSource(MediaSourceKind.Uri, uri.AbsoluteUri);
+        return new MediaSource(MediaSourceKind.Uri, uri.AbsoluteUri, isVideo);
     }
 }
 

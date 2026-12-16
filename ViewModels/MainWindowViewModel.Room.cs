@@ -183,6 +183,7 @@ public partial class MainWindowViewModel
 
     private void OnCacheProgress(Guid fileId, int percent, bool report)
     {
+        OnPropertyChanged(nameof(CacheDetails));
         var item = Queue.FirstOrDefault(t => t.FileId == fileId);
         if (item is not null)
         {
@@ -206,6 +207,12 @@ public partial class MainWindowViewModel
         if (update.Members is not null)
         {
             ApplyMembers(update.Members);
+        }
+
+        if (update.Spotify is { } spotify)
+        {
+            SpotifyLinks.Clear();
+            foreach (var link in spotify) SpotifyLinks.Add(link);
         }
 
         if (update.Queue is not null)
@@ -353,6 +360,7 @@ public partial class MainWindowViewModel
 
     private void DetachSession()
     {
+        CancelImport();
         _members.Clear();
         Player.Session = null;
         if (_session is not null)

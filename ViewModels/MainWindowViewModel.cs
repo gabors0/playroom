@@ -78,6 +78,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (SetProperty(ref _currentRoom, value))
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
+                OnPropertyChanged(nameof(InviteLink));
+                OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
@@ -320,12 +322,19 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _settings = _settings with { UserName = _userName };
         _themePreference = _settings.Theme;
         _isLocalMode = _settings.LocalMode;
+        InitializeStudio(mediaPlayer);
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
         Player.ErrorOccurred += ShowStatusError;
         Player.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
+            {
+                if (!Player.HasVideo) ShowVideoLarge = false;
+                OnPropertyChanged(nameof(CanChangeQuality));
+                _ = UpdateCoverAsync(Player.CurrentTrack);
+            }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
@@ -351,6 +360,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Queue.CollectionChanged += (_, _) =>
         {
+            OnPropertyChanged(nameof(CacheDetails));
             OnPropertyChanged(nameof(HasQueueTracks));
             OnPropertyChanged(nameof(IsQueueEmptyInRoom));
             OnPropertyChanged(nameof(QueueCountText));
@@ -452,12 +462,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        Player.Stop();
         CloseConnection();
+        ClearSoloImports();
         _statusErrorTimer.Stop();
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
+        _cover?.Dispose();
+        _cover = null;
+        _coverVersion++;
     }
 
     public void ClearStatusError()
@@ -515,12 +530,28 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private readonly JsonSettingsService _settingsService;
     private AppSettings _settings = new();
+    private bool _settingsUnsaved;
+    public bool SettingsUnsaved
+    {
+        get => _settingsUnsaved;
+        private set => SetProperty(ref _settingsUnsaved, value);
+    }
 
     // saves all local settings in one file
     private void SaveSettings(AppSettings settings)
     {
         _settings = settings;
-        _settingsService.Save(settings);
+        try
+        {
+            _settingsService.Save(settings);
+            SettingsUnsaved = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SettingsUnsaved = true;
+            ClearUserNameSaved();
+            ShowStatusError("Changes apply to this session only. Check space and write access to your settings folder.");
+        }
     }
 
     // switches avalonia between system, light, and dark themes
@@ -549,7 +580,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        UserName = userName;
+        if (userName == UserName && SettingsUnsaved) SaveSettings(_settings);
+        else UserName = userName;
+        if (SettingsUnsaved) return;
         UserNameDraft = string.Empty;
         IsUserNameSaved = true;
         _userNameSavedTimer.Stop();
@@ -605,6 +638,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Player.OnTrackRemoved(track);
         Queue.Remove(track);
+        if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import.Import);
     }
 
     private void ClearQueue()
@@ -622,10 +656,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Player.Stop();
         Queue.Clear();
+        ClearSoloImports();
     }
 
     private void ClearRoomForms()
     {
+        JoinInput = "";
+        InternetJoin = false;
+        LinkDraft = "";
         JoinCodeDraft = string.Empty;
         InternetJoinDraft = string.Empty;
         LanAddressDraft = string.Empty;
@@ -651,9 +689,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void LeaveRoom()
     {
-        CloseConnection();
         Player.Stop();
+        CloseConnection();
+        ClearDiscovery();
         Queue.Clear();
+        ClearSoloImports();
         ChatMessages.Clear();
         ChatDraft = string.Empty;
         ClearStatusError();

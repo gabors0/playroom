@@ -20,7 +20,7 @@ namespace playroom.Views;
 
 public partial class MainWindow : Window
 {
-    private const double WideLayoutBreakpoint = 800;
+    private const double WideLayoutBreakpoint = 930;
     private const double SeekStepSeconds = 5;
     private const double VolumeStep = 5;
     private const double AutoScrollThreshold = 80;
@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        InitializeStudio();
 
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
 
@@ -60,6 +61,7 @@ public partial class MainWindow : Window
         if (DataContext is MainWindowViewModel vm)
         {
             _viewModel = vm;
+            ApplyPalette();
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _viewModel.ChatMessages.CollectionChanged += OnChatMessagesChanged;
             _viewModel.Player.PropertyChanged += OnPlayerPropertyChanged;
@@ -87,6 +89,7 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.Preset)) ApplyPalette();
         if (e.PropertyName == nameof(MainWindowViewModel.IsLocalMode))
         {
             ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
@@ -106,6 +109,8 @@ public partial class MainWindow : Window
 
         if (_isWideLayout != useWideLayout)
         {
+            if (_isWideLayout == null && !useWideLayout && !isLocalMode)
+                CompactTabControl.SelectedItem = CompactRoomTab;
             if (_isWideLayout is not null)
             {
                 if (useWideLayout)
@@ -129,7 +134,7 @@ public partial class MainWindow : Window
                     {
                         CompactTabControl.SelectedItem = CompactSettingsTab;
                     }
-                    else if (isLocalMode)
+                    else if (isLocalMode || _viewModel?.Player.HasVideo == true)
                     {
                         CompactTabControl.SelectedItem = CompactQueueTab;
                     }
@@ -367,14 +372,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        var audioFileType = new FilePickerFileType("Audio files")
+        var audioFileType = new FilePickerFileType("Music and video")
         {
             Patterns = AudioMetadataReader.SupportedExtensions.Select(ext => $"*{ext}").ToArray(),
         };
 
         var files = await storageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Add audio files",
+            Title = "Add music or video",
             AllowMultiple = true,
             FileTypeFilter = [audioFileType, FilePickerFileTypes.All],
         });
@@ -464,6 +469,14 @@ public partial class MainWindow : Window
         }
 
         // hardware media and volume keys work anywhere
+        if (e.Key == Key.Escape && (_viewModel.ThemesOpen || _viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
+        {
+            if (_viewModel.ThemesOpen) _viewModel.ThemesOpen = false;
+            else if (_viewModel.DiscoverOpen) _viewModel.DiscoverOpen = false;
+            else _viewModel.ShowVideoLarge = false;
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.MediaPlayPause:
@@ -509,6 +522,7 @@ public partial class MainWindow : Window
                 return;
         }
 
+        if (_viewModel.ThemesOpen || _viewModel.DiscoverOpen) return;
         var isTextInput = IsTextInputFocused();
         var primaryMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var hasPrimaryMod = (e.KeyModifiers & primaryMod) == primaryMod;

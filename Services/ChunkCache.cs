@@ -19,18 +19,37 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
 
     internal string? FilePath => _disk?.Name;
 
+    public long OccupiedBytes
+    {
+        get { lock (_gate) return _disk?.Length ?? 0; }
+    }
+
+    public Guid[] Trim(Guid playing)
+    {
+        lock (_gate)
+        {
+            var cleared = new List<Guid>();
+            foreach (var id in new List<Guid>(_files.Keys))
+            {
+                if (id == playing || _pinned.Contains(id)) continue;
+                Remove(id);
+                cleared.Add(id);
+            }
+
+            if (_disk != null)
+            {
+                var last = Array.FindLastIndex(_slots, slot => slot.File != Guid.Empty);
+                var end = (long)(last + 1) * MediaOffer.BlockSize;
+                if (end < _disk.Length) _disk.SetLength(end);
+                _cursor = (last + 1) % _slots.Length;
+            }
+            return cleared.ToArray();
+        }
+    }
+
     private static FileStream Open()
     {
-        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (OperatingSystem.IsLinux())
-        {
-            var xdg = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
-            root = !string.IsNullOrEmpty(xdg) && Path.IsPathFullyQualified(xdg)
-                ? xdg
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache");
-        }
-
-        var folder = Directory.CreateDirectory(Path.Combine(root, "playroom", "cache"));
+        var folder = Directory.CreateDirectory(AppPaths.Cache);
         return new FileStream(Path.Combine(folder.FullName, $"{Guid.NewGuid():N}.chunks"),
             FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1,
             FileOptions.RandomAccess | FileOptions.DeleteOnClose);

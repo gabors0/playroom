@@ -4,14 +4,15 @@ playroom is an Avalonia desktop app (.NET 10) for listening to music together in
 
 ## Current state
 
-- **Phases 1–8 are implemented**, including local audio, same-machine rooms, progressive streaming, LAN rooms, playback sync, signaling and WebRTC transport.
+- **Phases 1–9 are implemented**, including local playback, same-machine rooms, progressive streaming, LAN rooms, playback sync, signaling, WebRTC transport and the desktop redesign.
   - Real local audio playback runs through `Services/IMediaPlayer.cs` (`Services/LibVlcMediaPlayer.cs` at runtime, `Services/NullMediaPlayer.cs` for the Avalonia designer), backed by `Models/MediaSource.cs` and `Services/AudioMetadataReader.cs`.
   - `HostedRoom` owns membership, permissions, the queue and playback. `RoomSession` handles admission and dispatches updates over `IRoomTransport` on the UI synchronization context.
   - `TcpRoomTransport` uses loopback by default or TLS on one selected private IPv4 address. Keep solo playback independent of rooms.
   - `RoomClock` estimates host time. `PlaybackSync` schedules queue items using the host's monotonic timestamps. The player corrects drift locally and cancels pending starts when commands change.
   - `Signaling/worker.mjs` and `SignalingClient` handle temporary internet codes and WebRTC setup. `WebRtcSetup` negotiates one peer connection per guest. `WebRtcRoomTransport` carries the same room protocol as TCP, with a separate channel for chunk replies. Keep passwords, chat, queue, audio and playback traffic off the signaling connection.
   - `RoomMedia` keeps original paths local. `MediaPeer` transfers chunks by file ID through the host. `LocalMediaProxy` serves HTTP ranges from the per-session `ChunkCache` and fetches missing data on demand.
-- **Stay inside the current phase's scope.** Leave out anything `project_plan.md` lists under "Things to avoid in the MVP".
+  - Phase 9 also adds themes, video playback and public single-item links. Only the local uploader invokes `LinkImport`. The room receives an ordinary media offer. Keep appearance preferences local.
+- **Stay inside the current phase's scope.** The Phase 9 expansion brings video playback and yt-dlp links forward from the original plan. Other deferred items in `project_plan.md` remain out of scope.
 
 ## Commands
 
@@ -22,6 +23,8 @@ dotnet run
 
 Run `dotnet run --project Tests/Playroom.Integration.csproj` with port 48392 available for the two-process headless LibVLC integration test.
 Append `-- --lan` on a trusted network to include a temporary LAN room and a second process connecting via the machine's own private IPv4 address.
+
+For packaging checks, use PowerShell 7.4+ to run `pwsh -File Tests/Test-Publish.ps1`. Add `-SmokeTest` to exercise the local x64 target. See the [README](README.md#check-the-files-before-packaging) for build variants.
 
 For signaling or WebRTC changes, see [Signaling/README.md](Signaling/README.md). From `Signaling/`, run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm test`, `pnpm run test:desktop` and `pnpm run check`. These checks use a local runtime, direct WebRTC connections and a deployment dry run.
 

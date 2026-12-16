@@ -33,6 +33,10 @@ public sealed class QueueTrackViewModel : ViewModelBase
 
     public bool IsRemote => !Source.IsLocalFile;
     public bool ShowCacheProgress => IsRemote && CachedPercent < 100;
+    public string Subtitle => string.Join("  ·  ", new[] { Artist, Album,
+        Source.IsVideo ? "Video" : string.IsNullOrWhiteSpace(Artist) ? System.IO.Path.GetExtension(FileName)
+            .TrimStart('.').ToUpperInvariant() : null }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    public string TransferText => IsRemote ? $"{CachedPercent}%" : Source.IsVideo ? "Video" : "Local";
     public int CachedPercent
     {
         get => _cachedPercent;
@@ -42,6 +46,7 @@ public sealed class QueueTrackViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(ShowCacheProgress));
                 OnPropertyChanged(nameof(StatusSymbol));
+                OnPropertyChanged(nameof(TransferText));
                 OnPropertyChanged(nameof(StatusTooltip));
             }
         }

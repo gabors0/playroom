@@ -32,6 +32,7 @@ public sealed class QueueTrackViewModel : ViewModelBase
     private int _cachedPercent;
 
     public bool IsRemote => !Source.IsLocalFile;
+    public bool ShowCacheProgress => IsRemote && CachedPercent < 100;
     public int CachedPercent
     {
         get => _cachedPercent;
@@ -39,6 +40,7 @@ public sealed class QueueTrackViewModel : ViewModelBase
         {
             if (SetProperty(ref _cachedPercent, value))
             {
+                OnPropertyChanged(nameof(ShowCacheProgress));
                 OnPropertyChanged(nameof(StatusSymbol));
                 OnPropertyChanged(nameof(StatusTooltip));
             }

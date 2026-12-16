@@ -171,18 +171,22 @@ internal static class StreamingChecks
         uploader.AddTracks([first]);
         await Until(() => rejected && queue.Length == 0, "unauthorized upload rejected without queuing a file");
         host.Request(new(RoomAction.SetRole, uploader.Welcome.MemberId, Role: RoomRole.Member));
-        var cached = false;
+        var second = Offer();
+        var third = Offer();
+        var cached = new HashSet<Guid>();
         host.Media.Progress += (id, percent, _) =>
         {
-            if (id == first.Offer.FileId && percent == 100)
+            if (percent == 100)
             {
-                cached = true;
+                cached.Add(id);
             }
         };
-        uploader.AddTracks([first, Offer(), Offer()]);
-        await Until(() => queue.Length == 3 && cached, "host fully cached the first upload");
+        uploader.AddTracks([first, second, third]);
+        await Until(() => queue.Length == 3 && cached.Contains(first.Offer.FileId) &&
+            cached.Contains(second.Offer.FileId), "host cached current and next uploads");
         uploader.Dispose();
-        await Until(() => queue.Length == 1 && queue[0].File.FileId == first.Offer.FileId,
+        await Until(() => queue.Length == 2 && queue[0].File.FileId == first.Offer.FileId &&
+            queue[1].File.FileId == second.Offer.FileId,
             "uploader exit removes only incomplete uploads");
 
         using var newcomer = await RoomSession.JoinAsync("New listener", "", null, host.Port, CancellationToken.None);

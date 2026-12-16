@@ -52,7 +52,7 @@ Use the Phase 4 build in every window. The prototype uses one host on TCP port 4
 
 - The host relays uploads to other listeners. Keep the original file available while sharing it. If an uploader leaves, the host keeps completed uploads in the room and removes incomplete ones.
 - Each receiving instance caches up to **512 MiB** in a private temporary file under `%LOCALAPPDATA%\playroom\cache` on Windows or `$XDG_CACHE_HOME/playroom/cache` (default `~/.cache/playroom/cache`) on Linux. Leaving the room or clearing the queue releases the cache. Your music library stays unchanged.
-- Playback takes priority over background work. The app prefetches the start of the next track and reads ahead on the current one. Tracks larger than 256 MiB use a moving prefetch window. Older chunks can be downloaded again after eviction.
+- Playback takes priority over background work. The app prefetches the start of the next track, caches the current track, and then finishes caching the next track in the background. Tracks larger than 256 MiB use a moving prefetch window. Older chunks can be downloaded again after eviction.
 
 ### Run the integration test
 

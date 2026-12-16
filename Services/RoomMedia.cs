@@ -114,15 +114,25 @@ internal sealed class RoomMedia : IDisposable
             _prefetch = new CancellationTokenSource();
             var token = _prefetch.Token;
             var index = Math.Max(0, Array.FindIndex(_queue, t => t.Id == _playing));
-            // a slow or unavailable next track must not stall the current download
-            foreach (var track in _queue.Skip(index).Take(2))
+            var active = index < _queue.Length ? _files[_queue[index].File.FileId] : null;
+            var next = index + 1 < _queue.Length ? _files[_queue[index + 1].File.FileId] : null;
+            if (active is { Local: null })
             {
-                var entry = _files[track.File.FileId];
-                if (entry.Local is null)
+                _ = Task.Run(async () =>
                 {
-                    var prefixOnly = track.Id != _queue[index].Id;
-                    _ = Task.Run(() => WarmAsync(entry, prefixOnly, token));
-                }
+                    await WarmAsync(active, prefixOnly: false, token);
+                    // once the current track finishes caching, continue downloading the next track in full
+                    if (next is { Local: null } && _cache.Count(active.File.FileId) == active.File.ChunkCount)
+                    {
+                        await WarmAsync(next, prefixOnly: false, token);
+                    }
+                });
+            }
+
+            // warm the next track independently so an unavailable next track never stalls the current download
+            if (next is { Local: null })
+            {
+                _ = Task.Run(() => WarmAsync(next, prefixOnly: active is { Local: null }, token));
             }
         }
     }
@@ -170,7 +180,10 @@ internal sealed class RoomMedia : IDisposable
             var count = current.File.ChunkCount;
             for (var i = 0; i < Math.Min(2, count); i++)
             {
-                await ReadAsync(current, i, token);
+                if (!_cache.Contains(current.File.FileId, i))
+                {
+                    await ReadAsync(current, i, token);
+                }
             }
 
             if (prefixOnly)
@@ -199,7 +212,12 @@ internal sealed class RoomMedia : IDisposable
                     continue;
                 }
 
-                await ReadAsync(current, next % count, token);
+                var chunk = next % count;
+                if (!_cache.Contains(current.File.FileId, chunk))
+                {
+                    await ReadAsync(current, chunk, token);
+                }
+
                 next++;
                 visited++;
             }
@@ -277,14 +295,14 @@ internal sealed class RoomMedia : IDisposable
         var count = _cache.Count(entry.File.FileId);
         var percent = (int)(100L * count / entry.File.ChunkCount);
         var previous = Interlocked.Exchange(ref entry.Percent, percent);
-        if (previous != percent || first)
+        if (previous != percent || first || percent == 100)
         {
             Post(() =>
             {
                 if (!entry.Stop.IsCancellationRequested)
                 {
-                    // a busy UI can receive many queued progress callbacks after completion
-                    var latest = Volatile.Read(ref entry.Percent);
+                    // read the current cache count so concurrent finishes never regress progress
+                    var latest = (int)(100L * _cache.Count(entry.File.FileId) / entry.File.ChunkCount);
                     var changed = latest != entry.DisplayedPercent;
                     if (first || changed)
                     {

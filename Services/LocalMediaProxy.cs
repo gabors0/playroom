@@ -151,28 +151,30 @@ internal sealed class LocalMediaProxy : IDisposable
         var headersSent = false;
         while (start <= end)
         {
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
             var index = (int)(start / file.ChunkSize);
             byte[] bytes;
             try
             {
-                bytes = await _read(id, index, timeout.Token);
+                using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                readTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+                bytes = await _read(id, index, readTimeout.Token);
             }
-            catch (Exception ex) when (!headersSent && RoomMedia.IsTransferError(ex))
+            catch (Exception ex) when (!headersSent && !_stop.IsCancellationRequested && RoomMedia.IsTransferError(ex))
             {
-                await ReplyAsync(stream, "502 Bad Gateway", timeout.Token);
+                await ReplyAsync(stream, "502 Bad Gateway", _stop.Token);
                 return;
             }
 
             if (!headersSent)
             {
-                await ReplyAsync(stream, status, timeout.Token, extra, length);
+                await ReplyAsync(stream, status, _stop.Token, extra, length);
                 headersSent = true;
             }
 
             var offset = (int)(start % file.ChunkSize);
             var take = (int)Math.Min(end - start + 1, bytes.Length - offset);
-            await stream.WriteAsync(bytes.AsMemory(offset, take), timeout.Token);
+            // do not time out local writes while LibVLC is paused or draining a low-bitrate stream
+            await stream.WriteAsync(bytes.AsMemory(offset, take), _stop.Token);
             start += take;
         }
     }

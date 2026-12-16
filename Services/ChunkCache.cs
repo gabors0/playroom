@@ -53,6 +53,14 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
         }
     }
 
+    public bool Contains(Guid id, int index)
+    {
+        lock (_gate)
+        {
+            return _files.TryGetValue(id, out var map) && map.ContainsKey(index);
+        }
+    }
+
     public int Count(Guid id)
     {
         lock (_gate)
@@ -85,6 +93,11 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
             if (bytes.Length == 0 || bytes.Length != file.LengthOf(index))
             {
                 throw new InvalidDataException("Unexpected audio chunk length.");
+            }
+
+            if (_files.TryGetValue(file.FileId, out var existing) && existing.ContainsKey(index))
+            {
+                return Guid.Empty;
             }
 
             _disk ??= Open();

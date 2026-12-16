@@ -86,15 +86,10 @@ public partial class MainWindow
             AccentOverride: accentOverride,
             PresetAccent: Color.Parse(preset.Accent),
             PresetBright: Color.Parse(preset.Bright),
-            PresetInk: Color.Parse(preset.Ink),
-            PresetGlow: Color.Parse(preset.Glow));
+            PresetInk: default,
+            PresetGlow: default);
 
         ThemeResourceApplier.Apply(this, input);
-    }
-
-    private void OnThemesClick(object? sender, RoutedEventArgs e)
-    {
-        if (_viewModel != null) _viewModel.ThemesOpen = !_viewModel.ThemesOpen;
     }
 
     private void DismissDiscovery(object? sender, PointerPressedEventArgs e)
@@ -139,11 +134,6 @@ public partial class MainWindow
     }
 
     private void OnDismissError(object? sender, RoutedEventArgs e) => _viewModel?.ClearStatusError();
-
-    private void DismissThemes(object? sender, PointerPressedEventArgs e)
-    {
-        if (_viewModel != null) _viewModel.ThemesOpen = false;
-    }
 
     private async void OnInviteClick(object? sender, RoutedEventArgs e)
     {

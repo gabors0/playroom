@@ -475,10 +475,9 @@ public partial class MainWindow : Window
         }
 
         // hardware media and volume keys work anywhere
-        if (e.Key == Key.Escape && (_viewModel.ThemesOpen || _viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
+        if (e.Key == Key.Escape && (_viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
         {
-            if (_viewModel.ThemesOpen) _viewModel.ThemesOpen = false;
-            else if (_viewModel.DiscoverOpen) _viewModel.DiscoverOpen = false;
+            if (_viewModel.DiscoverOpen) _viewModel.DiscoverOpen = false;
             else _viewModel.ShowVideoLarge = false;
             e.Handled = true;
             return;
@@ -528,7 +527,7 @@ public partial class MainWindow : Window
                 return;
         }
 
-        if (_viewModel.ThemesOpen || _viewModel.DiscoverOpen) return;
+        if (_viewModel.DiscoverOpen) return;
         var isTextInput = IsTextInputFocused();
         var primaryMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var hasPrimaryMod = (e.KeyModifiers & primaryMod) == primaryMod;

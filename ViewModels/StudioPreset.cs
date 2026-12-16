@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Windows.Input;
-using Avalonia;
 using Avalonia.Media;
+using CommunityToolkit.Mvvm.Input;
 using playroom.Models;
 using playroom.Services;
 
@@ -13,19 +12,10 @@ namespace playroom.ViewModels;
 /// <summary>A selectable quick accent swatch for Settings.</summary>
 public sealed record AccentSwatch(string Hex, IBrush Brush);
 
-/// <summary>A named color palette for the desktop theme gallery.</summary>
-public sealed record StudioPreset(string Name, string Series, string Accent, string Bright,
-    string Ink, string Glow)
+/// <summary>A named single-color palette selectable in Settings.</summary>
+public sealed record StudioPreset(string Name, string Accent, string Bright)
 {
-    public IBrush Swatch { get; } = new LinearGradientBrush
-    {
-        StartPoint = RelativePoint.TopLeft,
-        EndPoint = RelativePoint.BottomRight,
-        GradientStops = new GradientStops
-        {
-            new(Color.Parse(Ink), 0), new(Color.Parse(Glow), .6), new(Color.Parse(Bright), 1)
-        }
-    };
+    public IBrush Swatch { get; } = new SolidColorBrush(Color.Parse(Accent));
 }
 
 /// <summary>Local appearance preferences. Theme selections stay on this device.</summary>
@@ -33,50 +23,22 @@ public partial class MainWindowViewModel
 {
     public StudioPreset[] Presets { get; } =
     [
-        new("Default", "Classic Semi theme", "#0064FA", "#54A9FF", "#161B26", "#2A3A59"),
-        new("Iris", "Velvet violet", "#6646D7", "#BDABFF", "#25165B", "#7251CF"),
-        new("Lagoon", "Ocean blue", "#006E82", "#57D7E8", "#072F50", "#1485A1"),
-        new("Amber", "Golden hour", "#AC5209", "#FFBE6C", "#522236", "#D58025"),
-        new("Graphite", "Monochrome", "#384659", "#C3CEDE", "#171B28", "#525F77"),
+        new("Default", "#0064FA", "#54A9FF"),
+        new("Iris", "#6646D7", "#BDABFF"),
+        new("Lagoon", "#006E82", "#57D7E8"),
+        new("Amber", "#AC5209", "#FFBE6C"),
+        new("Graphite", "#384659", "#C3CEDE"),
         .. ColorPresets.Create()
     ];
 
-    public string ThemeSearchHint => "Search themes";
-
     private StudioPreset _preset = null!;
-    private bool _themesOpen;
-    private string _themeFilter = "";
-    public StudioPreset[] GalleryItems { get; private set; } = [];
+    private ICommand? _selectPresetCommand;
 
-    public StudioPreset? GallerySelection
+    // selects a single-color palette from the inline swatch row
+    public ICommand SelectPresetCommand => _selectPresetCommand ??= new RelayCommand<StudioPreset>(p =>
     {
-        get => GalleryItems.Contains(Preset) ? Preset : null;
-        set
-        {
-            if (value != null && GalleryItems.Contains(value)) Preset = value;
-        }
-    }
-
-    private void RefreshGallery()
-    {
-        var search = ThemeFilter.Trim();
-        bool Matches(string text) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(text, search,
-            CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) >= 0;
-        // keep the active palette when the list is hidden or filtered
-        GalleryItems = ThemesOpen ? Presets.Where(p => Matches(p.Name) || Matches(p.Series)).ToArray() : [];
-        OnPropertyChanged(nameof(GalleryItems));
-        OnPropertyChanged(nameof(GallerySelection));
-    }
-
-    public string ThemeFilter
-    {
-        get => _themeFilter;
-        set
-        {
-            if (!SetProperty(ref _themeFilter, value)) return;
-            RefreshGallery();
-        }
-    }
+        if (p != null) Preset = p;
+    });
 
     public StudioPreset Preset
     {
@@ -85,7 +47,6 @@ public partial class MainWindowViewModel
         {
             if (value == null || !SetProperty(ref _preset, value)) return;
             SaveSettings(_settings with { Preset = value.Name });
-            OnPropertyChanged(nameof(GallerySelection));
             OnPropertyChanged(nameof(IsDefaultPreset));
             OnPropertyChanged(nameof(CanCustomizeAccent));
             OnPropertyChanged(nameof(IsCustomAccentMode));
@@ -195,19 +156,5 @@ public partial class MainWindowViewModel
         CustomAccentDraft = normalized;
         AccentMode = AccentSource.Custom;
         ClearStatusError();
-    }
-
-    public bool ThemesOpen
-    {
-        get => _themesOpen;
-        set
-        {
-            if (value)
-            {
-                ThemeFilter = "";
-            }
-            if (!SetProperty(ref _themesOpen, value)) return;
-            RefreshGallery();
-        }
     }
 }

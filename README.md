@@ -19,7 +19,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Synchronized playback** schedules starts and seeks on the host's clock. Late listeners catch up after buffering. Large timing differences trigger a local correction.
 - **Progressive playback** starts while the rest of the track downloads. Seek to request a different part of a file. A thin line under a remote track shows progress until it finishes caching. Hover over the status icon for details.
 - **Local mode** plays files offline. Importing a public link still requires internet access.
-- **Appearance** in **Settings** supports **System**, **Light**, **Dark**, and **Black (AMOLED)** themes. Under the **Default** theme (including Black/AMOLED), use the default blue accent, follow the **System** accent color, or pick a **Custom** hex accent color. Open the **Themes** gallery from **Settings → Appearance** to browse Default plus 16 color palettes.
+- **Appearance** in **Settings → Appearance** supports **System**, **Light**, **Dark**, and **Black (AMOLED)** themes, an inline row of single-color circles (**Default** plus 16 colors, with no popup picker), MIT-licensed **Doki Theme** palettes, and optional background images. Under **Default** (including Black AMOLED), choose **Default**, **System**, or a **Custom** hex accent color. Character artwork is not bundled; click **Download artwork** to fetch and cache a selected character's transparent PNG locally from `doki-theme/doki-theme-assets`, or use **Choose image…** to pick any local PNG, JPEG, or WebP file to display subtly in the main window background on any theme. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for theme and library attributions.
 - **Settings** save your appearance, display name, local mode and optional signaling service address on your device.
 
 ## Getting started
@@ -239,3 +239,7 @@ Full details are in [`project_plan.md`](project_plan.md).
 10. Packaging: Windows installer, Linux Flatpak/AppImage
 
 Direct media URLs and peer-to-peer chunk sharing remain future work.
+
+## Third-party notices
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attributions and licenses for Doki Theme and the open-source libraries used by playroom.

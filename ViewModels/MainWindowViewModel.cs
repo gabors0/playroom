@@ -339,8 +339,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
             {
                 if (!Player.HasVideo) ShowVideoLarge = false;
+                OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
                 _ = UpdateCoverAsync(Player.CurrentTrack);
+            }
+            if (args.PropertyName == nameof(PlayerViewModel.HasVideo))
+            {
+                if (!Player.HasVideo) ShowVideoLarge = false;
+                OnPropertyChanged(nameof(ShowInlineVideo));
             }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {

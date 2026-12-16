@@ -103,8 +103,16 @@ public partial class MainWindowViewModel
     public bool ShowVideoLarge
     {
         get => _showVideoLarge;
-        set => SetProperty(ref _showVideoLarge, value);
+        set
+        {
+            if (SetProperty(ref _showVideoLarge, value))
+            {
+                OnPropertyChanged(nameof(ShowInlineVideo));
+            }
+        }
     }
+
+    public bool ShowInlineVideo => Player.HasVideo && !ShowVideoLarge;
 
     public string CacheDetails => _session is { } room
         ? $"{room.Media.CachedBytes / 1048576d:0.0} MiB on disk  /  512 MiB"

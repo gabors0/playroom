@@ -73,6 +73,113 @@ internal static class ExperienceChecks
         Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
             "UseDefaultThemeCommand restores Default preset and clears Doki theme");
         restored.ThemePreference = ThemePreference.System;
+        await CheckVideoFullscreenAsync(directory);
+    }
+
+    private static async Task CheckVideoFullscreenAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen.json"));
+        using var vm = new MainWindowViewModel(() => { }, new StubVideoPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var sampleVideo = Path.Combine(directory.FullName, "sample.mp4");
+            File.WriteAllBytes(sampleVideo, [0x00, 0x00, 0x00, 0x18]);
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([sampleVideo]);
+            await Until(() => vm.Queue.Count == 1, "video added to room queue");
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+
+            var overlay = window.FindControl<Border>("FullscreenVideoOverlay")
+                ?? throw new InvalidOperationException("FullscreenVideoOverlay not found");
+            var wideTabs = window.FindControl<TabControl>("WideTabControl")
+                ?? throw new InvalidOperationException("WideTabControl not found");
+
+            await Until(() => window.GetVisualDescendants().OfType<VideoScreen>()
+                              .SingleOrDefault(s => s.IsEffectivelyVisible)?.FindAncestorOfType<Border>()?.Bounds.Height > 0,
+                "inline video visible");
+            var inlineScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
+            var inlineContainer = inlineScreen.FindAncestorOfType<Border>()
+                ?? throw new InvalidOperationException("Inline video container not found");
+            Check(vm.Player.HasVideo && vm.ShowInlineVideo && !vm.ShowVideoLarge && !overlay.IsVisible,
+                "normal video playback shows inline video only");
+            Check(Math.Abs(inlineContainer.Bounds.Height - 220) <= 1,
+                $"inline video container is 220px tall (got {inlineContainer.Bounds.Height:0.#})");
+
+            // enter fullscreen
+            vm.TheaterCommand.Execute(null);
+            await Until(() => overlay.IsEffectivelyVisible &&
+                              Math.Abs(overlay.Bounds.Width - window.ClientSize.Width) <= 1 &&
+                              Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
+                "fullscreen overlay fills window bounds");
+            var fullscreenScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
+            Check(vm.ShowVideoLarge && !vm.ShowInlineVideo && !ReferenceEquals(fullscreenScreen, inlineScreen),
+                "fullscreen switches to dedicated VideoScreen");
+            Check(overlay.Bounds.Height > 300 &&
+                  Math.Abs(overlay.Bounds.Width - window.ClientSize.Width) <= 1 &&
+                  Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
+                $"fullscreen video container fills window instead of 220px bar ({overlay.Bounds.Width:0.#}x{overlay.Bounds.Height:0.#})");
+
+            // exit fullscreen
+            vm.TheaterCommand.Execute(null);
+            await Until(() => !overlay.IsVisible &&
+                              window.GetVisualDescendants().OfType<VideoScreen>().Count(s => s.IsEffectivelyVisible) == 1,
+                "exiting fullscreen restores inline video");
+            var restoredScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
+            Check(!vm.ShowVideoLarge && vm.ShowInlineVideo && ReferenceEquals(restoredScreen, inlineScreen) &&
+                  wideTabs.IsEffectivelyVisible,
+                "exiting fullscreen restores inline video and wide layout cleanly");
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private sealed class StubVideoPlayer : IMediaPlayer
+    {
+        public bool IsAvailable => true;
+        public string? UnavailableReason => null;
+        public bool IsPlaying { get; private set; }
+        public TimeSpan Position => TimeSpan.Zero;
+        public TimeSpan Duration => TimeSpan.FromSeconds(60);
+        public event Action<TimeSpan>? PositionChanged { add { } remove { } }
+        public event Action<TimeSpan>? DurationChanged { add { } remove { } }
+        public event Action<bool>? PlaybackStateChanged;
+        public event Action? MediaEnded { add { } remove { } }
+        public event Action<string>? PlaybackError { add { } remove { } }
+
+        public bool Play(MediaSource source, TimeSpan? startPosition = null)
+        {
+            IsPlaying = true;
+            PlaybackStateChanged?.Invoke(true);
+            return true;
+        }
+
+        public void Pause()
+        {
+            IsPlaying = false;
+            PlaybackStateChanged?.Invoke(false);
+        }
+
+        public void Resume()
+        {
+            IsPlaying = true;
+            PlaybackStateChanged?.Invoke(true);
+        }
+
+        public void Stop()
+        {
+            IsPlaying = false;
+            PlaybackStateChanged?.Invoke(false);
+        }
+
+        public void Seek(TimeSpan position) { }
+        public void SetVolume(int volume) { }
+        public void SetMute(bool isMuted) { }
+        public void Dispose() { }
     }
 
     private static string CreateTestPng(DirectoryInfo directory, string name)

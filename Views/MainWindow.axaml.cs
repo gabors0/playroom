@@ -27,6 +27,7 @@ public partial class MainWindow : Window
 
     private MainWindowViewModel? _viewModel;
     private bool? _isWideLayout;
+    private WindowState _preFullscreenWindowState = WindowState.Normal;
 
     public MainWindow()
     {
@@ -39,6 +40,11 @@ public partial class MainWindow : Window
         SeekSlider.AddHandler(PointerReleasedEvent, OnSeekPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         SeekSlider.AddHandler(PointerCaptureLostEvent, OnSeekPointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
 
+        FullscreenSeekSlider.AddHandler(PointerPressedEvent, OnSeekPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenSeekSlider.AddHandler(PointerReleasedEvent, OnSeekPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenSeekSlider.AddHandler(PointerCaptureLostEvent, OnSeekPointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
+
+        PropertyChanged += OnWindowPropertyChanged;
         DataContextChanged += OnDataContextChanged;
         Opened += OnWindowOpened;
         Closed += OnWindowClosed;
@@ -112,6 +118,57 @@ public partial class MainWindow : Window
                 DiscoverySearchBox.SelectAll();
             }, DispatcherPriority.Input);
         }
+        if (e.PropertyName == nameof(MainWindowViewModel.ShowVideoLarge))
+        {
+            SyncVideoFullscreen(_viewModel?.ShowVideoLarge == true);
+        }
+    }
+
+    // keeps window fullscreen state aligned with the video fullscreen toggle
+    private void SyncVideoFullscreen(bool fullscreen)
+    {
+        if (fullscreen)
+        {
+            _preFullscreenWindowState = WindowState == WindowState.FullScreen
+                ? WindowState.Normal
+                : WindowState;
+            WindowState = WindowState.FullScreen;
+        }
+        else if (WindowState == WindowState.FullScreen)
+        {
+            WindowState = _preFullscreenWindowState;
+        }
+    }
+
+    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == WindowStateProperty &&
+            e.OldValue is WindowState.FullScreen &&
+            e.NewValue is not WindowState.FullScreen &&
+            _viewModel?.ShowVideoLarge == true)
+        {
+            _viewModel.ShowVideoLarge = false;
+        }
+    }
+
+    private void OnVideoDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (_viewModel is null || !_viewModel.Player.HasVideo || e.Source is not Visual source)
+        {
+            return;
+        }
+
+        // ignore double-clicks originating on interactive overlay controls
+        if (source.FindAncestorOfType<Button>(includeSelf: true) is not null ||
+            source.FindAncestorOfType<Slider>(includeSelf: true) is not null ||
+            source.FindAncestorOfType<ComboBox>(includeSelf: true) is not null ||
+            source.FindAncestorOfType<Thumb>(includeSelf: true) is not null)
+        {
+            return;
+        }
+
+        _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+        e.Handled = true;
     }
 
     private void OnWindowSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -725,6 +782,15 @@ public partial class MainWindow : Window
             case Key.M:
                 _viewModel.Player.ToggleMuteCommand.Execute(null);
                 e.Handled = true;
+                return;
+
+            case Key.F:
+                if (_viewModel.Player.HasVideo)
+                {
+                    _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+                    e.Handled = true;
+                }
+
                 return;
 
             case Key.OemQuestion:

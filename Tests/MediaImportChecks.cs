@@ -68,6 +68,12 @@ internal static class MediaImportChecks
             "https://open.spotify.com:123/album/" + id, "https://spotify.link/a/b", "http://spotify.link/A12" })
             Check(SpotifyShare.Parse(invalid) == null, "reject malformed Spotify links");
 
+        var validShare = new SpotifyShare(Guid.NewGuid(), album, "Album", "Guest");
+        Check(validShare.IsValid() &&
+            !(validShare with { Title = "Album\nName" }).IsValid() &&
+            !(validShare with { AddedBy = "Guest\0" }).IsValid(),
+            "reject control characters in Spotify share metadata");
+
         var host = new HostedRoom("Owner", "Tests", "");
         var member = Guid.NewGuid();
         host.Join(member, new JoinRequest("Guest", "", null, RoomSession.Protocol));

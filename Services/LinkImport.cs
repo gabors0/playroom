@@ -210,7 +210,6 @@ internal static partial class LinkImport
                 try
                 {
                     if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    process.WaitForExit(1000);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
                 Discard(temp);
@@ -236,7 +235,8 @@ internal static partial class LinkImport
             {
                 if (!process.HasExited)
                 {
-                    process.Kill(entireProcessTree: true);
+                    try { process.Kill(entireProcessTree: true); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
                     await process.WaitForExitAsync();
                 }
             }

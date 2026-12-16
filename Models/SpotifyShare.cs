@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -46,5 +47,6 @@ public sealed record SpotifyShare(Guid Id, string Url, string Title, string Adde
     }
 
     internal bool IsValid() => Id != Guid.Empty && Url != null && Url == Parse(Url) &&
-        Title is { Length: > 0 and <= 180 } && AddedBy is { Length: > 0 and <= 48 };
+        Title is { Length: > 0 and <= 180 } && !Title.Any(char.IsControl) &&
+        AddedBy is { Length: > 0 and <= 48 } && !AddedBy.Any(char.IsControl);
 }

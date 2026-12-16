@@ -9,16 +9,17 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 ## Features (current)
 
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
-- **Join a room** by private IPv4 address, `localhost` or `127.0.0.1` with an optional port. The default is `48392`. A short code also works on the same computer.
+- **Join a room** by local code, LAN address (default port `48392`), internet code, or a `playroom://` invite link.
 - **Internet rooms** use temporary codes. WebRTC and local or LAN guests can listen, chat and share the same queue together.
-- **Queue** accepts dropped files, **Add files** (`Ctrl+O`) and [public links](#share-a-video-or-song). The app reads media tags and displays embedded album covers on the device that has the original.
+- **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with an expand toggle, and **Spotify** and **YouTube** discovery buttons) and **Room / Chat / Settings** tabs on the right.
+- **Queue & metadata** accepts dropped files, **Add files** (`Ctrl+O`), and public links. The app reads media tags and displays embedded album covers on the device that has the original.
 - **Playback** supports music and in-app video with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Each listener controls their own volume and mute.
-- **Room view** shows connected members and live chat. The owner can change roles or remove members. New and manual joins start as Guests.
+- **Room & Chat tabs** show connected members, live chat, and room controls. The owner can change roles or remove members. New and manual joins start as Guests.
 - **Automatic reconnect** restores the latest queue, playback position and previous role after a short interruption. Leave the room to stop retrying.
 - **Synchronized playback** schedules starts and seeks on the host's clock. Late listeners catch up after buffering. Large timing differences trigger a local correction.
 - **Progressive playback** starts while the rest of the track downloads. Seek to request a different part of a file. A thin line under a remote track shows progress until it finishes caching. Hover over the status icon for details.
 - **Local mode** plays files offline. Importing a public link still requires internet access.
-- **Appearance** in the top right lets you choose System, Light or Dark. In **Themes**, search **Characters** by name or series, or browse **Colors**. Uncheck **Show character artwork** to keep a character's colors and hide the portraits.
+- **Appearance** in **Settings** supports **System**, **Light**, **Dark**, and **Black (AMOLED)** themes. Under the **Default** theme (including Black/AMOLED), use the default blue accent, follow the **System** accent color, or pick a **Custom** hex accent color. Open the **Themes** gallery from **Settings → Appearance** to browse **Colors** (Default + 16 color palettes) or **Characters** (48 optional character palettes); when a character theme is selected and **Show character artwork** is enabled, the portrait renders subtly in the background of the main window.
 - **Settings** save your appearance, display name, local mode and optional signaling service address on your device.
 
 ## Getting started
@@ -48,7 +49,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Only share media you have permission to share.
 2. Choose a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other listeners receive media through the room and need no extra tools.
-3. The owner or an Admin can double-click the item to play it for everyone. Use the button in the video to expand it and `Esc` to restore the queue. In a narrow window, open **Queue** to see the video.
+3. The owner or an Admin can double-click the item to play it for everyone. Use the expand toggle in the video player to expand it and `Esc` to restore the queue.
 
 **Search** accepts a song and artist and shows up to six YouTube results. Check the title, channel and duration or use **Preview** to open a result on YouTube. Select **Add to queue** on the version you want. Only the search text goes into the YouTube search. Results stay on your device until you add one.
 
@@ -66,28 +67,28 @@ Each listener chooses **Open Spotify** to play in Spotify. Albums and playlists 
 
 ### Invitations
 
-The host can **Copy invite link**. In the other app, choose **Join an existing room** and paste the link, or drop it on the home screen. Check the destination and select **Join room**. The link uses the active internet code when available, otherwise the LAN address or same-computer code. It omits passwords and the signaling service. These `playroom://` links are handled inside the app.
+The host can **Copy invite link**. In the other app, paste the link under **Join a room** (or drop it on the window), check the destination, and join. The link uses the active internet code when available, otherwise the LAN address or same-computer code. It omits passwords and the signaling service. These `playroom://` links are handled inside the app.
 
 ### Listen on two computers
 
 1. Use the same Phase 9 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
-2. On the host, choose your private IPv4 address under **Local access**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
-3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, choose **Join an existing room**, enter the address and password, then select **Join room**. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
+2. On the host, choose your private IPv4 address under **Create a room**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
+3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password under **Join a room**, then join. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
 4. Add an audio file with **Ctrl+O** and start playback. Right-click a track to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
 
 The host listens on the selected address only. Supported LAN ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`. If joining fails, check the selected interface and port, whether the network allows devices to communicate, and the host's private-network firewall settings. No port forwarding is needed.
 
 ### Listen on one computer
 
-Open two copies of playroom. Leave **Local access** set to **This computer only** and create a room. In the second copy, choose **Join an existing room** and enter the short code or `127.0.0.1:48392`. Enter the password if required and select **Join room**. Loopback messages are unencrypted. Use a room-specific password on a trusted computer.
+Open two copies of playroom. Leave **Host on** set to **This computer only** and create a room. In the second copy, enter the short code or `127.0.0.1:48392` under **Join a room** (plus the password if required) and join. Loopback messages are unencrypted. Use a room-specific password on a trusted computer.
 
 Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a connection drops, the client retries for up to 25 seconds using a one-use, in-memory return ticket. On LAN it also checks the same host certificate. Leaving as host closes the room. A new room at the same address needs a fresh join.
 
 ### Listen over the internet
 
 1. Use a trusted [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development) for a same-computer test. Under **Settings → Internet codes**, save the same service address on both copies of playroom. Clearing it disables new internet invites.
-2. The host can leave **Local access** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create internet code**. Share this temporary code privately. Local room codes have a separate purpose.
-3. The guest chooses **Join an existing room**, checks **Use an internet code**, enters the code and optional password, then selects **Join room**. Pasting an internet invite selects that option automatically. The room status shows **WebRTC** after admission.
+2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create internet code**. Share this temporary code privately. Local room codes have a separate purpose.
+3. The guest enters the internet code and optional password under **Join a room** (or pastes a `playroom://` internet invite link), then joins. The room status shows **WebRTC** after admission.
 4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.
 
 Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.

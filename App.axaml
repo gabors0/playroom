@@ -34,6 +34,9 @@
   
     <Application.Styles>
         <semi:SemiTheme Locale="en-US" />
+        <Style Selector="ToolTip">
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
         <Style Selector="Label.muted">
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
         </Style>

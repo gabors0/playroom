@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -35,6 +36,10 @@ public partial class MainWindow : Window
         InitializeStudio();
 
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel);
+
+        SeekBarContainer.AddHandler(PointerWheelChangedEvent, OnSeekPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
+        VolumeBarContainer.AddHandler(PointerWheelChangedEvent, OnVolumePointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         SeekSlider.AddHandler(PointerPressedEvent, OnSeekPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         SeekSlider.AddHandler(PointerReleasedEvent, OnSeekPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -334,6 +339,9 @@ public partial class MainWindow : Window
 
     private void OnSeekPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
+        // dismiss any open hover label so it cannot linger over the slider while scrolling
+        ToolTip.SetIsOpen(SeekSlider, false);
+
         if (_viewModel is null || !_viewModel.CanSeek || e.Delta.Y == 0)
         {
             return;
@@ -345,6 +353,9 @@ public partial class MainWindow : Window
 
     private void OnVolumePointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
+        // dismiss any open hover label so it cannot linger over the slider while scrolling
+        ToolTip.SetIsOpen(VolumeSlider, false);
+
         if (_viewModel is null || e.Delta.Y == 0)
         {
             return;
@@ -596,8 +607,21 @@ public partial class MainWindow : Window
                 return;
         }
 
-        if (_viewModel.DiscoverOpen) return;
         var isTextInput = IsTextInputFocused();
+
+        // space always toggles playback outside text inputs, never clicking focused controls
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !isTextInput)
+        {
+            if (_viewModel.CanControlPlayback)
+            {
+                _viewModel.Player.PlayPauseCommand.Execute(null);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (_viewModel.DiscoverOpen) return;
         var primaryMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var hasPrimaryMod = (e.KeyModifiers & primaryMod) == primaryMod;
         var hasAlt = (e.KeyModifiers & KeyModifiers.Alt) != 0;
@@ -731,7 +755,6 @@ public partial class MainWindow : Window
 
         switch (e.Key)
         {
-            case Key.Space when !IsSpaceConsumedByFocusedControl():
             case Key.K:
                 if (_viewModel.CanControlPlayback)
                 {
@@ -802,6 +825,20 @@ public partial class MainWindow : Window
                 }
 
                 return;
+        }
+    }
+
+    // prevent focused buttons or toggles from synthesizing a click on space release
+    private void OnWindowKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
+        {
+            e.Handled = true;
         }
     }
 
@@ -896,8 +933,16 @@ public partial class MainWindow : Window
     private bool IsTextInputFocused()
     {
         var focused = FocusManager?.GetFocusedElement();
-        return focused is TextBox ||
-               (focused is Visual visual && visual.FindAncestorOfType<TextBox>() is not null);
+
+        if (focused is TextBox or TextPresenter or AutoCompleteBox or NumericUpDown)
+        {
+            return true;
+        }
+
+        return focused is Visual visual &&
+               (visual.FindAncestorOfType<TextBox>() is not null ||
+                visual.FindAncestorOfType<AutoCompleteBox>() is not null ||
+                visual.FindAncestorOfType<NumericUpDown>() is not null);
     }
 
     private bool IsChatInputFocused()
@@ -911,13 +956,6 @@ public partial class MainWindow : Window
 
         return focused is Visual visual &&
                visual.FindAncestorOfType<TextBox>() is { Name: "ChatInputBox" };
-    }
-
-    private bool IsSpaceConsumedByFocusedControl()
-    {
-        var focused = FocusManager?.GetFocusedElement();
-
-        return focused is Button or ComboBox or ComboBoxItem or TabItem or MenuItem;
     }
 
     private bool IsArrowConsumedByFocusedControl()

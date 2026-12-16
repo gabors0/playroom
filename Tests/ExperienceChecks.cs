@@ -1,7 +1,11 @@
-using CommunityToolkit.Mvvm.Input;
-using Avalonia.Headless;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using CommunityToolkit.Mvvm.Input;
 using playroom.Views;
 using playroom.Models;
 using playroom.Services;
@@ -74,12 +78,13 @@ internal static class ExperienceChecks
             "UseDefaultThemeCommand restores Default preset and clears Doki theme");
         restored.ThemePreference = ThemePreference.System;
         await CheckVideoFullscreenAsync(directory);
+        await CheckControlsAsync(directory);
     }
 
     private static async Task CheckVideoFullscreenAsync(DirectoryInfo directory)
     {
         var settings = new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen.json"));
-        using var vm = new MainWindowViewModel(() => { }, new StubVideoPlayer(), settings);
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
         var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
         window.Show();
         try
@@ -138,45 +143,280 @@ internal static class ExperienceChecks
         }
     }
 
-    private sealed class StubVideoPlayer : IMediaPlayer
+    private static async Task CheckControlsAsync(DirectoryInfo directory)
     {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "controls.json"));
+        var wavPath = CreateTestWav(directory, "controls-check.wav", seconds: 30);
+        var player = new FakeMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm };
+        window.Show();
+        window.UpdateLayout();
+        try
+        {
+            // inspect playback sliders and verify tooltip placement and Semi.Avalonia template descendants
+            var seekSlider = window.FindControl<Slider>("SeekSlider")!;
+            var volumeSlider = window.FindControl<Slider>("VolumeSlider")!;
+            Check(ToolTip.GetPlacement(seekSlider) == PlacementMode.Top && ToolTip.GetVerticalOffset(seekSlider) < 0,
+                "seek slider tooltip opens above the bottom bar");
+            Check(ToolTip.GetPlacement(volumeSlider) == PlacementMode.Top && ToolTip.GetVerticalOffset(volumeSlider) < 0,
+                "volume slider tooltip opens above the bottom bar");
+
+            // check Semi.Avalonia Slider visual tree for any internal ToolTip attached to Thumb/Track descendants
+            foreach (var slider in new[] { seekSlider, volumeSlider })
+            {
+                var descendants = slider.GetVisualDescendants().OfType<Control>().ToList();
+                Check(descendants.OfType<Thumb>().Any(), $"{slider.Name} template instantiated Thumb");
+                foreach (var descendant in descendants)
+                {
+                    var tip = ToolTip.GetTip(descendant);
+                    if (tip is not null)
+                    {
+                        Check(ToolTip.GetPlacement(descendant) == PlacementMode.Top &&
+                              ToolTip.GetVerticalOffset(descendant) < 0,
+                            $"internal slider descendant {descendant.GetType().Name} tooltip is placed above slider");
+                    }
+                }
+            }
+
+            // verify playback bar buttons also place tooltips above the bar
+            var transportButtons = window.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.IsEffectivelyVisible && ToolTip.GetTip(b) is string tip &&
+                            (tip.StartsWith("Previous", StringComparison.Ordinal) ||
+                             tip.StartsWith("Play / Pause", StringComparison.Ordinal) ||
+                             tip.StartsWith("Next", StringComparison.Ordinal) ||
+                             tip.Contains("Mute", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            Check(transportButtons.Count == 4 &&
+                  transportButtons.All(b => ToolTip.GetPlacement(b) == PlacementMode.Top && ToolTip.GetVerticalOffset(b) < 0),
+                "playback bar buttons place tooltips above the bottom bar");
+
+            // test wheel scrolling on sliders even when tooltips are open
+            vm.IsLocalMode = true;
+            await vm.AddLocalFilesAsync([wavPath]);
+            vm.Player.PlayPauseCommand.Execute(null);
+            Check(vm.Player.IsPlaying && vm.CanSeek, "local track loaded and playing for control checks");
+
+            var positionBefore = vm.Player.Position;
+            ToolTip.SetIsOpen(seekSlider, true);
+            RaiseWheel(seekSlider, deltaY: 1);
+            Check(!ToolTip.GetIsOpen(seekSlider), "scrolling seek slider dismisses its open tooltip");
+            Check(Math.Abs((vm.Player.Position - positionBefore) - 5) < 0.01,
+                $"seek slider wheel tick advances position once by 5s (was {positionBefore}, now {vm.Player.Position})");
+
+            var volumeBefore = vm.Player.Volume;
+            ToolTip.SetIsOpen(volumeSlider, true);
+            RaiseWheel(volumeSlider, deltaY: 1);
+            Check(!ToolTip.GetIsOpen(volumeSlider), "scrolling volume slider dismisses its open tooltip");
+            Check(Math.Abs((vm.Player.Volume - volumeBefore) - 5) < 0.01,
+                $"volume slider wheel tick adjusts volume once by 5 (was {volumeBefore}, now {vm.Player.Volume})");
+
+            // test Space key when Button, ComboBox, TabItem are focused: always toggles Play/Pause and never clicks button
+            var buttonClicked = false;
+            var testButton = new Button { Content = "Focus target" };
+            testButton.Click += (_, _) => buttonClicked = true;
+            var testCombo = new ComboBox { ItemsSource = new[] { "A", "B" } };
+            var testTab = new TabItem { Header = "TestTab" };
+            var testTextBox = new TextBox { Text = "hello" };
+            var hostPanel = new StackPanel { Children = { testButton, testCombo, new TabControl { Items = { testTab } }, testTextBox } };
+            var rootPanel = (Panel)window.Content!;
+            rootPanel.Children.Add(hostPanel);
+            window.UpdateLayout();
+
+            testButton.Focus();
+            var playingBefore = vm.Player.IsPlaying;
+            var (btnDown, btnUp) = RaiseSpace(testButton);
+            Check(btnDown.Handled && btnUp.Handled, "Space key down and up are handled on focused Button");
+            Check(vm.Player.IsPlaying != playingBefore && !buttonClicked,
+                "Space toggles Play/Pause and does not click focused Button");
+
+            testCombo.Focus();
+            playingBefore = vm.Player.IsPlaying;
+            var (comboDown, comboUp) = RaiseSpace(testCombo);
+            Check(comboDown.Handled && comboUp.Handled && vm.Player.IsPlaying != playingBefore,
+                "Space toggles Play/Pause on focused ComboBox");
+
+            testTab.Focus();
+            playingBefore = vm.Player.IsPlaying;
+            var (tabDown, tabUp) = RaiseSpace(testTab);
+            Check(tabDown.Handled && tabUp.Handled && vm.Player.IsPlaying != playingBefore,
+                "Space toggles Play/Pause on focused TabItem");
+
+            // test Space key when DiscoverOpen is true: toggles Play/Pause on Button, does not intercept on TextBox
+            vm.DiscoverOpen = true;
+            testButton.Focus();
+            playingBefore = vm.Player.IsPlaying;
+            var (discBtnDown, discBtnUp) = RaiseSpace(testButton);
+            Check(discBtnDown.Handled && discBtnUp.Handled && vm.Player.IsPlaying != playingBefore && !buttonClicked,
+                "Space toggles Play/Pause over Discovery modal when Button is focused");
+
+            testTextBox.Focus();
+            playingBefore = vm.Player.IsPlaying;
+            var discTextDown = new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Space,
+                KeyModifiers = KeyModifiers.None,
+                Source = testTextBox,
+            };
+            testTextBox.RaiseEvent(discTextDown);
+            Check(!discTextDown.Handled && vm.Player.IsPlaying == playingBefore,
+                "Space is not intercepted for Play/Pause when TextBox is focused in Discovery modal");
+            vm.DiscoverOpen = false;
+
+            // test Space key when TextBox is focused normally: does not mark handled for Play/Pause
+            testTextBox.Focus();
+            playingBefore = vm.Player.IsPlaying;
+            var textDown = new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Space,
+                KeyModifiers = KeyModifiers.None,
+                Source = testTextBox,
+            };
+            testTextBox.RaiseEvent(textDown);
+            Check(!textDown.Handled && vm.Player.IsPlaying == playingBefore,
+                "Space is not intercepted for Play/Pause when TextBox is focused");
+
+            // test Space key when playback cannot be controlled still blocks Button activation
+            vm.IsLocalMode = false;
+            Check(!vm.CanControlPlayback, "playback disabled outside room");
+            testButton.Focus();
+            var (blockedDown, blockedUp) = RaiseSpace(testButton);
+            Check(blockedDown.Handled && blockedUp.Handled && !buttonClicked,
+                "Space still prevents focused Button click when playback control is unavailable");
+
+            Console.WriteLine("PASS: slider scroll tooltips and Space playback shortcut");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static (KeyEventArgs Down, KeyEventArgs Up) RaiseSpace(InputElement target)
+    {
+        var down = new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = Key.Space,
+            KeyModifiers = KeyModifiers.None,
+            Source = target,
+        };
+        target.RaiseEvent(down);
+
+        var up = new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyUpEvent,
+            Key = Key.Space,
+            KeyModifiers = KeyModifiers.None,
+            Source = target,
+        };
+        target.RaiseEvent(up);
+
+        return (down, up);
+    }
+
+    private static void RaiseWheel(Control target, double deltaY)
+    {
+        var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true);
+        var args = new PointerWheelEventArgs(
+            target,
+            pointer,
+            target,
+            new Point(4, 4),
+            0,
+            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.Other),
+            KeyModifiers.None,
+            new Vector(0, deltaY));
+        target.RaiseEvent(args);
+    }
+
+    private static string CreateTestWav(DirectoryInfo directory, string name, int seconds)
+    {
+        var path = Path.Combine(directory.FullName, name);
+        const int sampleRate = 8000;
+        var dataSize = sampleRate * 2 * seconds;
+        using var stream = File.Create(path);
+        using var writer = new BinaryWriter(stream);
+        writer.Write("RIFF"u8);
+        writer.Write(36 + dataSize);
+        writer.Write("WAVEfmt "u8);
+        writer.Write(16);
+        writer.Write((short)1);
+        writer.Write((short)1);
+        writer.Write(sampleRate);
+        writer.Write(sampleRate * 2);
+        writer.Write((short)2);
+        writer.Write((short)16);
+        writer.Write("data"u8);
+        writer.Write(dataSize);
+        writer.Write(new byte[dataSize]);
+        return path;
+    }
+
+    /// <summary>Synchronous in-memory media player for deterministic headless UI control checks.</summary>
+    private sealed class FakeMediaPlayer : IMediaPlayer
+    {
+        private bool _isPlaying;
+        private TimeSpan _position;
+        private TimeSpan _duration = TimeSpan.FromSeconds(30);
+
         public bool IsAvailable => true;
         public string? UnavailableReason => null;
-        public bool IsPlaying { get; private set; }
-        public TimeSpan Position => TimeSpan.Zero;
-        public TimeSpan Duration => TimeSpan.FromSeconds(60);
-        public event Action<TimeSpan>? PositionChanged { add { } remove { } }
-        public event Action<TimeSpan>? DurationChanged { add { } remove { } }
+        public bool IsPlaying => _isPlaying;
+        public TimeSpan Position => _position;
+        public TimeSpan Duration => _duration;
+
+        public event Action<TimeSpan>? PositionChanged;
+        public event Action<TimeSpan>? DurationChanged;
         public event Action<bool>? PlaybackStateChanged;
-        public event Action? MediaEnded { add { } remove { } }
-        public event Action<string>? PlaybackError { add { } remove { } }
+        public event Action? MediaEnded
+        {
+            add { }
+            remove { }
+        }
+        public event Action<string>? PlaybackError
+        {
+            add { }
+            remove { }
+        }
 
         public bool Play(MediaSource source, TimeSpan? startPosition = null)
         {
-            IsPlaying = true;
+            _duration = TimeSpan.FromSeconds(30);
+            _position = startPosition ?? TimeSpan.Zero;
+            _isPlaying = true;
+            DurationChanged?.Invoke(_duration);
+            PositionChanged?.Invoke(_position);
             PlaybackStateChanged?.Invoke(true);
             return true;
         }
 
         public void Pause()
         {
-            IsPlaying = false;
+            _isPlaying = false;
             PlaybackStateChanged?.Invoke(false);
         }
 
         public void Resume()
         {
-            IsPlaying = true;
+            _isPlaying = true;
             PlaybackStateChanged?.Invoke(true);
         }
 
         public void Stop()
         {
-            IsPlaying = false;
+            _isPlaying = false;
+            _position = TimeSpan.Zero;
             PlaybackStateChanged?.Invoke(false);
         }
 
-        public void Seek(TimeSpan position) { }
+        public void Seek(TimeSpan position)
+        {
+            _position = position;
+            PositionChanged?.Invoke(_position);
+        }
         public void SetVolume(int volume) { }
         public void SetMute(bool isMuted) { }
         public void Dispose() { }

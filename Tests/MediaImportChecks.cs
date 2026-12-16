@@ -1,5 +1,6 @@
 using playroom.Models;
 using playroom.Services;
+using playroom.ViewModels;
 using static playroom.Tests.Program;
 
 namespace playroom.Tests;
@@ -10,11 +11,93 @@ internal static class MediaImportChecks
     public static void Run()
     {
         CheckLinks();
+        CheckDownloadArguments();
+        CheckDiscoveryFormatting();
+        CheckSmartQueueBar();
         CheckToolInstall();
         CheckSpotify();
         CheckVideoChanges();
         CheckSources();
         CheckCacheTrim();
+        CheckCacheStorage();
+    }
+
+    private static void CheckDownloadArguments()
+    {
+        var youtube = MediaLink.Parse("https://youtu.be/aqz-KE_bpKQ");
+        var videoArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+        var audioArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: true, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+        var soundcloud = MediaLink.Parse("https://soundcloud.com/artist/song-1");
+        var scArgs = LinkImport.BuildDownloadArguments(soundcloud, 1080, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+
+        Check(videoArgs.Contains("--merge-output-format") &&
+              videoArgs.Contains("bv*[filesize<?950M]+ba/b[filesize<?1G]") &&
+              videoArgs.Any(a => a.StartsWith("res:720,", StringComparison.Ordinal)),
+            "video mode includes merge-output-format, video+audio format selector, and resolution sort");
+        Check(!audioArgs.Contains("--merge-output-format") &&
+              audioArgs.Contains("ba[filesize<?1G]/ba") &&
+              audioArgs.Contains("proto:https,acodec:aac,ext:m4a:opus:webm,abr") &&
+              !audioArgs.Any(a => a.StartsWith("res:", StringComparison.Ordinal)),
+            "audio-only mode omits video merge and selects audio-only stream");
+        Check(!scArgs.Contains("--merge-output-format") &&
+              scArgs.Contains("ba[filesize<?1G]/b[filesize<?1G]"),
+            "SoundCloud always uses audio-only arguments");
+    }
+
+    private static void CheckDiscoveryFormatting()
+    {
+        Check(LinkImport.FormatDuration(0) == "" &&
+              LinkImport.FormatDuration(-5) == "" &&
+              LinkImport.FormatDuration(65) == "1:05" &&
+              LinkImport.FormatDuration(3661) == "1:01:01",
+            "duration formatting handles zero, minutes, and hours");
+        Check(LinkImport.FormatViews(0) == "" &&
+              LinkImport.FormatViews(920) == "920 views" &&
+              LinkImport.FormatViews(84_000) == "84K views" &&
+              LinkImport.FormatViews(1_250_000) == "1.3M views" &&
+              LinkImport.FormatViews(2_500_000_000) == "2.5B views",
+            "view count formatting scales cleanly");
+        var subtitle = LinkImport.BuildMatchSubtitle("Blender", "1.2M views", "10:34");
+        Check(subtitle == "Blender  ·  1.2M views  ·  10:34" &&
+              LinkImport.BuildMatchSubtitle("Blender", "", "10:34") == "Blender  ·  10:34",
+            "match subtitle omits empty parts");
+        var match = new VideoMatch("https://www.youtube.com/watch?v=aqz-KE_bpKQ", "Big Buck Bunny", subtitle,
+            "Blender", "10:34", "1.2M views", "https://i.ytimg.com/vi/aqz-KE_bpKQ/mqdefault.jpg");
+        using var row = new VideoMatchViewModel(match);
+        Check(row.HasDuration && row.HasViews && row.MetaLine == "Blender  ·  1.2M views" && !row.IsAdding && !row.IsAdded,
+            "VideoMatchViewModel exposes duration, views, and meta line");
+    }
+
+    private static void CheckSmartQueueBar()
+    {
+        var temp = Directory.CreateTempSubdirectory("playroom-discovery-");
+        try
+        {
+            var settings = new JsonSettingsService(Path.Combine(temp.FullName, "settings.json"));
+            using var vm = new MainWindowViewModel(() => { }, null, settings);
+            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
+                "empty link draft is not a search query");
+
+            vm.LinkDraft = "daft punk instant crush";
+            Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
+                  !vm.ShowImportFormat,
+                "plain text in queue bar switches to Search mode");
+
+            vm.LinkDraft = "https://youtu.be/aqz-KE_bpKQ";
+            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
+                "YouTube URL in queue bar enables media options");
+            vm.ImportFormat = "720p";
+            Check(!vm.AudioOnly && vm.VideoQuality == "720p", "picking a resolution selects video");
+            vm.ImportFormat = "Audio only";
+            Check(vm.AudioOnly && vm.VideoQuality == "720p" && (vm.NeedsTool ? vm.ImportLabel == "Set up links" : vm.ImportLabel == "Add audio"),
+                "Audio only keeps the preferred resolution and updates import label");
+
+            vm.LinkDraft = "https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy";
+            Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
+                  !vm.ShowImportFormat,
+                "Spotify song link in queue bar switches to Search mode");
+        }
+        finally { temp.Delete(recursive: true); }
     }
 
     private static void CheckToolInstall()
@@ -53,39 +136,30 @@ internal static class MediaImportChecks
     private static void CheckSpotify()
     {
         const string id = "4aawyAB9vmqN3uQ7FjRGTy";
-        const string album = "https://open.spotify.com/album/" + id;
-        foreach (var kind in new[] { "album", "track", "playlist", "artist", "show", "episode", "audiobook", "chapter" })
+        foreach (var link in new[] { $"spotify:track:{id}", $"https://open.spotify.com/track/{id}",
+            $"https://open.spotify.com/intl-nl/track/{id}?si=share#fragment" })
+            Check(SpotifyTrack.IsSpotifyLink(link) && SpotifyTrack.ParseId(link) == id, $"Spotify song link: {link}");
+
+        foreach (var link in new[] { $"spotify:album:{id}", $"https://open.spotify.com/playlist/{id}",
+            "https://open.spotify.com/socialsession/AbcDe123", "https://spotify.link/AbcDe123", "spotify:track:abc" })
         {
-            var canonical = $"https://open.spotify.com/{kind}/{id}";
-            Check(SpotifyShare.Parse($"spotify:{kind}:{id}") == canonical &&
-                SpotifyShare.Parse($"https://open.spotify.com/intl-nl/{kind}/{id}?si=share#fragment") == canonical,
-                $"Spotify {kind} URI and link");
+            Check(SpotifyTrack.IsSpotifyLink(link), $"recognize unsupported Spotify link: {link}");
+            try { SpotifyTrack.ParseId(link); }
+            catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException($"Accepted an unsupported Spotify link: {link}");
         }
-        Check(SpotifyShare.Parse("https://spotify.link/AbcDe123?si=share") == "https://spotify.link/AbcDe123" &&
-            SpotifyShare.Parse("https://open.spotify.com/socialsession/AbcDe123") != null, "Spotify Jam invite");
-        foreach (var invalid in new[] { "spotify:track:abc", "https://open.spotify.com/test/" + id,
-            "https://open.spotify.com.example.com/album/" + id, "https://other@open.spotify.com/album/" + id,
-            "https://open.spotify.com:123/album/" + id, "https://spotify.link/a/b", "http://spotify.link/A12" })
-            Check(SpotifyShare.Parse(invalid) == null, "reject malformed Spotify links");
+        foreach (var text in new[] { "", "spotify: a history", "daft punk", "https://open.spotify.com.example.com/track/" + id })
+            Check(!SpotifyTrack.IsSpotifyLink(text), $"not a Spotify link: '{text}'");
 
-        var validShare = new SpotifyShare(Guid.NewGuid(), album, "Album", "Guest");
-        Check(validShare.IsValid() &&
-            !(validShare with { Title = "Album\nName" }).IsValid() &&
-            !(validShare with { AddedBy = "Guest\0" }).IsValid(),
-            "reject control characters in Spotify share metadata");
-
-        var host = new HostedRoom("Owner", "Tests", "");
-        var member = Guid.NewGuid();
-        host.Join(member, new JoinRequest("Guest", "", null, RoomSession.Protocol));
-        var share = new RoomCommand(RoomAction.ShareSpotify, Text: album, DisplayTitle: "Album");
-        Check(host.Apply(member, share, _ => false).Error != null, "guest cannot publish Spotify links");
-        host.Apply(host.OwnerId, new(RoomAction.SetRole, member, Role: RoomRole.Member), _ => false);
-        var item = host.Apply(member, share, _ => false).Spotify!.Single();
-        Check(host.Snapshot(member).Spotify is [{ AddedBy: "Guest", Url: album }] &&
-            host.Apply(member, share, _ => false).Error != null, "Spotify shared once, also in join snapshot");
-        var remove = new RoomCommand(RoomAction.RemoveSpotify, item.Id);
-        Check(host.Apply(member, remove, _ => false).Error != null &&
-            host.Apply(host.OwnerId, remove, _ => false).Spotify is [], "only queue editors can remove Spotify links");
+        static string Page(string entity) =>
+            "<html><script id=\"__NEXT_DATA__\" type=\"application/json\">{\"props\":{\"pageProps\":{\"state\":{\"data\":{\"entity\":" +
+            entity + "}}}}}</script></html>";
+        Check(SpotifyTrack.ParseQuery(Page("""{"name":"Get Lucky","artists":[{"name":"Daft Punk"},{"name":"Pharrell Williams"}]}""")) ==
+            "Daft Punk Pharrell Williams Get Lucky", "Spotify search includes every artist");
+        foreach (var page in new[] { "", "<html></html>", Page("null"), Page("""{"name":"Home"}"""),
+            Page("""{"name":"Home","artists":[]}"""), Page("""{"name":4,"artists":[7]}"""), Page("{"),
+            """<script id="__NEXT_DATA__">{"props":{"pageProps":{"status":404}}}</script>""" })
+            Check(SpotifyTrack.ParseQuery(page) == null, "unreadable Spotify page gives no search");
     }
 
     private static void CheckVideoChanges()
@@ -192,5 +266,92 @@ internal static class MediaImportChecks
               cache.Read(pinned, 0)?.SequenceEqual(first) == true, "stopping releases the playing track but keeps the pin");
         cache.Remove(pinned.FileId);
         Check(cache.OccupiedBytes == 0 && cache.FilePath == null, "removing the final pin closes the cache");
+    }
+
+    private static void CheckCacheStorage()
+    {
+        var cacheRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.Cache));
+        var downloadsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.Downloads));
+        Check(downloadsRoot.StartsWith(cacheRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+              Path.GetFileName(downloadsRoot) == "downloads",
+            "AppPaths.Downloads is a subdirectory of AppPaths.Cache");
+
+        var root = Directory.CreateTempSubdirectory("playroom-cache-checks-");
+        try
+        {
+            var cacheDir = Path.Combine(root.FullName, "cache");
+            var downloadsDir = Path.Combine(cacheDir, "downloads");
+            var legacyDir = Path.Combine(root.FullName, "legacy-temp");
+            Directory.CreateDirectory(cacheDir);
+            Directory.CreateDirectory(downloadsDir);
+            Directory.CreateDirectory(legacyDir);
+
+            // missing directories return zero usage without throwing
+            var empty = CacheStorage.GetUsage(Path.Combine(root.FullName, "missing-c"),
+                Path.Combine(root.FullName, "missing-d"), activeChunkBytes: 0);
+            Check(empty.TotalBytes == 0 && empty.DownloadItemCount == 0, "missing directories report zero usage");
+
+            // active + stale .chunks files
+            var activeChunks = Path.Combine(cacheDir, "active.chunks");
+            var staleChunks = Path.Combine(cacheDir, "stale.chunks");
+            File.WriteAllBytes(activeChunks, new byte[1024]);
+            File.WriteAllBytes(staleChunks, new byte[2048]);
+
+            // active + orphaned downloads inside downloadsDir
+            var activeDownloadDir = Directory.CreateDirectory(Path.Combine(downloadsDir, "playroom-link-active"));
+            var activeDownloadFile = Path.Combine(activeDownloadDir.FullName, "media.mp4");
+            File.WriteAllBytes(activeDownloadFile, new byte[4096]);
+
+            var orphanDownloadDir = Directory.CreateDirectory(Path.Combine(downloadsDir, "playroom-link-orphan"));
+            File.WriteAllBytes(Path.Combine(orphanDownloadDir.FullName, "media.mp4"), new byte[3072]);
+
+            var strayFile = Path.Combine(downloadsDir, "stray.part");
+            File.WriteAllBytes(strayFile, new byte[512]);
+
+            // orphaned + protected legacy temp directories
+            var legacyOrphanDir = Directory.CreateDirectory(Path.Combine(legacyDir, "playroom-link-old"));
+            File.WriteAllBytes(Path.Combine(legacyOrphanDir.FullName, "clip.mkv"), new byte[1536]);
+
+            var legacyProtectedDir = Directory.CreateDirectory(Path.Combine(legacyDir, "playroom-link-keep"));
+            File.WriteAllBytes(Path.Combine(legacyProtectedDir.FullName, "clip.mkv"), new byte[256]);
+
+            // unrelated directory in legacy temp must never be touched
+            var unrelatedTempDir = Directory.CreateDirectory(Path.Combine(legacyDir, "other-app-temp"));
+            File.WriteAllBytes(Path.Combine(unrelatedTempDir.FullName, "data.bin"), new byte[128]);
+
+            var usage = CacheStorage.GetUsage(cacheDir, downloadsDir, activeChunkBytes: 1024, activeChunkPath: activeChunks);
+            Check(usage.ActiveChunkBytes == 1024 &&
+                  usage.StaleCacheBytes == 2048 &&
+                  usage.DownloadsBytes == 4096 + 3072 + 512 &&
+                  usage.DownloadItemCount == 3 &&
+                  usage.TotalBytes == 1024 + 2048 + 4096 + 3072 + 512,
+                "GetUsage accurately sums active chunks, stale chunks and downloads without double-counting");
+
+            var protectedPaths = new HashSet<string>
+            {
+                activeChunks,
+                activeDownloadFile,
+                legacyProtectedDir.FullName
+            };
+            var result = CacheStorage.ClearUnused(cacheDir, downloadsDir, protectedPaths, legacyDir);
+            Check(result.BytesFreed == 2048 + 3072 + 512 + 1536 &&
+                  result.ItemsRemoved == 4 &&
+                  result.SkippedLocked == 0,
+                "ClearUnused frees orphaned cache, downloads and legacy temp folders");
+
+            Check(File.Exists(activeChunks) && !File.Exists(staleChunks),
+                "ClearUnused keeps active .chunks and deletes stale .chunks");
+            Check(Directory.Exists(activeDownloadDir.FullName) && File.Exists(activeDownloadFile) &&
+                  !Directory.Exists(orphanDownloadDir.FullName) && !File.Exists(strayFile),
+                "ClearUnused preserves protected download folders and deletes orphaned downloads");
+            Check(!Directory.Exists(legacyOrphanDir.FullName) &&
+                  Directory.Exists(legacyProtectedDir.FullName) &&
+                  Directory.Exists(unrelatedTempDir.FullName),
+                "ClearUnused cleans only unprotected playroom-link-* folders in legacy temp");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 }

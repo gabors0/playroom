@@ -11,7 +11,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
 - **Join a room** by invite or local code, LAN address (default port `48392`), or a `playroom://` invite link.
 - **Internet rooms** use temporary codes. WebRTC and local or LAN guests can listen, chat and share the same queue together.
-- **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with an expand toggle, and **Spotify** and **YouTube** discovery buttons) and **Room / Chat / Settings** tabs on the right.
+- **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with an expand toggle, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
 - **Queue & metadata** accepts dropped files, **Add files** (`Ctrl+O`), and public links. The app reads media tags and displays embedded album covers on the device that has the original.
 - **Playback** supports music and in-app video with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Each listener controls their own volume and mute.
 - **Room & Chat tabs** show connected members, live chat, and room controls. The owner can change roles or remove members. New and manual joins start as Guests.
@@ -48,10 +48,10 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 ### Share a video or song
 
 1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Only share media you have permission to share.
-2. Choose a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other listeners receive media through the room and need no extra tools.
+2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other listeners receive media through the room and need no extra tools.
 3. The owner or an Admin can double-click the item to play it for everyone. Use the expand toggle in the video player to expand it and `Esc` to restore the queue.
 
-**Search** accepts a song and artist and shows up to six YouTube results. Check the title, channel and duration or use **Preview** to open a result on YouTube. Select **Add to queue** on the version you want. Only the search text goes into the YouTube search. Results stay on your device until you add one.
+To search YouTube, type a song and artist in the same box. It shows up to ten YouTube results. Check the title, channel and duration or use **Preview** to open a result on YouTube. Select **+ Video** or **+ Audio** on the version you want. Only the search text goes into the YouTube search. Results stay on your device until you add one.
 
 **Video quality** defaults to 1080p and offers 360p through 2160p. The app asks for the closest available resolution at or below your preference and can use the smallest available higher format if necessary. The queue shows the actual resolution when provided. FFmpeg combines separate video and audio without re-encoding. To change the current video, hover over its top left, choose a resolution and select **Apply**. The person who imported it needs queue editing permission. The old copy keeps playing while the replacement downloads. Everyone switches at the same queue position and playback time.
 
@@ -59,11 +59,11 @@ The importer accepts one item at a time up to 1 GiB with a ten-minute timeout. C
 
 The importer looks for [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/) and a [supported JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS) in the app's local `tools` directory and on `PATH`. On Windows and Linux x64, **Set up links** downloads missing tools from GitHub releases, including [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1), and checks pinned SHA-256 hashes. It uses Deno if available, otherwise Node, and downloads Deno if neither is installed. Tools live beside `settings.json` in the `tools` subdirectory. Other architectures need a compatible local installation.
 
-### Spotify links and Jam
+### Spotify song links
 
-Paste a Spotify track, album, playlist, artist, podcast, episode, audiobook or Jam link in the queue or **Spotify links** panel. Spotify URIs such as `spotify:track:…` also work. The sender requests a public title through [Spotify oEmbed](https://developer.spotify.com/personal/documentation/embeds/tutorials/using-the-oembed-api) when available. Up to 50 links remain available while the room is open, including to late joiners. An owner or Admin can remove a link. In Local mode the list stays on that device for the session.
+Paste a link to one Spotify song in the queue or search box, and Playroom looks up its title and artist on Spotify's public embed page, then searches YouTube for it. Pick the version you want to add it to the queue. URIs such as `spotify:track:…` also work.
 
-Each listener chooses **Open Spotify** to play in Spotify. Albums and playlists open as collections. For synchronized Spotify playback, start a [Spotify Jam](https://support.spotify.com/us/article/jam/) in Spotify and share the invite. Remote Jam listeners need Premium. Playroom never downloads or rebroadcasts Spotify audio. For a separate version in the Playroom queue, select **Search YouTube**, enter the artist and song yourself and review the matches.
+Playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists, podcasts, Jam invites and shortened `spotify.link` addresses are not supported.
 
 ### Invitations
 
@@ -183,7 +183,7 @@ Services/
   AppPaths.cs                Resolves per-user data and cache paths
   LibVlcMediaPlayer.cs       Cross-platform LibVLCSharp audio and video playback
   LinkImport.cs              Local preparation of public single-item links
-  LinkDiscovery.cs           Spotify link titles and YouTube search results
+  LinkDiscovery.cs           Spotify song lookup and YouTube search results
   VideoFrames.cs             LibVLC frame delivery to the desktop video surface
   NullMediaPlayer.cs         No-op player for the Avalonia designer and tests
 ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)
@@ -191,7 +191,7 @@ ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)
   MainWindowViewModel.Room.cs Session lifecycle and room updates
   MainWindowViewModel.Signaling.cs  Signaling settings, code controls and waiting status
   MainWindowViewModel.Studio.cs     Invites, links, album art and cache controls
-  MainWindowViewModel.Discovery.cs  Spotify shares and YouTube result selection
+  MainWindowViewModel.Discovery.cs  YouTube search and result selection
   StudioPreset.cs            Local theme palettes and accent controls
   RoomViewModel.cs           Room info and members
   QueueTrackViewModel.cs     One queued track and its metadata/source

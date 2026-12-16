@@ -10,7 +10,7 @@ internal sealed record JoinRequest(string Name, string Password, string? Code, i
 internal enum RoomAction
 {
     Chat, Rename, SetRole, Add, Remove, Clear, Play, Pause, Resume, Previous, Next, Seek, Ended, Failed,
-    MoveUp, MoveDown, Kick, ReplaceVideo, ShareSpotify, RemoveSpotify
+    MoveUp, MoveDown, Kick, ReplaceVideo
 }
 
 /// <summary>One request to the host. Target identifies a member or queue entry.</summary>
@@ -68,4 +68,4 @@ internal sealed record Welcome(Guid MemberId, string RoomName, string Code, bool
 /// <summary>The first update is complete. Subsequent updates contain only changed sections.</summary>
 internal sealed record RoomUpdate(Welcome? Welcome = null, RoomMember[]? Members = null,
     RoomTrack[]? Queue = null, Playback? Playback = null, RoomMessage? Message = null, string? Error = null,
-    Guid[]? RejectedFiles = null, SpotifyShare[]? Spotify = null);
+    Guid[]? RejectedFiles = null);

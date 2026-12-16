@@ -138,17 +138,16 @@ public partial class MainWindow
         if (_viewModel != null) _viewModel.DiscoverOpen = false;
     }
 
-    private async void OnOpenSpotify(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: SpotifyShare link } || SpotifyShare.Parse(link.Url) != link.Url) return;
-        await OpenLinkAsync((Button)sender, link.Url);
-    }
-
     private async void OnPreviewMatch(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: VideoMatch match } ||
-            _viewModel?.Matches.Contains(match) != true) return;
-        await OpenLinkAsync((Button)sender, match.Url);
+        var match = sender switch
+        {
+            Button { DataContext: VideoMatch m } => m,
+            Button { DataContext: VideoMatchViewModel vm } => vm.Match,
+            _ => null
+        };
+        if (sender is not Button button || match == null || _viewModel?.Matches.Contains(match) != true) return;
+        await OpenLinkAsync(button, match.Url);
     }
 
     private async System.Threading.Tasks.Task OpenLinkAsync(Button button, string url)

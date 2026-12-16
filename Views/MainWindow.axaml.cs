@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -27,6 +28,7 @@ public partial class MainWindow : Window
 
     private MainWindowViewModel? _viewModel;
     private bool? _isWideLayout;
+    private WindowState _preFullscreenWindowState = WindowState.Normal;
 
     public MainWindow()
     {
@@ -34,11 +36,22 @@ public partial class MainWindow : Window
         InitializeStudio();
 
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel);
+
+        SeekBarContainer.AddHandler(PointerWheelChangedEvent, OnSeekPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
+        VolumeBarContainer.AddHandler(PointerWheelChangedEvent, OnVolumePointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenSeekBarContainer.AddHandler(PointerWheelChangedEvent, OnSeekPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenVolumeBarContainer.AddHandler(PointerWheelChangedEvent, OnVolumePointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         SeekSlider.AddHandler(PointerPressedEvent, OnSeekPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         SeekSlider.AddHandler(PointerReleasedEvent, OnSeekPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         SeekSlider.AddHandler(PointerCaptureLostEvent, OnSeekPointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
 
+        FullscreenSeekSlider.AddHandler(PointerPressedEvent, OnSeekPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenSeekSlider.AddHandler(PointerReleasedEvent, OnSeekPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenSeekSlider.AddHandler(PointerCaptureLostEvent, OnSeekPointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
+
+        PropertyChanged += OnWindowPropertyChanged;
         DataContextChanged += OnDataContextChanged;
         Opened += OnWindowOpened;
         Closed += OnWindowClosed;
@@ -103,6 +116,65 @@ public partial class MainWindow : Window
         {
             ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
         }
+        if (e.PropertyName == nameof(MainWindowViewModel.DiscoverOpen) && _viewModel is { DiscoverOpen: true })
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                DiscoverySearchBox.Focus();
+                DiscoverySearchBox.SelectAll();
+            }, DispatcherPriority.Input);
+        }
+        if (e.PropertyName == nameof(MainWindowViewModel.ShowVideoLarge))
+        {
+            SyncVideoFullscreen(_viewModel?.ShowVideoLarge == true);
+        }
+    }
+
+    // keeps window fullscreen state aligned with the video fullscreen toggle
+    private void SyncVideoFullscreen(bool fullscreen)
+    {
+        if (fullscreen)
+        {
+            _preFullscreenWindowState = WindowState == WindowState.FullScreen
+                ? WindowState.Normal
+                : WindowState;
+            WindowState = WindowState.FullScreen;
+        }
+        else if (WindowState == WindowState.FullScreen)
+        {
+            WindowState = _preFullscreenWindowState;
+        }
+    }
+
+    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == WindowStateProperty &&
+            e.OldValue is WindowState.FullScreen &&
+            e.NewValue is not WindowState.FullScreen &&
+            _viewModel?.ShowVideoLarge == true)
+        {
+            _viewModel.ShowVideoLarge = false;
+        }
+    }
+
+    private void OnVideoDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (_viewModel is null || !_viewModel.Player.HasVideo || e.Source is not Visual source)
+        {
+            return;
+        }
+
+        // ignore double-clicks originating on interactive overlay controls
+        if (source.FindAncestorOfType<Button>(includeSelf: true) is not null ||
+            source.FindAncestorOfType<Slider>(includeSelf: true) is not null ||
+            source.FindAncestorOfType<ComboBox>(includeSelf: true) is not null ||
+            source.FindAncestorOfType<Thumb>(includeSelf: true) is not null)
+        {
+            return;
+        }
+
+        _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+        e.Handled = true;
     }
 
     private void OnWindowSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -268,6 +340,10 @@ public partial class MainWindow : Window
 
     private void OnSeekPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
+        // dismiss any open hover label so it cannot linger over the slider while scrolling
+        ToolTip.SetIsOpen(SeekSlider, false);
+        ToolTip.SetIsOpen(FullscreenSeekSlider, false);
+
         if (_viewModel is null || !_viewModel.CanSeek || e.Delta.Y == 0)
         {
             return;
@@ -279,6 +355,10 @@ public partial class MainWindow : Window
 
     private void OnVolumePointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
+        // dismiss any open hover label so it cannot linger over the slider while scrolling
+        ToolTip.SetIsOpen(VolumeSlider, false);
+        ToolTip.SetIsOpen(FullscreenVolumeSlider, false);
+
         if (_viewModel is null || e.Delta.Y == 0)
         {
             return;
@@ -530,8 +610,21 @@ public partial class MainWindow : Window
                 return;
         }
 
-        if (_viewModel.DiscoverOpen) return;
         var isTextInput = IsTextInputFocused();
+
+        // space always toggles playback outside text inputs, never clicking focused controls
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !isTextInput)
+        {
+            if (_viewModel.CanControlPlayback)
+            {
+                _viewModel.Player.PlayPauseCommand.Execute(null);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (_viewModel.DiscoverOpen) return;
         var primaryMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var hasPrimaryMod = (e.KeyModifiers & primaryMod) == primaryMod;
         var hasAlt = (e.KeyModifiers & KeyModifiers.Alt) != 0;
@@ -665,7 +758,6 @@ public partial class MainWindow : Window
 
         switch (e.Key)
         {
-            case Key.Space when !IsSpaceConsumedByFocusedControl():
             case Key.K:
                 if (_viewModel.CanControlPlayback)
                 {
@@ -718,6 +810,15 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
+            case Key.F:
+                if (_viewModel.Player.HasVideo)
+                {
+                    _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+                    e.Handled = true;
+                }
+
+                return;
+
             case Key.OemQuestion:
                 if (_viewModel.IsUserInRoom && !_viewModel.IsLocalMode)
                 {
@@ -727,6 +828,20 @@ public partial class MainWindow : Window
                 }
 
                 return;
+        }
+    }
+
+    // prevent focused buttons or toggles from synthesizing a click on space release
+    private void OnWindowKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
+        {
+            e.Handled = true;
         }
     }
 
@@ -821,8 +936,16 @@ public partial class MainWindow : Window
     private bool IsTextInputFocused()
     {
         var focused = FocusManager?.GetFocusedElement();
-        return focused is TextBox ||
-               (focused is Visual visual && visual.FindAncestorOfType<TextBox>() is not null);
+
+        if (focused is TextBox or TextPresenter or AutoCompleteBox or NumericUpDown)
+        {
+            return true;
+        }
+
+        return focused is Visual visual &&
+               (visual.FindAncestorOfType<TextBox>() is not null ||
+                visual.FindAncestorOfType<AutoCompleteBox>() is not null ||
+                visual.FindAncestorOfType<NumericUpDown>() is not null);
     }
 
     private bool IsChatInputFocused()
@@ -836,13 +959,6 @@ public partial class MainWindow : Window
 
         return focused is Visual visual &&
                visual.FindAncestorOfType<TextBox>() is { Name: "ChatInputBox" };
-    }
-
-    private bool IsSpaceConsumedByFocusedControl()
-    {
-        var focused = FocusManager?.GetFocusedElement();
-
-        return focused is Button or ComboBox or ComboBoxItem or TabItem or MenuItem;
     }
 
     private bool IsArrowConsumedByFocusedControl()

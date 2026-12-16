@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -48,7 +49,7 @@ internal sealed record MediaLink(string Provider, string Url)
             return new("SoundCloud", $"https://soundcloud.com{path}");
         if (host == "dailymotion.com" && Regex.IsMatch(path, @"^/video/[\w-]+$"))
             return new("Dailymotion", $"https://www.dailymotion.com{path}");
-        throw new InvalidDataException("Paste one YouTube, TikTok, Spotify, Vimeo, Dailymotion or SoundCloud link.");
+        throw new InvalidDataException("Paste one YouTube, TikTok, Vimeo, Dailymotion, SoundCloud or Spotify song link.");
     }
 }
 
@@ -166,15 +167,60 @@ internal static partial class LinkImport
         }
     }
 
+    internal static string[] BuildDownloadArguments(MediaLink link, int quality, bool audioOnly,
+        string ffmpeg, string runtime)
+    {
+        var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
+        var args = new List<string>
+        {
+            "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-playlist",
+            "--no-cache-dir", "--js-runtimes", runtime, "--encoding", "utf-8",
+            "--socket-timeout", "15", "--retries", "2", "--extractor-retries", "1",
+            "--max-filesize", "1G", "--match-filters", "!is_live", "--no-progress",
+            "--playlist-end", "1", "--no-overwrites",
+            "--ffmpeg-location", ffmpeg
+        };
+
+        if (isAudioOnly)
+        {
+            args.Add("-f");
+            args.Add(link.Provider == "SoundCloud" ? "ba[filesize<?1G]/b[filesize<?1G]" : "ba[filesize<?1G]/ba");
+            args.Add("--format-sort-force");
+            args.Add("-S");
+            args.Add("proto:https,acodec:aac,ext:m4a:opus:webm,abr");
+        }
+        else
+        {
+            args.Add("--merge-output-format");
+            args.Add("mp4/mkv");
+            // allow room for the audio stream when choosing among known-size video variants
+            args.Add("-f");
+            args.Add("bv*[filesize<?950M]+ba/b[filesize<?1G]");
+            args.Add("--format-sort-force");
+            args.Add("-S");
+            args.Add($"res:{quality},proto:https,vcodec:h264,acodec:aac,fps");
+        }
+
+        args.Add("-o");
+        args.Add("media.%(ext)s");
+        args.Add("--print");
+        args.Add("after_move:%(.{title,uploader,duration,vcodec,acodec,width,height})j");
+        args.Add("--");
+        args.Add(link.Url);
+        return args.ToArray();
+    }
+
     public static async Task<LocalTrack> PrepareAsync(MediaLink link, int quality, IProgress<string> progress,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool audioOnly = false)
     {
         cancellation.ThrowIfCancellationRequested();
         if (!Qualities.Contains(quality)) throw new InvalidDataException("Select a supported video resolution.");
         var tool = Find("yt-dlp") ?? throw new InvalidDataException("Set up yt-dlp to add links.");
         var ffmpeg = Find("ffmpeg") ?? throw new InvalidDataException("Set up FFmpeg to add HD video.");
         var runtime = Runtime ?? throw new InvalidDataException("Set up Deno to add links.");
-        var temp = Directory.CreateTempSubdirectory("playroom-link-");
+        var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
+        Directory.CreateDirectory(AppPaths.Downloads);
+        var temp = Directory.CreateDirectory(Path.Combine(AppPaths.Downloads, $"playroom-link-{Guid.NewGuid():N}"));
         try
         {
             var start = new ProcessStartInfo(tool)
@@ -183,20 +229,8 @@ internal static partial class LinkImport
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
-            foreach (var arg in new[]
-            {
-                "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-playlist",
-                "--no-cache-dir", "--js-runtimes", runtime, "--encoding", "utf-8",
-                "--socket-timeout", "15", "--retries", "2", "--extractor-retries", "1",
-                "--max-filesize", "1G", "--match-filters", "!is_live", "--no-progress",
-                "--playlist-end", "1", "--no-overwrites",
-                "--ffmpeg-location", ffmpeg, "--merge-output-format", "mp4/mkv",
-                // Allow room for the audio stream when choosing among known-size video variants.
-                "-f", link.Provider == "SoundCloud" ? "ba/b" : "bv*[filesize<?950M]+ba/b[filesize<?1G]",
-                "--format-sort-force", "-S", $"res:{quality},proto:https,vcodec:h264,acodec:aac,fps",
-                "-o", "media.%(ext)s", "--print", "after_move:%(.{title,uploader,duration,vcodec,acodec,width,height})j",
-                "--", link.Url
-            }) start.ArgumentList.Add(arg);
+            foreach (var arg in BuildDownloadArguments(link, quality, audioOnly, ffmpeg, runtime))
+                start.ArgumentList.Add(arg);
 
             using var process = Process.Start(start) ?? throw new IOException("Cannot start yt-dlp.");
             process.StandardInput.Close();
@@ -226,6 +260,7 @@ internal static partial class LinkImport
                     var size = parts.Where(f => !f.Name.Contains(".temp.", StringComparison.Ordinal)).Sum(f => f.Length);
                     if (size > Limit) throw new InvalidDataException("Choose a lower resolution or a clip under 1 GiB.");
                     if (size > 0) progress.Report(merging ? "Combining video and audio…" :
+                        isAudioOnly ? $"{link.Provider} audio  ·  {size / 1048576d:0.0} MiB downloaded" :
                         $"{link.Provider}  ·  {size / 1048576d:0.0} MiB downloaded");
                 }
                 await exit;
@@ -264,12 +299,23 @@ internal static partial class LinkImport
                 return clean.Length == 0 ? null : clean[..Math.Min(240, clean.Length)];
             }
 
-            if (link.Provider == "SoundCloud" && file.Extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)
-                && Field("vcodec") == "none")
-                file.MoveTo(Path.ChangeExtension(file.FullName, ".weba"));
-            if (link.Provider != "SoundCloud" && (Field("vcodec") == "none" || Field("acodec") == "none" ||
-                !MediaSource.VideoExtension(file.Extension)))
+            if (Field("vcodec") == "none")
+            {
+                if (file.Extension.Equals(".webm", StringComparison.OrdinalIgnoreCase))
+                    file.MoveTo(Path.ChangeExtension(file.FullName, ".weba"));
+                else if (file.Extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+                    file.MoveTo(Path.ChangeExtension(file.FullName, ".m4a"));
+            }
+            if (isAudioOnly)
+            {
+                if (Field("acodec") == "none" || MediaSource.VideoExtension(file.Extension))
+                    throw new InvalidDataException($"{link.Provider} did not supply a playable audio stream.");
+            }
+            else if (Field("vcodec") == "none" || Field("acodec") == "none" ||
+                !MediaSource.VideoExtension(file.Extension))
+            {
                 throw new InvalidDataException($"{link.Provider} did not supply a playable video with audio.");
+            }
             var tags = await Task.Run(() => AudioMetadataReader.Read(file.FullName), deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
             var duration = tags.Duration;
@@ -279,8 +325,11 @@ internal static partial class LinkImport
             int Dimension(string key) => metadata.RootElement.TryGetProperty(key, out var item) &&
                 item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var n) ? n : 0;
             var resolution = Math.Min(Dimension("width"), Dimension("height"));
+            var album = isAudioOnly
+                ? (link.Provider == "SoundCloud" ? link.Provider : $"{link.Provider}  ·  Audio")
+                : (resolution > 0 ? $"{link.Provider}  ·  {resolution}p" : link.Provider);
             tags = tags with { Title = Field("title") ?? link.Provider, Artist = Field("uploader"),
-                Album = resolution > 0 ? $"{link.Provider}  ·  {resolution}p" : link.Provider, Duration = duration };
+                Album = album, Duration = duration };
             var offer = new MediaOffer(Guid.NewGuid(), file.Length, file.Extension.ToLowerInvariant(), tags);
             if (!AudioMetadataReader.IsValidOffer(offer)) throw new InvalidDataException("Invalid media metadata.");
             return new LocalTrack(file.FullName, offer, file.LastWriteTimeUtc, temp, link);

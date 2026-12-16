@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using playroom.Models;
 using playroom.Services;
@@ -19,7 +20,9 @@ namespace playroom.ViewModels;
 public partial class MainWindowViewModel
 {
     private readonly Dictionary<QueueTrackViewModel, LocalTrack> _soloImports = new();
+    private readonly DispatcherTimer _cacheFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private CancellationTokenSource? _import;
+    private string _cacheFeedback = "";
     private string _linkDraft = "";
     private string _linkStatus = "";
     private string _joinInput = "";
@@ -70,6 +73,8 @@ public partial class MainWindowViewModel
     public ICommand ChangeQualityCommand { get; private set; } = null!;
     public ICommand CancelImportCommand { get; private set; } = null!;
     public ICommand ClearCacheCommand { get; private set; } = null!;
+    public ICommand OpenCacheFolderCommand { get; private set; } = null!;
+    public ICommand OpenDownloadsFolderCommand { get; private set; } = null!;
     public ICommand SwitchFormCommand { get; private set; } = null!;
     public ICommand JoinInputCommand { get; private set; } = null!;
     public ICommand CancelJoinCommand { get; private set; } = null!;
@@ -89,11 +94,13 @@ public partial class MainWindowViewModel
             if (e.PropertyName == nameof(CanEditQueue)) OnPropertyChanged(nameof(CanChangeQuality));
         };
         CancelImportCommand = new RelayCommand(CancelImport);
-        ClearCacheCommand = new RelayCommand(() =>
-        {
-            _session?.Media.ClearIdleCache();
-            OnPropertyChanged(nameof(CacheDetails));
-        });
+        _cacheFeedbackTimer.Tick += (_, _) => ClearCacheFeedback();
+        ClearCacheCommand = new RelayCommand(ClearCache);
+        OpenCacheFolderCommand = new RelayCommand(() => OpenFolder(CacheFolderPath));
+        OpenDownloadsFolderCommand = new RelayCommand(() => OpenFolder(DownloadsFolderPath));
+        // solo track removal discards temporary downloads right after mutating Queue
+        Queue.CollectionChanged += (_, _) =>
+            Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(CacheDetails)), DispatcherPriority.Background);
         SwitchFormCommand = new RelayCommand(() => JoinForm = !JoinForm);
         JoinInputCommand = new AsyncRelayCommand(JoinInputAsync);
         CancelJoinCommand = new RelayCommand(() => _joining?.Cancel());
@@ -103,12 +110,129 @@ public partial class MainWindowViewModel
     public bool ShowVideoLarge
     {
         get => _showVideoLarge;
-        set => SetProperty(ref _showVideoLarge, value);
+        set
+        {
+            if (SetProperty(ref _showVideoLarge, value))
+            {
+                OnPropertyChanged(nameof(ShowInlineVideo));
+            }
+        }
     }
 
-    public string CacheDetails => _session is { } room
-        ? $"{room.Media.CachedBytes / 1048576d:0.0} MiB on disk  /  512 MiB"
-        : "No shared media cached";
+    public bool ShowInlineVideo => Player.HasVideo && !ShowVideoLarge;
+
+    public string CacheFolderPath
+    {
+        get
+        {
+            try { return AppPaths.Cache; }
+            catch (IOException) { return ""; }
+        }
+    }
+
+    public string DownloadsFolderPath
+    {
+        get
+        {
+            try { return AppPaths.Downloads; }
+            catch (IOException) { return ""; }
+        }
+    }
+
+    public string CacheFeedback
+    {
+        get => _cacheFeedback;
+        private set
+        {
+            if (SetProperty(ref _cacheFeedback, value))
+                OnPropertyChanged(nameof(HasCacheFeedback));
+        }
+    }
+
+    public bool HasCacheFeedback => !string.IsNullOrEmpty(_cacheFeedback);
+
+    public string CacheDetails
+    {
+        get
+        {
+            var usage = CacheStorage.GetUsage(
+                activeChunkBytes: _session?.Media.CachedBytes ?? 0,
+                activeChunkPath: _session?.Media.CachePath);
+            if (usage.TotalBytes <= 0) return "No cached or downloaded files on disk";
+            var roomCacheBytes = usage.ActiveChunkBytes + usage.StaleCacheBytes;
+            return $"{FormatStorageSize(usage.TotalBytes)} used (room cache: {FormatStorageSize(roomCacheBytes)} · downloads: {FormatStorageSize(usage.DownloadsBytes)})";
+        }
+    }
+
+    private void ClearCache()
+    {
+        ClearCacheFeedback();
+        var beforeCached = _session?.Media.CachedBytes ?? 0;
+        _session?.Media.ClearIdleCache();
+        var freedActive = Math.Max(0, beforeCached - (_session?.Media.CachedBytes ?? 0));
+
+        var protectedPaths = new HashSet<string>();
+        if (_session is { } session)
+        {
+            foreach (var path in session.Media.ActiveLocalPaths()) protectedPaths.Add(path);
+        }
+        foreach (var item in _soloImports.Values)
+        {
+            protectedPaths.Add(item.Path);
+            if (item.Import is { } import) protectedPaths.Add(import.FullName);
+        }
+        if (Player.CurrentTrack?.Source is { IsLocalFile: true } current)
+            protectedPaths.Add(current.Location);
+        foreach (var track in Queue)
+        {
+            if (track.Source.IsLocalFile) protectedPaths.Add(track.Source.Location);
+        }
+        if (IsDownloading && !string.IsNullOrEmpty(DownloadsFolderPath))
+            protectedPaths.Add(DownloadsFolderPath);
+
+        var result = CacheStorage.ClearUnused(protectedPaths: protectedPaths);
+        var totalFreed = freedActive + result.BytesFreed;
+        OnPropertyChanged(nameof(CacheDetails));
+
+        var message = totalFreed > 0
+            ? result.SkippedLocked > 0
+                ? $"Cleared {FormatStorageSize(totalFreed)} ({result.SkippedLocked} in use)."
+                : $"Cleared {FormatStorageSize(totalFreed)}."
+            : result.ItemsRemoved > 0
+                ? $"Removed {result.ItemsRemoved} unused {(result.ItemsRemoved == 1 ? "item" : "items")}."
+                : result.SkippedLocked > 0
+                    ? "Some files are in use and could not be cleared."
+                    : "Cache and downloads are already clean.";
+        ShowCacheFeedback(message);
+    }
+
+    private void OpenFolder(string path)
+    {
+        if (!CacheStorage.TryOpenFolder(path, out var error))
+            ShowStatusError(error ?? "Could not open the folder in your file manager.");
+    }
+
+    private void ShowCacheFeedback(string message)
+    {
+        CacheFeedback = message;
+        _cacheFeedbackTimer.Stop();
+        _cacheFeedbackTimer.Start();
+    }
+
+    private void ClearCacheFeedback()
+    {
+        _cacheFeedbackTimer.Stop();
+        CacheFeedback = "";
+    }
+
+    private static string FormatStorageSize(long bytes) => bytes switch
+    {
+        <= 0 => "0 B",
+        < 1024 => $"{bytes} B",
+        < 1048576 => $"{bytes / 1024d:0.0} KiB",
+        < 1073741824 => $"{bytes / 1048576d:0.0} MiB",
+        _ => $"{bytes / 1073741824d:0.00} GiB"
+    };
 
     public string InviteLink => CurrentRoom switch
     {
@@ -194,10 +318,36 @@ public partial class MainWindowViewModel
         set
         {
             if (!SetProperty(ref _linkDraft, value)) return;
-            OnPropertyChanged(nameof(SpotifyDraft));
+            OnPropertyChanged(nameof(IsSearchQueryDraft));
+            OnPropertyChanged(nameof(ShowImportFormat));
             OnPropertyChanged(nameof(ImportLabel));
         }
     }
+
+    // spotify links count as searches because they only supply a song name
+    public static bool IsSearchQuery(string? text)
+    {
+        var trimmed = text?.Trim();
+        return !string.IsNullOrEmpty(trimmed) &&
+            (!trimmed.Contains("://", StringComparison.Ordinal) || SpotifyTrack.IsSpotifyLink(trimmed));
+    }
+
+    public bool IsSearchQueryDraft => IsSearchQuery(LinkDraft);
+
+    public bool AudioOnly
+    {
+        get => _settings.AudioOnly;
+        set
+        {
+            if (_settings.AudioOnly == value) return;
+            SaveSettings(_settings with { AudioOnly = value });
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ImportLabel));
+            OnPropertyChanged(nameof(ImportFormat));
+        }
+    }
+
+    public bool ShowImportFormat => !IsSearchQueryDraft;
 
     public string LinkStatus
     {
@@ -216,6 +366,22 @@ public partial class MainWindowViewModel
             if (index < 0 || VideoQuality == value) return;
             SaveSettings(_settings with { VideoQuality = LinkImport.Qualities[index] });
             OnPropertyChanged();
+            OnPropertyChanged(nameof(ImportFormat));
+        }
+    }
+
+    private const string AudioOnlyFormat = "Audio only";
+    public string[] ImportFormats { get; } = [AudioOnlyFormat, .. LinkImport.Qualities.Select(q => $"{q}p")];
+
+    // one choice for new links: audio only, or video at a preferred quality
+    public string ImportFormat
+    {
+        get => AudioOnly ? AudioOnlyFormat : VideoQuality;
+        set
+        {
+            if (Array.IndexOf(ImportFormats, value) < 0) return;
+            if (value != AudioOnlyFormat) VideoQuality = value;
+            AudioOnly = value == AudioOnlyFormat;
         }
     }
 
@@ -225,46 +391,56 @@ public partial class MainWindowViewModel
         OriginalLink(track) != null;
     private bool? _needsTool;
     public bool NeedsTool => _needsTool ??= LinkImport.NeedsSetup;
-    public string ImportLabel => SpotifyDraft ? IsLocalMode ? "Save link" : "Share link" :
-        NeedsTool ? "Set up links" : "Add link";
+    public string ImportLabel => IsSearchQueryDraft ? "Search"
+        : NeedsTool ? "Set up links"
+        : AudioOnly ? "Add audio"
+        : "Add link";
 
     private void ClearSoloImports()
     {
         foreach (var item in _soloImports.Values) LinkImport.Discard(item.Import);
         _soloImports.Clear();
+        OnPropertyChanged(nameof(CacheDetails));
     }
 
     private void CancelImport() => _import?.Cancel();
 
-    private async Task ImportAsync(QueueTrackViewModel? replace = null)
+    private async Task<bool> ImportAsync(QueueTrackViewModel? replace = null, string? urlOverride = null,
+        bool? audioOnlyOverride = null)
     {
-        if (IsImporting || !CanAddMedia || CurrentRoom == null) return;
+        if (IsImporting || !CanAddMedia || CurrentRoom == null) return false;
+        if (replace == null && urlOverride == null && IsSearchQueryDraft)
+        {
+            var query = LinkDraft.Trim();
+            LinkDraft = "";
+            SearchText = query;
+            DiscoverOpen = true;
+            await SearchAsync();
+            return false;
+        }
         var room = CurrentRoom;
         using var import = new CancellationTokenSource();
         _import = import;
         OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(IsDownloading));
         ClearStatusError();
         LocalTrack? track = null;
         try
         {
             var link = replace != null ? OriginalLink(replace) : null;
-            var draft = LinkDraft;
-            if (replace == null && SpotifyShare.Parse(draft) is { } spotify)
-            {
-                await ShareSpotifyAsync(spotify, import.Token);
-                return;
-            }
+            var draft = urlOverride ?? LinkDraft;
             var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
             if (replace == null && !string.IsNullOrWhiteSpace(draft)) link = MediaLink.Parse(draft);
             if (NeedsTool) await SetupAsync(import.Token);
-            if (link == null) return;
-            LinkStatus = $"Preparing {link.Provider}…";
+            if (link == null) return false;
+            var useAudioOnly = replace == null && (audioOnlyOverride ?? AudioOnly);
+            LinkStatus = useAudioOnly ? $"Preparing {link.Provider} audio…" : $"Preparing {link.Provider}…";
             track = await LinkImport.PrepareAsync(link, quality, new Progress<string>(message =>
             {
                 if (_import == import) LinkStatus = message;
-            }), import.Token);
-            if (import.IsCancellationRequested || !ReferenceEquals(CurrentRoom, room) || !CanAddMedia) return;
-            if (replace != null && (!CanChangeQuality || !ReferenceEquals(replace, Player.CurrentTrack))) return;
+            }), import.Token, audioOnly: useAudioOnly);
+            if (import.IsCancellationRequested || !ReferenceEquals(CurrentRoom, room) || !CanAddMedia) return false;
+            if (replace != null && (!CanChangeQuality || !ReferenceEquals(replace, Player.CurrentTrack))) return false;
 
             if (_session is { } session)
             {
@@ -283,7 +459,8 @@ public partial class MainWindowViewModel
                 }
             }
             track = null;
-            if (replace == null && LinkDraft == draft) LinkDraft = "";
+            if (replace == null && urlOverride == null && LinkDraft == draft) LinkDraft = "";
+            return true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or
             UnauthorizedAccessException or OperationCanceledException or JsonException or Win32Exception)
@@ -292,6 +469,7 @@ public partial class MainWindowViewModel
             if (!import.IsCancellationRequested)
                 ShowStatusError(ex is InvalidDataException ? ex.Message :
                     "Could not prepare this link. Check your connection, yt-dlp installation and available disk space.");
+            return false;
         }
         finally
         {
@@ -299,6 +477,8 @@ public partial class MainWindowViewModel
             _import = null;
             LinkStatus = "";
             OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(IsDownloading));
+            OnPropertyChanged(nameof(CacheDetails));
         }
     }
 }

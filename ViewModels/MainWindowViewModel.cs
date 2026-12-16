@@ -63,6 +63,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
                 OnPropertyChanged(nameof(IsReconnectingInRoom));
+                OnPropertyChanged(nameof(ImportLabel));
                 _sendChatMessageCommand.NotifyCanExecuteChanged();
             }
         }
@@ -337,8 +338,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
             {
                 if (!Player.HasVideo) ShowVideoLarge = false;
+                OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
                 _ = UpdateCoverAsync(Player.CurrentTrack);
+            }
+            if (args.PropertyName == nameof(PlayerViewModel.HasVideo))
+            {
+                if (!Player.HasVideo) ShowVideoLarge = false;
+                OnPropertyChanged(nameof(ShowInlineVideo));
             }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
@@ -480,8 +487,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _statusErrorTimer.Stop();
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
+        _cacheFeedbackTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
+        DisposeMatchItems();
         DisposeDoki();
         _cover?.Dispose();
         _cover = null;

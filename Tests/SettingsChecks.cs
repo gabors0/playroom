@@ -23,7 +23,8 @@ internal static class SettingsChecks
         File.WriteAllText(path, """{"UserName":"Listener","Theme":2}""");
         Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light,
                 SignalingUrl: AppSettings.DefaultSignalingUrl, Preset: "Default",
-                VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#0064FA" },
+                VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#0064FA",
+                AudioOnly: false },
             "existing settings retain their values and pick up new defaults");
         File.WriteAllText(path, """{"SignalingUrl":""}""");
         Check(settings.Load().SignalingUrl == "", "blank signaling server stays disabled");
@@ -41,15 +42,22 @@ internal static class SettingsChecks
             Check(!vm.Player.IsEngineAvailable && vm.Player.EngineWarning.Length != 0, "missing engine has an explanation");
         }
 
-        // Black (AMOLED) theme, custom accent, and Doki / background image persistence
+        // Black (AMOLED) theme, custom accent, AudioOnly, and Doki / background image persistence
         settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48",
             DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "bad\npath",
-            BackgroundOpacity: 0.45));
+            BackgroundOpacity: 0.45, AudioOnly: true));
         var loadedAmoled = settings.Load();
         Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48",
                 DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "",
-                BackgroundOpacity: 0.45 },
-            "AMOLED black theme, custom accent, opacity, and Doki fields normalize and persist");
+                BackgroundOpacity: 0.45, AudioOnly: true },
+            "AMOLED black theme, custom accent, opacity, AudioOnly, and Doki fields normalize and persist");
+        using (var vm = new MainWindowViewModel(() => { }, null, settings))
+        {
+            Check(vm.AudioOnly && vm.ImportFormat == "Audio only", "AudioOnly preference loads into the format picker");
+            vm.ImportFormat = "1080p";
+            Check(!vm.AudioOnly && vm.ImportFormat == "1080p" && !settings.Load().AudioOnly,
+                "picking a resolution turns AudioOnly off and persists");
+        }
 
         // PNG magic-byte verification
         Check(DokiThemeService.IsPngBytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00]) &&

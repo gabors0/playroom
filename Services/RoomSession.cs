@@ -20,7 +20,7 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
-    public const int Protocol = 8;
+    public const int Protocol = 9;
     private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _joining = new();
     private readonly HostedRoom? _host;
@@ -452,8 +452,6 @@ internal sealed class RoomSession : IDisposable
         if (update.Members is { } members && (members.Length is < 1 or > 17 ||
                 members.Any(m => m is null || !Enum.IsDefined(m.Role)) ||
                 members.Select(m => m.Id).Distinct().Count() != members.Length) ||
-            update.Spotify is { Length: > SpotifyShare.Maximum } ||
-            update.Spotify?.Any(s => s == null || !s.IsValid()) == true ||
             update.Queue is { Length: > HostedRoom.MaxTracks } ||
             update.Queue?.Any(t => t is null || !AudioMetadataReader.IsValidOffer(t.File)) == true ||
             update.Queue is { } queue && (queue.Select(t => t.File.FileId).Distinct().Count() != queue.Length ||

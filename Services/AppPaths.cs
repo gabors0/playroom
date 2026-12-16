@@ -29,4 +29,7 @@ internal static class AppPaths
                 : throw new IOException("No user folder is available for the media cache.");
         }
     }
+
+    // downloaded temporary media lives alongside the room chunk cache
+    internal static string Downloads => Path.Combine(Cache, "downloads");
 }

@@ -44,9 +44,8 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 1. Use the same Phase 6 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
 2. On the host, choose your private IPv4 address under **Host on**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
-3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password, then select **Join by address**.
-4. Compare the displayed room code with the host's code. Select **Codes match · Join** only if they match. The client verifies the host's TLS certificate before sending the join details. Anyone who can reach the room can see its code, so use a password for access control.
-5. Add an audio file with **Ctrl+O** and start playback. Right-click a track to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
+3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password, then select **Join by address**. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
+4. Add an audio file with **Ctrl+O** and start playback. Right-click a track to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
 
 The host listens on the selected address only. Supported LAN ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`. If joining fails, check the selected interface and port, whether the network allows devices to communicate, and the host's private-network firewall settings. No port forwarding is needed.
 
@@ -80,7 +79,7 @@ dotnet run --project Tests/Playroom.Integration.csproj
 
 The test starts two headless Avalonia windows in separate processes using LibVLC, generated WAV files and isolated settings. It checks admission, role changes, chat, queue editing, playback timing, seeking, automatic advance, reconnect after a forced drop, member removal and shutdown. It also stalls a chunk during playback, checks exact HTTP response bytes and cache eviction, and routes an upload through the host to a third listener. Sync checks cover different clock offsets, delayed replies, cancelled starts and buffering past a deadline. The test moves a running LibVLC client four seconds behind and ahead, then checks that it returns to within 250 ms of the timeline.
 
-To exercise LAN hosting, run the following on a trusted network. This adds a temporary password-protected room on a private IPv4 interface and checks TLS verification, playback in another process, permissions and recovery on the same machine.
+To exercise LAN hosting, run the following on a trusted network. This adds a temporary password-protected room on a private IPv4 interface and checks encrypted LAN joining, playback in another process, permissions and recovery on the same machine.
 
 ```sh
 dotnet run --project Tests/Playroom.Integration.csproj -- --lan

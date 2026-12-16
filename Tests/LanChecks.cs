@@ -48,18 +48,15 @@ internal static class LanChecks
             "removal revokes reconnect permission");
     }
 
-    public static async Task ListenAsync(MainWindowViewModel client, LibVlcMediaPlayer engine,
-        string address, string code)
+    public static async Task ListenAsync(MainWindowViewModel client, LibVlcMediaPlayer engine, string address)
     {
         client.UserName = "Second process";
         client.LanAddressDraft = address;
-        await ((IAsyncRelayCommand)client.JoinLocalCommand).ExecuteAsync(null);
-        Check(client.NeedsConfirmation && client.VerificationCode == code, "second process verified the LAN host");
         client.JoinPasswordDraft = "wrong";
-        await ((IAsyncRelayCommand)client.ConfirmLanCommand).ExecuteAsync(null);
+        await ((IAsyncRelayCommand)client.JoinLocalCommand).ExecuteAsync(null);
         Check(client.CurrentRoom is null && client.StatusError.Contains("password"), "incorrect LAN password rejected");
         client.JoinPasswordDraft = (await Console.In.ReadLineAsync())!;
-        await ((IAsyncRelayCommand)client.ConfirmLanCommand).ExecuteAsync(null);
+        await ((IAsyncRelayCommand)client.JoinLocalCommand).ExecuteAsync(null);
         await Until(() => client.CurrentRoom?.Members.Count == 3 && engine.IsPlaying &&
             engine.Position.TotalSeconds > 0.4, "third LAN listener playing in a separate process");
         client.ChatDraft = "LAN playback started";
@@ -108,14 +105,6 @@ internal static class LanChecks
             client.LanAddressDraft = room.LanAddress;
             client.JoinPasswordDraft = password;
             await ((IAsyncRelayCommand)client.JoinLocalCommand).ExecuteAsync(null);
-            if (lan)
-            {
-                Check(client.NeedsConfirmation && client.VerificationCode == room.JoinCode &&
-                      client.CurrentRoom is null && room.Members.Count == 1,
-                    "LAN code matches before admission");
-                await ((IAsyncRelayCommand)client.ConfirmLanCommand).ExecuteAsync(null);
-            }
-
             Check(client.CurrentRoom?.LocalMember?.Role == RoomRole.Guest && room.Members.Count == 2,
                 "fresh address join as guest");
         }
@@ -125,7 +114,7 @@ internal static class LanChecks
             "client plays and caches remote audio");
         if (lan)
         {
-            using var listener = StartClient("--lan-listener", room.LanAddress, room.JoinCode);
+            using var listener = StartClient("--lan-listener", room.LanAddress);
             await listener.StandardInput.WriteLineAsync(password);
             await listener.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(25));
             Check(listener.ExitCode == 0, "LAN subprocess completed");
@@ -198,14 +187,14 @@ internal static class LanChecks
         {
             DropConnection(client);
             await Until(() => client.IsConnecting && room.Members.Count == 1, "client waiting to retry");
-            var oldCode = room.JoinCode;
+            var oldCode = host.Player.Session!.Welcome.Code;
             host.LeaveRoomCommand.Execute(null);
             host.HostAddress = address.ToString();
             host.HostPort = port.ToString();
             host.NewRoomPasswordDraft = password;
             host.CreateRoomCommand.Execute(null);
             room = host.CurrentRoom ?? throw new InvalidOperationException(host.StatusError);
-            Check(room.JoinCode != oldCode && room.LanAddress == $"{address}:{port}",
+            Check(host.Player.Session!.Welcome.Code != oldCode && room.LanAddress == $"{address}:{port}",
                 "new LAN room has a distinct identity on the same address");
             await Until(() => !client.IsConnecting && client.CurrentRoom is null &&
                 client.StatusError.Contains("reconnect") && room.Members.Count == 1,

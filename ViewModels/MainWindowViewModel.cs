@@ -60,6 +60,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 SaveSettings(_settings with { LocalMode = value });
                 ApplyLocalMode(value);
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
+                OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
+                OnPropertyChanged(nameof(IsReconnectingInRoom));
                 _sendChatMessageCommand.NotifyCanExecuteChanged();
             }
         }
@@ -77,6 +79,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
+                OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
+                OnPropertyChanged(nameof(IsReconnectingInRoom));
                 OnPropertyChanged(nameof(CanControlPlayback));
                 OnPropertyChanged(nameof(CanAddMedia));
                 OnPropertyChanged(nameof(CanEditQueue));
@@ -97,6 +101,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     // true when connected to or hosting a room rather than playing locally
     public bool IsInNetworkedRoom => IsUserInRoom && !IsLocalMode;
+
+    public bool IsConnectedToNetworkedRoom => IsInNetworkedRoom && !IsConnecting;
+
+    public bool IsReconnectingInRoom => IsInNetworkedRoom && IsConnecting;
 
     // only owners and admins get working player controls
     public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;
@@ -133,13 +141,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public string LanAddressDraft
     {
         get => _lanAddressDraft;
-        set
-        {
-            if (SetProperty(ref _lanAddressDraft, value))
-            {
-                SetPendingFingerprint(null);
-            }
-        }
+        set => SetProperty(ref _lanAddressDraft, value);
     }
 
     private string _newRoomNameDraft = string.Empty;
@@ -285,8 +287,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ICommand JoinLocalCommand { get; }
 
-    public ICommand ConfirmLanCommand { get; }
-
     public ICommand RefreshNetworksCommand { get; }
 
     public ICommand LeaveRoomCommand { get; }
@@ -339,7 +339,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         CreateRoomCommand = new RelayCommand(CreateRoom);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinAsync(withCode: true));
         JoinLocalCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false));
-        ConfirmLanCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false, confirm: true));
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);

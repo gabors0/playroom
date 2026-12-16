@@ -18,7 +18,6 @@ public partial class MainWindowViewModel
     private RoomSession? _session;
     private CancellationTokenSource? _joining;
     private string _joinPasswordDraft = string.Empty;
-    private string? _pendingFingerprint;
     private string _hostAddress = RoomAddress.ThisComputer;
     private string _hostPort = RoomAddress.DefaultPort.ToString();
     private readonly Dictionary<Guid, RoomMemberViewModel> _members = new();
@@ -53,20 +52,9 @@ public partial class MainWindowViewModel
         set => SetProperty(ref _hostPort, value);
     }
 
-    public bool NeedsConfirmation => _pendingFingerprint is not null;
-
-    public string VerificationCode => _pendingFingerprint is null ? "" :
-        RoomVerificationRequired.DisplayCode(_pendingFingerprint);
-
-    private void SetPendingFingerprint(string? fingerprint)
-    {
-        _pendingFingerprint = fingerprint;
-        OnPropertyChanged(nameof(NeedsConfirmation));
-        OnPropertyChanged(nameof(VerificationCode));
-    }
-
     private void RefreshNetworks()
     {
+        ClearStatusError();
         var previous = HostAddress;
         HostAddresses = RoomAddress.HostChoices();
         OnPropertyChanged(nameof(HostAddresses));
@@ -95,7 +83,7 @@ public partial class MainWindowViewModel
 
         try
         {
-            var endpoint = IsLanHosting ? RoomAddress.Parse($"{HostAddress}:{HostPort}") :
+            var endpoint = IsLanHosting ? RoomAddress.Parse($"{HostAddress}:{HostPort.Trim()}") :
                 new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort);
             EnterRoom(RoomSession.Create(UserName, NewRoomNameDraft, NewRoomPasswordDraft,
                 endpoint.Port, endpoint.Address));
@@ -119,11 +107,13 @@ public partial class MainWindowViewModel
     {
         _joining = joining;
         OnPropertyChanged(nameof(IsConnecting));
+        OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
+        OnPropertyChanged(nameof(IsReconnectingInRoom));
         OnPropertyChanged(nameof(StatusText));
         _sendChatMessageCommand.NotifyCanExecuteChanged();
     }
 
-    private async Task JoinAsync(bool withCode, bool confirm = false)
+    private async Task JoinAsync(bool withCode)
     {
         if (IsUserInRoom || IsConnecting)
         {
@@ -138,8 +128,7 @@ public partial class MainWindowViewModel
             var code = withCode ? HostedRoom.NormalizeCode(JoinCodeDraft) : null;
             var endpoint = withCode ? new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort) :
                 RoomAddress.Parse(LanAddressDraft);
-            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, endpoint, joining.Token,
-                confirm ? _pendingFingerprint : null);
+            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, endpoint, joining.Token);
             if (joining.IsCancellationRequested)
             {
                 session.Dispose();
@@ -148,17 +137,6 @@ public partial class MainWindowViewModel
 
             SetJoining(null);
             EnterRoom(session);
-        }
-        catch (RoomVerificationRequired verification)
-        {
-            if (!joining.IsCancellationRequested)
-            {
-                SetPendingFingerprint(verification.Fingerprint);
-                if (confirm)
-                {
-                    ShowStatusError("The host changed. Check the new room code before joining.");
-                }
-            }
         }
         catch (Exception ex) when (RoomSession.IsConnectionError(ex))
         {
@@ -182,7 +160,10 @@ public partial class MainWindowViewModel
         _session = session;
         Player.Session = session;
         var welcome = session.Welcome;
-        CurrentRoom = new RoomViewModel(welcome.RoomName, session.Kind, welcome.Code,
+        var joinCode = session.Kind is RoomConnectionKind.HostingOnLan or RoomConnectionKind.JoinedOnLan
+            ? ""
+            : welcome.Code;
+        CurrentRoom = new RoomViewModel(welcome.RoomName, session.Kind, joinCode,
             session.Endpoint.ToString(), welcome.HasPassword);
 
         ClearRoomForms();
@@ -332,8 +313,19 @@ public partial class MainWindowViewModel
         DetachSession();
         ClearStatusError();
         AddRoomChatMessage("Connection lost. Reconnecting…");
-        var next = await previous.ReconnectAsync(UserName, joining.Token);
-        SetJoining(null);
+        RoomSession? next;
+        try
+        {
+            next = await previous.ReconnectAsync(UserName, joining.Token);
+        }
+        finally
+        {
+            if (_joining == joining)
+            {
+                SetJoining(null);
+            }
+        }
+
         if (joining.IsCancellationRequested)
         {
             next?.Dispose();

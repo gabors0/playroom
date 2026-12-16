@@ -23,7 +23,7 @@ internal sealed class HostedRoom
     public Guid OwnerId { get; } = Guid.NewGuid();
     public string Code { get; }
 
-    public HostedRoom(string ownerName, string roomName, string password, string? verificationCode = null)
+    public HostedRoom(string ownerName, string roomName, string password)
     {
         if (!ValidName(ownerName) || roomName.Length > 80 || password.Length > 128)
         {
@@ -32,7 +32,7 @@ internal sealed class HostedRoom
 
         _name = string.IsNullOrWhiteSpace(roomName) ? $"{ownerName}'s room" : roomName.Trim();
         _password = password;
-        Code = verificationCode ?? RandomNumberGenerator.GetString(Alphabet, 7).Insert(4, "-");
+        Code = RandomNumberGenerator.GetString(Alphabet, 7).Insert(4, "-");
         _members.Add(OwnerId, new RoomMember(OwnerId, ownerName.Trim(), RoomRole.Owner));
     }
 

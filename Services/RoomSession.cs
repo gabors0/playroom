@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -83,7 +84,7 @@ internal sealed class RoomSession : IDisposable
         var listener = new TcpRoomListener(address, port);
         try
         {
-            var host = new HostedRoom(name, room, password, listener.VerificationCode);
+            var host = new HostedRoom(name, room, password);
             return new RoomSession(host, listener, address);
         }
         catch
@@ -133,13 +134,8 @@ internal sealed class RoomSession : IDisposable
 
             var kind = RoomAddress.IsLan(endpoint.Address) ? RoomConnectionKind.JoinedOnLan :
                 code is null ? RoomConnectionKind.JoinedOnLocalhost : RoomConnectionKind.JoinedWithCode;
-            if (kind == RoomConnectionKind.JoinedOnLan &&
-                welcome.Code != RoomVerificationRequired.DisplayCode(fingerprint!))
-            {
-                throw new InvalidDataException("Room code does not match the host.");
-            }
 
-            return new RoomSession(server, initial, endpoint, kind, fingerprint, clock);
+            return new RoomSession(server, initial, endpoint, kind, server.RemoteFingerprint, clock);
         }
         catch
         {
@@ -160,7 +156,7 @@ internal sealed class RoomSession : IDisposable
                 return await JoinAsync(name, "", Welcome.Code, Endpoint, limit.Token, _fingerprint,
                     Welcome.ReconnectToken);
             }
-            catch (RoomVerificationRequired)
+            catch (HostIdentityChangedException)
             {
                 // the address belongs to a different room
                 break;
@@ -450,7 +446,7 @@ internal sealed class RoomSession : IDisposable
 
     public static bool IsConnectionError(Exception ex) =>
         ex is IOException or SocketException or InvalidDataException or OperationCanceledException
-            or ObjectDisposedException or JsonException or AuthenticationException;
+            or ObjectDisposedException or JsonException or AuthenticationException or CryptographicException;
 
     private void Disconnect(string reason, bool retry = false)
     {
@@ -474,6 +470,11 @@ internal sealed class RoomSession : IDisposable
         _stopProbes.Cancel();
         _stopProbes.Dispose();
         Media.Dispose();
+        foreach (var peer in _joining.ToArray())
+        {
+            peer.Dispose();
+        }
+
         _listener?.Dispose();
         if (_server is not null)
         {
@@ -485,11 +486,6 @@ internal sealed class RoomSession : IDisposable
             {
                 _server.Dispose();
             }
-        }
-
-        foreach (var peer in _joining.ToArray())
-        {
-            peer.Dispose();
         }
 
         foreach (var peer in _members.Values.ToArray())

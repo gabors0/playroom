@@ -10,7 +10,8 @@ using playroom.Models;
 namespace playroom.Services;
 
 /// <summary>Local information held only by the window that selected the file.</summary>
-internal sealed record LocalTrack(string Path, MediaOffer Offer, DateTime ModifiedUtc);
+internal sealed record LocalTrack(string Path, MediaOffer Offer, DateTime ModifiedUtc, DirectoryInfo? Import = null,
+    MediaLink? Link = null);
 
 /// <summary>Resolves queued file IDs, relays uploads through the host and feeds the local player.</summary>
 internal sealed class RoomMedia : IDisposable
@@ -25,11 +26,32 @@ internal sealed class RoomMedia : IDisposable
     private RoomTrack[] _queue = [];
     private Guid _playing;
     private CancellationTokenSource? _prefetch;
+    private CancellationTokenSource? _prefetchNext;
+    private readonly object _trimGate = new();
     private bool _disposed;
 
     public event Action<Guid, int, bool>? Progress;
     public event Action<string>? Error;
     internal string? CachePath => _cache.FilePath;
+    public long CachedBytes => _cache.OccupiedBytes;
+
+    public void ClearIdleCache()
+    {
+        var current = Array.Find(_queue, t => t.Id == _playing)?.File.FileId ?? Guid.Empty;
+        if (current == Guid.Empty) _prefetch?.Cancel();
+        _prefetchNext?.Cancel();
+        Guid[] cleared;
+        lock (_trimGate)
+        {
+            foreach (var entry in _files.Values)
+                if (entry.File.FileId != current) entry.CacheVersion++;
+            cleared = _cache.Trim(current);
+        }
+        foreach (var id in cleared)
+        {
+            if (_files.TryGetValue(id, out var entry)) Report(entry, false);
+        }
+    }
 
     public RoomMedia(Guid memberId, bool hosting)
     {
@@ -48,10 +70,12 @@ internal sealed class RoomMedia : IDisposable
 
     public MediaSource Source(Guid fileId) => _files[fileId].Local is { } local
         ? MediaSource.FromFile(local.Path)
-        : MediaSource.FromUri(_proxy.Url(fileId));
+        : MediaSource.FromUri(_proxy.Url(fileId), MediaSource.VideoExtension(_files[fileId].File.Extension));
 
     public bool Retain(Guid fileId) =>
         _files.TryGetValue(fileId, out var entry) && _cache.PinIfComplete(entry.File);
+
+    public MediaLink? OriginalLink(Guid fileId) => _files.GetValueOrDefault(fileId)?.Local?.Link;
 
     // hint the cache with the approximate time range, leaving exact byte seeks to the decoder
     public Task PrepareAsync(Guid trackId, long positionMs, CancellationToken cancellation)
@@ -88,7 +112,7 @@ internal sealed class RoomMedia : IDisposable
         {
             foreach (var id in rejected)
             {
-                _offered.Remove(id);
+                if (_offered.Remove(id, out var item)) LinkImport.Discard(item.Import);
             }
         }
 
@@ -100,6 +124,7 @@ internal sealed class RoomMedia : IDisposable
                 if (_files.TryRemove(id, out var removed))
                 {
                     removed.Stop.Cancel();
+                    LinkImport.Discard(removed.Local?.Import);
                     _cache.Remove(id);
                 }
             }
@@ -140,8 +165,11 @@ internal sealed class RoomMedia : IDisposable
         {
             _playing = update.Playback?.TrackId ?? _playing;
             _prefetch?.Cancel();
+            _prefetchNext?.Cancel();
             _prefetch = new CancellationTokenSource();
-            var token = _prefetch.Token;
+            _prefetchNext = new CancellationTokenSource();
+            var activeToken = _prefetch.Token;
+            var nextToken = _prefetchNext.Token;
             var index = Math.Max(0, Array.FindIndex(_queue, t => t.Id == _playing));
             var active = index < _queue.Length ? _files[_queue[index].File.FileId] : null;
             var next = index + 1 < _queue.Length ? _files[_queue[index + 1].File.FileId] : null;
@@ -149,11 +177,11 @@ internal sealed class RoomMedia : IDisposable
             {
                 _ = Task.Run(async () =>
                 {
-                    await WarmAsync(active, prefixOnly: false, token);
+                    await WarmAsync(active, prefixOnly: false, activeToken);
                     // once the current track finishes caching, continue downloading the next track in full
                     if (next is { Local: null } && _cache.Count(active.File.FileId) == active.File.ChunkCount)
                     {
-                        await WarmAsync(next, prefixOnly: false, token);
+                        await WarmAsync(next, prefixOnly: false, nextToken);
                     }
                 });
             }
@@ -161,7 +189,7 @@ internal sealed class RoomMedia : IDisposable
             // warm the next track independently so an unavailable next track never stalls the current download
             if (next is { Local: null })
             {
-                _ = Task.Run(() => WarmAsync(next, prefixOnly: active is { Local: null }, token));
+                _ = Task.Run(() => WarmAsync(next, prefixOnly: active is { Local: null }, nextToken));
             }
         }
     }
@@ -194,7 +222,7 @@ internal sealed class RoomMedia : IDisposable
         {
             if (!entry.Stop.IsCancellationRequested && !token.IsCancellationRequested)
             {
-                Post(() => Error?.Invoke("Unable to buffer audio. Check the original file and uploader."));
+                Post(() => Error?.Invoke("Unable to buffer this item. Check the original file and uploader."));
             }
 
             throw;
@@ -289,12 +317,14 @@ internal sealed class RoomMedia : IDisposable
         }
 
         // concurrent HTTP requests, prefetch and relay work share one transfer per chunk
+        var version = Volatile.Read(ref entry.CacheVersion);
+        token.ThrowIfCancellationRequested();
         var pending = entry.Fetches.GetOrAdd(index,
-            i => new Lazy<Task<byte[]>>(() => FetchAsync(entry, i)));
+            i => new Lazy<Task<byte[]>>(() => FetchAsync(entry, i, version)));
         return await pending.Value.WaitAsync(token);
     }
 
-    private async Task<byte[]> FetchAsync(Entry entry, int index)
+    private async Task<byte[]> FetchAsync(Entry entry, int index, int version)
     {
         try
         {
@@ -304,7 +334,13 @@ internal sealed class RoomMedia : IDisposable
             }
 
             var bytes = await entry.Peer!.FetchAsync(entry.File, index, entry.Stop.Token);
-            var evicted = _cache.Write(entry.File, index, bytes, entry.Stop.Token);
+            Guid evicted;
+            lock (_trimGate)
+            {
+                // Finish any pending relay request without refilling a just-cleared cache.
+                if (version != entry.CacheVersion) return bytes;
+                evicted = _cache.Write(entry.File, index, bytes, entry.Stop.Token);
+            }
             if (evicted != Guid.Empty && evicted != entry.File.FileId && _files.TryGetValue(evicted, out var old))
             {
                 Report(old, false);
@@ -363,14 +399,17 @@ internal sealed class RoomMedia : IDisposable
     {
         _disposed = true;
         _prefetch?.Cancel();
+        _prefetchNext?.Cancel();
         _proxy.Dispose();
         foreach (var entry in _files.Values)
         {
             entry.Stop.Cancel();
+            LinkImport.Discard(entry.Local?.Import);
         }
 
-        _files.Clear();
+        foreach (var item in _offered.Values) LinkImport.Discard(item.Import);
         _offered.Clear();
+        _files.Clear();
         _cache.Dispose();
     }
 
@@ -384,6 +423,7 @@ internal sealed class RoomMedia : IDisposable
         public CancellationTokenSource Stop { get; } = new();
         public ConcurrentDictionary<int, Lazy<Task<byte[]>>> Fetches { get; } = new();
         public int Cursor;
+        public int CacheVersion;
         public int Percent;
         public int DisplayedPercent;
     }

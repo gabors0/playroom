@@ -10,12 +10,14 @@ namespace playroom.Services;
 /// <summary>Single source of truth for membership, queue order and playback decisions.</summary>
 internal sealed class HostedRoom
 {
+    internal const string CodeMismatchError = "That room code does not match the host.";
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     internal const int MaxTracks = 250;
     private readonly Dictionary<Guid, RoomMember> _members = new();
     private readonly Dictionary<Guid, Guid> _tokens = new();
     private readonly Dictionary<Guid, (RoomRole Role, long Expires)> _returning = new();
     private readonly List<RoomTrack> _queue = new();
+    private readonly List<SpotifyShare> _spotify = new();
     private readonly string _password;
     private readonly string _name;
     private Playback _playback = Playback.Stopped;
@@ -53,7 +55,7 @@ internal sealed class HostedRoom
     public RoomUpdate Snapshot(Guid id) => new(
         new Welcome(id, _name, Code, _password.Length != 0, RoomSession.Protocol,
             _tokens.TryGetValue(id, out var token) ? token : null),
-        [.. _members.Values], [.. _queue], _playback);
+        [.. _members.Values], [.. _queue], _playback, Spotify: [.. _spotify]);
 
     public RoomUpdate Join(Guid id, JoinRequest request)
     {
@@ -64,7 +66,7 @@ internal sealed class HostedRoom
 
         if (request.Code is not null && request.Code != Code)
         {
-            return new(Error: "That room code does not match the host.");
+            return new(Error: CodeMismatchError);
         }
 
         if (!ValidName(request.Name))
@@ -174,6 +176,30 @@ internal sealed class HostedRoom
 
                 return Leave(command.Target, cached, kicked: true);
 
+            case RoomAction.ShareSpotify when role.CanAddMedia():
+                if (SpotifyShare.Parse(command.Text) is not { } url || _spotify.Count >= SpotifyShare.Maximum ||
+                    command.DisplayTitle is not { Length: > 0 and <= 180 } title || title.Any(char.IsControl))
+                    return new(Error: "Check the Spotify link. Rooms can hold up to 50 shared links.");
+                if (_spotify.Any(s => s.Url == url)) return new(Error: "This Spotify link is already shared.");
+                _spotify.Insert(0, new SpotifyShare(Guid.NewGuid(), url, title, member.Name));
+                return new(Spotify: [.. _spotify], Message: new("room", $"{member.Name} shared a Spotify link.", DateTimeOffset.UtcNow, true));
+
+            case RoomAction.RemoveSpotify when role.CanEditQueue():
+                _spotify.RemoveAll(s => s.Id == command.Target);
+                return new(Spotify: [.. _spotify]);
+
+            case RoomAction.ReplaceVideo when role.CanEditQueue():
+                var active = _queue.FindIndex(t => t.Id == command.Target && t.UploaderId == sender);
+                if (active < 0 || _playback.TrackId != command.Target ||
+                    !MediaSource.VideoExtension(_queue[active].File.Extension) ||
+                    command.Tracks is not [var replacement] || !AudioMetadataReader.IsValidOffer(replacement) ||
+                    !MediaSource.VideoExtension(replacement.Extension) ||
+                    _queue.Any(t => t.File.FileId == replacement.FileId))
+                    return new(Error: "The video changed before the new quality was ready.");
+                _queue[active] = new RoomTrack(Guid.NewGuid(), replacement, sender, member.Name);
+                return Select(active, _playback.Playing, _playback.PositionAt(Environment.TickCount64))
+                    with { Queue = [.. _queue] };
+
             case RoomAction.Add when role.CanAddMedia():
                 if (command.Tracks is not { Length: > 0 } tracks || tracks.Length > MaxTracks - _queue.Count)
                 {
@@ -183,7 +209,7 @@ internal sealed class HostedRoom
                 var ids = _queue.Select(t => t.File.FileId).ToHashSet();
                 if (tracks.Any(t => !AudioMetadataReader.IsValidOffer(t) || !ids.Add(t.FileId)))
                 {
-                    return new(Error: "Select readable local audio files on this computer.");
+                    return new(Error: "Select readable audio or video files on this computer.");
                 }
 
                 foreach (var file in tracks)

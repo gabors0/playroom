@@ -26,7 +26,11 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
+        var previews = args is ["--preview", ..] or ["--links", ..];
+        var builder = AppBuilder.Configure<App>().UseHeadless(
+            new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = !previews });
+        if (previews) builder.UseSkia().WithInterFont();
+        builder.SetupWithoutStarting();
         using var done = new CancellationTokenSource();
         var result = 1;
         Dispatcher.UIThread.Post(async () =>
@@ -43,8 +47,17 @@ internal static class Program
                 _vm = vm;
                 _window = new MainWindow { DataContext = vm };
                 _window.Show();
-                if (args.Length == 0 || args is ["--lan"])
+                if (args.Length == 0 || args is ["--lan"] or ["--smoke"])
                 {
+                    if (args is ["--smoke"])
+                    {
+                        using var peer = new WebRtcRoomTransport(new WebRtcSetup(), useStun: false);
+                        Check(!peer.Closed.IsCancellationRequested, "native WebRTC library starts without signaling");
+                    }
+                    MediaImportChecks.Run();
+                    ThemeAccentChecks.Run();
+                    SettingsChecks.Run(directory);
+                    await ExperienceChecks.CheckThemesAsync(directory);
                     LanChecks.CheckAddresses();
                     await SyncChecks.CheckTimingAsync();
                     await StreamingChecks.RunAsync();
@@ -52,8 +65,39 @@ internal static class Program
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
                     await StreamingChecks.PlayBeforeCompletionAsync(path);
                     await StreamingChecks.CheckUploaderExitAsync(path);
-                    await LanChecks.CheckRoomAsync(vm, directory, path, lan: args.Length != 0);
+                    await LanChecks.CheckRoomAsync(vm, directory, path, lan: args is ["--lan"]);
                     await HostAsync(path, shorter);
+                }
+                else if (args is ["--missing-webrtc"])
+                {
+                    vm.SignalingUrlDraft = "http://127.0.0.1:1";
+                    vm.SaveSignalingUrlCommand.Execute(null);
+                    vm.CreateRoomCommand.Execute(null);
+                    await ((IAsyncRelayCommand)vm.StartSignalingCommand).ExecuteAsync(null);
+                    Check(vm.CurrentRoom?.IsHost == true && !vm.IsSignaling && !vm.HasInternetCode &&
+                          vm.StatusError.Contains("WebRTC unavailable"), "missing WebRTC leaves the local room running");
+                    vm.LeaveRoomCommand.Execute(null);
+                    vm.InternetJoinDraft = "J7K2-MP9";
+                    await ((IAsyncRelayCommand)vm.StartSignalingCommand).ExecuteAsync(null);
+                    Check(!vm.IsConnecting && !vm.IsSignaling && vm.StatusError.Contains("WebRTC unavailable"),
+                        "missing WebRTC clears the pending join");
+                }
+                else if (args is ["--preview", var folder, ..])
+                {
+                    await ExperienceChecks.PreviewAsync(vm, _window, CreateSilence(directory), folder,
+                        args.Length == 3 ? args[2] : null);
+                }
+                else if (args is ["--links", var url, ..])
+                {
+                    if (args is [_, _, "--setup"])
+                    {
+                        foreach (var tool in new[] { "yt-dlp", "deno", "ffmpeg" })
+                            await LinkImport.InstallToolAsync(directory.FullName, tool, CancellationToken.None);
+                        Environment.SetEnvironmentVariable("PATH", directory.FullName + Path.PathSeparator +
+                            Environment.GetEnvironmentVariable("PATH"));
+                    }
+                    await ExperienceChecks.LinkAsync(vm, _window, _engine, directory, url,
+                        args is [_, _, "--webrtc", var worker] ? worker : null);
                 }
                 else if (args is ["--signaling", var service])
                 {
@@ -204,6 +248,8 @@ internal static class Program
         _vm.UserName = "Guest";
         if (service == null)
         {
+            _vm.SignalingUrlDraft = "";
+            _vm.SaveSignalingUrlCommand.Execute(null);
             await CheckLocalJoinAsync(code);
         }
         else

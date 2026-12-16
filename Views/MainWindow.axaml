@@ -1,5 +1,8 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:playroom.Views"
+        xmlns:models="using:playroom.Models"
+        xmlns:services="using:playroom.Services"
         xmlns:vm="using:playroom.ViewModels"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -20,10 +23,41 @@
         <vm:MainWindowViewModel />
     </Design.DataContext>
 
+    <Window.Styles>
+        <Style Selector="ContentControl.cinema">
+            <Setter Property="Grid.ColumnSpan" Value="3" />
+        </Style>
+        <Style Selector="Border.theater">
+            <Setter Property="Grid.RowSpan" Value="4" />
+            <Setter Property="Height" Value="NaN" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Border.videoControls">
+            <Setter Property="Opacity" Value="0.16" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.videoControls:focus-within, Border.videoSurface:pointerover Border.videoControls, Border.videoControls.paused">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Border.swatchRing">
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Padding" Value="2" />
+        </Style>
+        <Style Selector="Border.swatchRing.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+    </Window.Styles>
+
     <Window.Resources>
         <!-- queue view -->
         <DataTemplate x:Key="QueueView" x:DataType="vm:MainWindowViewModel">
-            <Panel Background="{DynamicResource SemiColorBackground0}">
+            <Panel Background="{DynamicResource PlayroomSurfaceBackground}">
                 <TextBlock Text="Join or create a room to see its queue."
                            IsVisible="{Binding !IsUserInRoom}"
                            Classes="muted"
@@ -33,11 +67,70 @@
                            VerticalAlignment="Center"
                            Margin="20" />
 
-                <Grid RowDefinitions="Auto,*"
+                <Grid RowDefinitions="Auto,Auto,Auto,*"
                       IsVisible="{Binding IsUserInRoom}">
-                    <!-- queue toolbar -->
+                    <!-- video player -->
                     <Border Grid.Row="0"
-                            Background="{DynamicResource SemiColorFill0}"
+                            ZIndex="2"
+                            Classes="videoSurface"
+                            Classes.theater="{Binding ShowVideoLarge}"
+                            Background="Black"
+                            MinHeight="180"
+                            Height="220"
+                            ClipToBounds="True"
+                            IsVisible="{Binding Player.HasVideo}">
+                        <Panel>
+                            <TextBlock Text="Video paused"
+                                       Foreground="#A8FFFFFF"
+                                       IsVisible="{Binding !Player.IsPlaying}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                            <views:VideoScreen Stretch="Uniform"
+                                               IsVisible="{Binding Player.HasVideo}"
+                                               RenderOptions.BitmapInterpolationMode="HighQuality" />
+                            <Border IsVisible="{Binding CanChangeQuality}"
+                                    Classes="videoControls"
+                                    Classes.paused="{Binding !Player.IsPlaying}"
+                                    Background="#B9101020"
+                                    CornerRadius="6"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    Margin="8"
+                                    Padding="4">
+                                <Panel>
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="6"
+                                                IsVisible="{Binding !IsImporting}">
+                                        <ComboBox Width="84"
+                                                  ItemsSource="{Binding VideoQualities}"
+                                                  SelectedItem="{Binding VideoQuality, Mode=TwoWay}" />
+                                        <Button Content="Apply"
+                                                Command="{Binding ChangeQualityCommand}"
+                                                ToolTip.Tip="Prepare this quality for everyone and resume from the current position." />
+                                    </StackPanel>
+                                    <Button Content="Cancel"
+                                            Command="{Binding CancelImportCommand}"
+                                            IsVisible="{Binding IsImporting}" />
+                                </Panel>
+                            </Border>
+                            <Button HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    Margin="8"
+                                    Padding="6"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    Command="{Binding TheaterCommand}"
+                                    ToolTip.Tip="Expand video or restore the queue (Esc)"
+                                    Background="#990D1020"
+                                    Foreground="White">
+                                <PathIcon Data="{StaticResource Expand}" Width="14" Height="14" />
+                            </Button>
+                        </Panel>
+                    </Border>
+
+                    <!-- queue toolbar -->
+                    <Border Grid.Row="1"
+                            Background="{DynamicResource PlayroomToolbarBackground}"
                             BorderBrush="{DynamicResource SemiColorBorder}"
                             BorderThickness="0 0 0 1"
                             Padding="8 4">
@@ -47,6 +140,7 @@
                                        Text="{Binding QueueCountText}"
                                        FontSize="11"
                                        Classes="muted"
+                                       TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1"
                                         Orientation="Horizontal"
@@ -54,12 +148,33 @@
                                         VerticalAlignment="Center">
                                 <Button Theme="{DynamicResource BorderlessButton}"
                                         Focusable="False"
+                                        Content="{Binding SpotifyLabel}"
+                                        Command="{Binding OpenDiscoveryCommand}"
+                                        CommandParameter="spotify"
+                                        Padding="6 3"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        ToolTip.Tip="Shared Spotify links and Jam invites" />
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        Focusable="False"
+                                        IsVisible="{Binding CanAddMedia}"
+                                        Content="Search"
+                                        Command="{Binding OpenDiscoveryCommand}"
+                                        CommandParameter="youtube"
+                                        Padding="6 3"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        ToolTip.Tip="Search YouTube" />
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        Focusable="False"
                                         IsVisible="{Binding CanAddMedia}"
                                         Click="OnAddFilesClick"
                                         Padding="6 3"
                                         MinHeight="0"
                                         MinWidth="0"
-                                        ToolTip.Tip="Add local audio files (Ctrl+O)">
+                                        ToolTip.Tip="Add music or video (Ctrl+O)">
                                     <StackPanel Orientation="Horizontal"
                                                 Spacing="5"
                                                 VerticalAlignment="Center">
@@ -86,18 +201,83 @@
                         </Grid>
                     </Border>
 
-                    <Panel Grid.Row="1">
+                    <!-- compact link import bar -->
+                    <Border Grid.Row="2"
+                            IsVisible="{Binding CanAddMedia}"
+                            Background="{DynamicResource PlayroomToolbarBackground}"
+                            BorderBrush="{DynamicResource SemiColorBorder}"
+                            BorderThickness="0 0 0 1"
+                            Padding="8 5">
+                        <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto,Auto"
+                                  ColumnSpacing="6"
+                                  IsVisible="{Binding !IsImporting}">
+                                <TextBox Text="{Binding LinkDraft, Mode=TwoWay}"
+                                         MaxLength="2048"
+                                         MinHeight="28"
+                                         FontSize="12"
+                                         PlaceholderText="YouTube, Spotify, TikTok or other link"
+                                         ToolTip.Tip="YouTube, TikTok, Vimeo, Dailymotion and SoundCloud play in the room. Spotify links open in Spotify. Only share media you have permission to share.">
+                                    <TextBox.KeyBindings>
+                                        <KeyBinding Gesture="Enter"
+                                                    Command="{Binding ImportCommand}" />
+                                    </TextBox.KeyBindings>
+                                </TextBox>
+                                <ComboBox Grid.Column="1"
+                                          Width="78"
+                                          MinHeight="28"
+                                          FontSize="12"
+                                          ItemsSource="{Binding VideoQualities}"
+                                          SelectedItem="{Binding VideoQuality, Mode=TwoWay}"
+                                          IsVisible="{Binding !SpotifyDraft}"
+                                          ToolTip.Tip="Preferred video quality. The queue shows the actual resolution." />
+                                <Button Grid.Column="2"
+                                        Classes="Primary"
+                                        Content="{Binding ImportLabel}"
+                                        Command="{Binding ImportCommand}"
+                                        MinHeight="28"
+                                        Padding="10 4"
+                                        FontSize="12" />
+                            </Grid>
+                            <TextBlock Text="Link setup downloads yt-dlp, FFmpeg and Deno from GitHub."
+                                       FontSize="11"
+                                       Classes="muted"
+                                       TextWrapping="Wrap"
+                                       IsVisible="{Binding NeedsTool}" />
+                            <Grid ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="8"
+                                  IsVisible="{Binding IsImporting}">
+                                <StackPanel VerticalAlignment="Center"
+                                            Spacing="4">
+                                    <TextBlock Text="{Binding LinkStatus}"
+                                               FontSize="12"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <ProgressBar Height="3"
+                                                 IsIndeterminate="{Binding IsImporting}" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="Cancel"
+                                        Command="{Binding CancelImportCommand}"
+                                        MinHeight="26"
+                                        Padding="8 2"
+                                        FontSize="12" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- queue list -->
+                    <Panel Grid.Row="3">
                         <StackPanel IsVisible="{Binding IsQueueEmptyInRoom}"
                                     Spacing="10"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
                                     Margin="20">
-                            <TextBlock Text="No tracks in the queue yet."
+                            <TextBlock Text="No tracks in the queue yet. Drop music or video files here."
                                        Classes="muted"
                                        TextWrapping="Wrap"
                                        TextAlignment="Center"
                                        HorizontalAlignment="Center" />
-                            <Button Content="Add audio files"
+                            <Button Content="Add files"
                                     Classes="Primary"
                                     IsVisible="{Binding CanAddMedia}"
                                     Click="OnAddFilesClick"
@@ -107,7 +287,7 @@
                         <Grid RowDefinitions="Auto,*"
                               IsVisible="{Binding HasQueueTracks}">
                             <Border Grid.Row="0"
-                                    Background="{DynamicResource SemiColorFill0}"
+                                    Background="{DynamicResource PlayroomToolbarBackground}"
                                     BorderBrush="{DynamicResource SemiColorBorder}"
                                     BorderThickness="0 0 0 1"
                                     Padding="8 5">
@@ -146,7 +326,7 @@
                                      ItemsSource="{Binding Queue}"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                     Background="{DynamicResource SemiColorBackground0}"
+                                     Background="Transparent"
                                      DoubleTapped="OnQueueDoubleTapped"
                                      KeyDown="OnQueueKeyDown">
                                 <ListBox.Styles>
@@ -252,6 +432,40 @@
                                        FontWeight="SemiBold"
                                        HorizontalAlignment="Left" />
 
+                            <Grid ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="6"
+                                  IsEnabled="{Binding !IsConnecting}">
+                                <TextBox Text="{Binding JoinInput, Mode=TwoWay}"
+                                         MaxLength="180"
+                                         PlaceholderText="Paste invite link (playroom://…)"
+                                         MinHeight="34">
+                                    <TextBox.KeyBindings>
+                                        <KeyBinding Gesture="Enter"
+                                                    Command="{Binding JoinInputCommand}" />
+                                    </TextBox.KeyBindings>
+                                </TextBox>
+                                <Button Grid.Column="1"
+                                        Content="Join"
+                                        Command="{Binding JoinInputCommand}"
+                                        MinHeight="34" />
+                            </Grid>
+
+                            <StackPanel IsVisible="{Binding IsConnecting}" Spacing="5">
+                                <ProgressBar Height="3" IsIndeterminate="{Binding IsConnecting}" />
+                                <TextBlock Text="{Binding SignalingStatus}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap" />
+                                <Button Content="Cancel"
+                                        Command="{Binding CancelJoinCommand}"
+                                        MinHeight="28"
+                                        FontSize="12"
+                                        HorizontalAlignment="Left" />
+                            </StackPanel>
+
+                            <Border Height="1"
+                                    Background="{DynamicResource SemiColorBorder}"
+                                    Margin="0 4" />
+
                             <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
                                      IsEnabled="{Binding !IsConnecting}"
                                      PlaceholderText="Password (if required)"
@@ -261,7 +475,7 @@
                                      MinHeight="34" />
                             <TextBox Text="{Binding JoinCodeDraft, Mode=TwoWay}"
                                      IsEnabled="{Binding !IsConnecting}"
-                                     PlaceholderText="Local code · J7K2-MP9"
+                                     PlaceholderText="Invite code · J7K2-MP9"
                                      MaxLength="24"
                                      MinHeight="34">
                                 <TextBox.KeyBindings>
@@ -269,12 +483,18 @@
                                                 Command="{Binding JoinWithCodeCommand}" />
                                 </TextBox.KeyBindings>
                             </TextBox>
-                            <Button Content="Join on this computer"
+                            <Button Content="Join with code"
                                     IsEnabled="{Binding !IsConnecting}"
                                     Command="{Binding JoinWithCodeCommand}"
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Center"
                                     MinHeight="34" />
+                            <TextBlock IsVisible="{Binding HasSignalingService}" Classes="muted" FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Text="Checks this computer first, then joins online. Direct connections share your IP address with the host." />
+                            <TextBlock IsVisible="{Binding !HasSignalingService}" Classes="muted" FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Text="Local rooms only. Add a signaling server in Settings to join online." />
 
                             <Border Height="1"
                                     Background="{DynamicResource SemiColorBorder}"
@@ -296,28 +516,6 @@
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Center"
                                     MinHeight="34" />
-                            <Border Height="1" Background="{DynamicResource SemiColorBorder}" Margin="0 6" />
-                            <TextBlock Text="Join over the internet" FontWeight="SemiBold" />
-                            <TextBlock IsVisible="{Binding !HasSignalingService}" Classes="muted" FontSize="12"
-                                       TextWrapping="Wrap" Text="Add a signaling service in Settings to use internet codes." />
-                            <StackPanel IsVisible="{Binding HasSignalingService}" Spacing="6">
-                                <TextBlock Text="Enter the room password above if required. Direct connections share your IP address with the host."
-                                           TextWrapping="Wrap" FontSize="12" Classes="muted" />
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding !IsSignaling}"
-                                      IsEnabled="{Binding !IsConnecting}">
-                                    <TextBox Text="{Binding InternetJoinDraft, Mode=TwoWay}" MaxLength="24"
-                                             PlaceholderText="Internet code">
-                                        <TextBox.KeyBindings>
-                                            <KeyBinding Gesture="Enter" Command="{Binding StartSignalingCommand}" />
-                                        </TextBox.KeyBindings>
-                                    </TextBox>
-                                    <Button Grid.Column="1" Content="Join" Command="{Binding StartSignalingCommand}" />
-                                </Grid>
-                                <TextBlock IsVisible="{Binding IsSignaling}" Text="{Binding SignalingStatus}"
-                                           TextWrapping="Wrap" FontSize="12" />
-                                <Button IsVisible="{Binding IsSignaling}" Command="{Binding StopSignalingCommand}"
-                                        Content="Cancel" />
-                            </StackPanel>
                         </StackPanel>
 
                         <StackPanel Width="252" Margin="10 8"
@@ -432,7 +630,7 @@
                         BorderThickness="1"
                         CornerRadius="6"
                         Padding="12 8"
-                        Background="{DynamicResource SemiColorFill0}">
+                        Background="{DynamicResource PlayroomCardBackground}">
                     <Grid ColumnDefinitions="Auto,*,Auto"
                           RowDefinitions="Auto,Auto,Auto,Auto"
                           ColumnSpacing="12">
@@ -519,7 +717,7 @@
                         <StackPanel Grid.Row="3" Grid.ColumnSpan="3" IsVisible="{Binding CanOfferInternetCode}"
                                     Spacing="5" Margin="0 4 0 0">
                             <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
-                            <Button Content="Create internet code" IsVisible="{Binding !IsSignaling}"
+                            <Button Content="Create invite code" IsVisible="{Binding !IsSignaling}"
                                     Command="{Binding StartSignalingCommand}" MinHeight="28" FontSize="12" />
                             <Grid IsVisible="{Binding IsSignaling}" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
                                 <SelectableTextBlock Text="{Binding InternetCode}" FontFamily="monospace"
@@ -545,7 +743,7 @@
                            Margin="0 10 0 2" />
                 <ListBox Grid.Row="4"
                          ItemsSource="{Binding CurrentRoom.Members}"
-                         Background="{DynamicResource SemiColorBackground0}"
+                         Background="Transparent"
                          BorderBrush="{DynamicResource SemiColorBorder}"
                          BorderThickness="1"
                          CornerRadius="4"
@@ -587,6 +785,13 @@
                 </ListBox>
 
                 <Button Grid.Row="5"
+                        Content="Copy invite link"
+                        Click="OnInviteClick"
+                        IsVisible="{Binding CurrentRoom.IsHost}"
+                        HorizontalAlignment="Left"
+                        Margin="0 8 0 0"
+                        ToolTip.Tip="Paste this link into Join a room. Online invites require the same signaling server." />
+                <Button Grid.Row="5"
                         Content="Leave room"
                         Classes="Danger"
                         Command="{Binding LeaveRoomCommand}"
@@ -597,7 +802,7 @@
 
         <!-- room tab: join screen or current room -->
         <DataTemplate x:Key="RoomTabView" x:DataType="vm:MainWindowViewModel">
-            <Panel>
+            <Panel Background="{DynamicResource PlayroomSurfaceBackground}">
                 <ContentControl Content="{Binding}"
                                 ContentTemplate="{StaticResource RoomJoinView}"
                                 IsVisible="{Binding !IsUserInRoom}" />
@@ -609,7 +814,8 @@
 
         <!-- settings view -->
         <DataTemplate x:Key="SettingsView" x:DataType="vm:MainWindowViewModel">
-            <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+            <ScrollViewer Background="{DynamicResource PlayroomSurfaceBackground}"
+                          HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="20"
                             Spacing="12"
@@ -619,6 +825,16 @@
                     <TextBlock Text="General"
                                FontSize="16"
                                FontWeight="SemiBold" />
+                    <TextBlock Text="Changes haven’t been saved. Check your settings folder and available disk space."
+                               IsVisible="{Binding SettingsUnsaved}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="{DynamicResource SemiColorDanger}" />
+                    <TextBlock Text="{Binding Player.EngineWarning}"
+                               IsVisible="{Binding !Player.IsEngineAvailable}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="{DynamicResource SemiColorDanger}" />
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
                     <StackPanel Spacing="12">
@@ -646,20 +862,6 @@
                                            TextWrapping="Wrap"
                                            VerticalAlignment="Center" />
                             </Grid>
-                        </Grid>
-
-                        <!-- general -> theme -->
-                        <Grid ColumnDefinitions="100,Auto"
-                              ColumnSpacing="16">
-                            <Label Grid.Column="0"
-                                   Content="Theme"
-                                   Classes="muted"
-                                   Padding="0"
-                                   VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1"
-                                      Width="200"
-                                      ItemsSource="{Binding ThemePreferences}"
-                                      SelectedItem="{Binding ThemePreference, Mode=TwoWay}" />
                         </Grid>
 
                         <!-- general -> username (hidden in local mode) -->
@@ -699,14 +901,317 @@
                         </Grid>
                     </StackPanel>
 
+                    <!-- appearance -->
+                    <TextBlock Text="Appearance"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Margin="0 12 0 0" />
+                    <Border Height="1"
+                            Background="{DynamicResource SemiColorBorder}" />
+                    <StackPanel Spacing="12">
+                        <!-- appearance -> theme -->
+                        <Grid ColumnDefinitions="100,Auto"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Theme"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1"
+                                      Width="200"
+                                      ItemsSource="{Binding ThemePreferences}"
+                                      SelectedItem="{Binding ThemePreference, Mode=TwoWay}" />
+                        </Grid>
+
+                        <!-- appearance -> single-color palette -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Palette"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 2 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="6">
+                                <TextBlock Text="{Binding Preset.Name}"
+                                           FontSize="12"
+                                           Classes="muted" />
+                                <ItemsControl ItemsSource="{Binding Presets}"
+                                              HorizontalAlignment="Left">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="9" Rows="2" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:StudioPreset">
+                                            <Border Margin="0 0 4 4"
+                                                    Classes="swatchRing"
+                                                    Classes.selected="{Binding IsSelected}">
+                                                <Button Padding="0"
+                                                        Width="22"
+                                                        Height="22"
+                                                        MinWidth="0"
+                                                        MinHeight="0"
+                                                        CornerRadius="11"
+                                                        BorderBrush="{DynamicResource SemiColorBorder}"
+                                                        BorderThickness="1"
+                                                        Background="{Binding Swatch}"
+                                                        ToolTip.Tip="{Binding Name}"
+                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectPresetCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <PathIcon Width="11"
+                                                              Height="11"
+                                                              Data="{StaticResource CheckmarkRegular}"
+                                                              Foreground="{Binding CheckBrush}"
+                                                              IsVisible="{Binding IsSelected}" />
+                                                </Button>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- appearance -> accent color (Default and Black AMOLED themes) -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Accent"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 6 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <ComboBox Width="200"
+                                          IsVisible="{Binding CanCustomizeAccent}"
+                                          ItemsSource="{Binding AccentModes}"
+                                          SelectedItem="{Binding AccentMode, Mode=TwoWay}" />
+
+                                <StackPanel Spacing="6"
+                                            IsVisible="{Binding IsCustomAccentMode}">
+                                    <ItemsControl ItemsSource="{Binding AccentSwatches}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:AccentSwatch">
+                                                <Border Margin="0 0 4 4"
+                                                        Classes="swatchRing"
+                                                        Classes.selected="{Binding IsSelected}">
+                                                    <Button Padding="0"
+                                                            Width="22"
+                                                            Height="22"
+                                                            MinWidth="0"
+                                                            MinHeight="0"
+                                                            CornerRadius="11"
+                                                            BorderBrush="{DynamicResource SemiColorBorder}"
+                                                            BorderThickness="1"
+                                                            Background="{Binding Brush}"
+                                                            ToolTip.Tip="{Binding Hex}"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectAccentSwatchCommand}"
+                                                            CommandParameter="{Binding Hex}">
+                                                        <PathIcon Width="11"
+                                                                  Height="11"
+                                                                  Data="{StaticResource CheckmarkRegular}"
+                                                                  Foreground="{Binding CheckBrush}"
+                                                                  IsVisible="{Binding IsSelected}" />
+                                                    </Button>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Width="24"
+                                                Height="24"
+                                                CornerRadius="4"
+                                                Background="{DynamicResource PlayroomAccent}"
+                                                BorderBrush="{DynamicResource SemiColorBorder}"
+                                                BorderThickness="1"
+                                                VerticalAlignment="Center" />
+                                        <TextBox Text="{Binding CustomAccentDraft, Mode=TwoWay}"
+                                                 Width="104"
+                                                 MaxLength="7"
+                                                 FontFamily="monospace"
+                                                 PlaceholderText="#0064FA">
+                                            <TextBox.KeyBindings>
+                                                <KeyBinding Gesture="Enter"
+                                                            Command="{Binding SaveCustomAccentCommand}" />
+                                            </TextBox.KeyBindings>
+                                        </TextBox>
+                                        <Button Content="Apply"
+                                                Classes="Primary"
+                                                Command="{Binding SaveCustomAccentCommand}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel Spacing="6"
+                                            IsVisible="{Binding HasAccentHint}">
+                                    <TextBlock Text="{Binding AccentHint}"
+                                               Classes="muted"
+                                               FontSize="12"
+                                               TextWrapping="Wrap" />
+                                    <Button Content="Use Default theme"
+                                            IsVisible="{Binding !CanCustomizeAccent}"
+                                            Command="{Binding UseDefaultThemeCommand}"
+                                            HorizontalAlignment="Left" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- appearance -> Doki theme (MIT color palettes + opt-in artwork) -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Doki theme"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 6 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="8" HorizontalAlignment="Left" Width="320">
+                                <TextBox Text="{Binding DokiFilter, Mode=TwoWay}"
+                                         MaxLength="64"
+                                         PlaceholderText="Filter Doki themes…" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <ComboBox Width="252"
+                                              MaxWidth="252"
+                                              MaxDropDownHeight="300"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              PlaceholderText="None"
+                                              ItemsSource="{Binding FilteredDokiThemes}"
+                                              SelectedItem="{Binding SelectedDokiTheme, Mode=TwoWay}">
+                                        <ComboBox.Styles>
+                                            <Style Selector="ComboBoxItem">
+                                                <Setter Property="MaxWidth" Value="248" />
+                                            </Style>
+                                        </ComboBox.Styles>
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate x:DataType="models:DokiTheme">
+                                                <Grid Width="212" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                    <Ellipse Grid.Column="0"
+                                                             Width="10"
+                                                             Height="10"
+                                                             Fill="{Binding AccentBrush}"
+                                                             VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding Label}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <Button Content="Clear"
+                                            IsVisible="{Binding HasDokiTheme}"
+                                            Command="{Binding ClearDokiThemeCommand}"
+                                            VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Spacing="6" IsVisible="{Binding HasDokiTheme}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button Content="Download artwork"
+                                                Classes="Primary"
+                                                VerticalAlignment="Center"
+                                                IsVisible="{Binding !IsDokiArtworkCached}"
+                                                IsEnabled="{Binding CanDownloadDokiArtwork}"
+                                                Command="{Binding DownloadDokiArtworkCommand}" />
+                                        <Button Content="Cancel"
+                                                VerticalAlignment="Center"
+                                                IsVisible="{Binding IsDownloadingArtwork}"
+                                                Command="{Binding CancelArtworkDownloadCommand}" />
+                                        <CheckBox Content="Show artwork"
+                                                  VerticalAlignment="Center"
+                                                  IsVisible="{Binding IsDokiArtworkCached}"
+                                                  IsChecked="{Binding ShowDokiArtwork, Mode=TwoWay}" />
+                                        <Button Content="Remove artwork"
+                                                Theme="{DynamicResource BorderlessButton}"
+                                                Padding="8 4"
+                                                MinHeight="0"
+                                                VerticalAlignment="Center"
+                                                IsVisible="{Binding IsDokiArtworkCached}"
+                                                IsEnabled="{Binding !IsDownloadingArtwork}"
+                                                Command="{Binding ClearDokiArtworkCommand}" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding ArtworkStatus}"
+                                               IsVisible="{Binding HasArtworkStatus}"
+                                               Classes="muted"
+                                               FontSize="12"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="Artwork is not bundled. Downloading fetches one PNG from doki-theme/doki-theme-assets and caches it locally."
+                                               IsVisible="{Binding !IsDokiArtworkCached}"
+                                               Classes="muted"
+                                               FontSize="11"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- appearance -> custom local background image (overrides Doki art on any theme) -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Background"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 6 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Choose image…"
+                                            Click="OnChooseBackgroundImageClick" />
+                                    <Button Content="Clear"
+                                            IsVisible="{Binding HasCustomBackground}"
+                                            Command="{Binding ClearCustomBackgroundCommand}" />
+                                    <TextBlock Text="{Binding CustomBackgroundName}"
+                                               Classes="muted"
+                                               FontSize="12"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="Show any local PNG, JPEG or WebP subtly behind the main window on any theme."
+                                           Classes="muted"
+                                           FontSize="11"
+                                           TextWrapping="Wrap" />
+                                <Grid ColumnDefinitions="Auto,*,Auto"
+                                      ColumnSpacing="8"
+                                      Width="320"
+                                      HorizontalAlignment="Left"
+                                      IsVisible="{Binding HasWindowBackgroundImage}">
+                                    <TextBlock Grid.Column="0"
+                                               Text="Opacity"
+                                               Classes="muted"
+                                               FontSize="12"
+                                               VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1"
+                                            Minimum="5"
+                                            Maximum="100"
+                                            SmallChange="5"
+                                            LargeChange="10"
+                                            Value="{Binding BackgroundOpacityPercent, Mode=TwoWay}"
+                                            VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding BackgroundOpacityText}"
+                                               FontFeatures="tnum"
+                                               FontSize="12"
+                                               MinWidth="34"
+                                               TextAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- signaling server -->
                     <StackPanel Spacing="6" IsVisible="{Binding !IsLocalMode}">
-                        <TextBlock Text="Internet codes" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <TextBlock Text="Signaling server" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
                         <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
                         <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                                   Text="Use the same trusted signaling service as your friends. Leave it blank to disable internet codes." />
+                                   Text="Use the same trusted signaling server as your friends for online invites. Leave it blank to disable online invites." />
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBox Text="{Binding SignalingUrlDraft, Mode=TwoWay}" MaxLength="512"
-                                     PlaceholderText="https://your-worker.workers.dev">
+                                     PlaceholderText="https://playroom.gs0.workers.dev">
                                 <TextBox.KeyBindings>
                                     <KeyBinding Gesture="Enter" Command="{Binding SaveSignalingUrlCommand}" />
                                 </TextBox.KeyBindings>
@@ -714,6 +1219,19 @@
                             <Button Grid.Column="1" Content="Save" Command="{Binding SaveSignalingUrlCommand}" />
                         </Grid>
                         <TextBlock FontSize="12" Text="{Binding ServiceFeedback}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- room cache -->
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Room cache" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
+                        <TextBlock Text="{Binding CacheDetails}" FontFeatures="tnum" FontSize="13" />
+                        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                                   Text="Clearing keeps the current track and complete uploads whose owners left. Playback can fetch missing pieces again." />
+                        <Button Content="Clear idle cache"
+                                IsEnabled="{Binding IsInNetworkedRoom}"
+                                Command="{Binding ClearCacheCommand}"
+                                HorizontalAlignment="Left" />
                     </StackPanel>
 
                     <!-- keyboard shortcuts -->
@@ -755,7 +1273,7 @@
                         <Border Grid.Row="5" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Ctrl+O" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Add local audio files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Add music or video files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="6" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Delete" Classes="kbd" />
@@ -786,7 +1304,7 @@
                         <Border Grid.Row="10" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Esc" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Leave text field or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Leave text field, close overlay or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="11" Grid.Column="0" Classes="kbd" IsVisible="{Binding !IsLocalMode}">
                             <TextBlock Text="/" Classes="kbd" />
@@ -799,7 +1317,7 @@
 
         <!-- chat ui -->
         <DataTemplate x:Key="ChatView" x:DataType="vm:MainWindowViewModel">
-            <Panel Background="{DynamicResource SemiColorBackground0}">
+            <Panel Background="{DynamicResource PlayroomSurfaceBackground}">
                 <TextBlock Text="Join or create a room to chat."
                            IsVisible="{Binding !IsUserInRoom}"
                            Classes="muted"
@@ -858,7 +1376,7 @@
                     <Border Grid.Row="1"
                             BorderBrush="{DynamicResource SemiColorBorder}"
                             BorderThickness="0 1 0 0"
-                            Background="{DynamicResource SemiColorFill0}">
+                            Background="{DynamicResource PlayroomToolbarBackground}">
                         <Grid ColumnDefinitions="*,Auto"
                               ColumnSpacing="8"
                               Margin="8">
@@ -886,255 +1404,513 @@
         </DataTemplate>
     </Window.Resources>
 
-    <!-- main grid: content, playback controls, status bar -->
-    <Grid RowDefinitions="*,48,26">
-        <!-- large window: queue + tabs -->
-        <Grid x:Name="WideMainContent"
-              Grid.Row="0"
-              IsVisible="True">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" MinWidth="300" />
-                <ColumnDefinition Width="5" />
-                <ColumnDefinition Width="3*" MinWidth="320" />
-            </Grid.ColumnDefinitions>
+    <!-- root shell -->
+    <Panel Background="{DynamicResource PlayroomWindowBackground}">
+        <Panel IsHitTestVisible="False"
+               IsVisible="{Binding HasWindowBackgroundImage}"
+               ClipToBounds="True">
+            <Image Source="{Binding WindowBackgroundImage}"
+                   Stretch="UniformToFill"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Margin="0,0,0,74"
+                   Opacity="{DynamicResource PlayroomBgArtOpacity}"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+        </Panel>
+        <!-- main grid: content, playback controls, status bar -->
+        <Grid RowDefinitions="*,48,26">
+            <!-- large window: queue + tabs -->
+            <Grid x:Name="WideMainContent"
+                  Grid.Row="0"
+                  IsVisible="True">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" MinWidth="300" />
+                    <ColumnDefinition Width="5" />
+                    <ColumnDefinition Width="3*" MinWidth="320" />
+                </Grid.ColumnDefinitions>
 
-            <ContentControl Grid.Column="0"
-                            Content="{Binding}"
-                            ContentTemplate="{StaticResource QueueView}" />
+                <ContentControl Grid.Column="0"
+                                Content="{Binding}"
+                                ContentTemplate="{StaticResource QueueView}"
+                                Classes.cinema="{Binding ShowVideoLarge}" />
 
-            <GridSplitter Grid.Column="1"
-                          Width="5"
-                          MinWidth="5"
-                          HorizontalAlignment="Stretch"
-                          Classes="divider"
-                          ResizeDirection="Columns"
-                          ResizeBehavior="PreviousAndNext"
-                          ShowsPreview="False" />
+                <GridSplitter Grid.Column="1"
+                              IsVisible="{Binding !ShowVideoLarge}"
+                              Width="5"
+                              MinWidth="5"
+                              HorizontalAlignment="Stretch"
+                              Classes="divider"
+                              ResizeDirection="Columns"
+                              ResizeBehavior="PreviousAndNext"
+                              ShowsPreview="False" />
 
-            <Border Grid.Column="1"
-                    Width="1"
-                    HorizontalAlignment="Center"
-                    IsHitTestVisible="False"
-                    Background="{DynamicResource SemiColorBorder}" />
+                <Border Grid.Column="1"
+                        IsVisible="{Binding !ShowVideoLarge}"
+                        Width="1"
+                        HorizontalAlignment="Center"
+                        IsHitTestVisible="False"
+                        Background="{DynamicResource SemiColorBorder}" />
 
-            <TabControl x:Name="WideTabControl"
-                        Grid.Column="2"
+                <TabControl x:Name="WideTabControl"
+                            Grid.Column="2"
+                            IsVisible="{Binding !ShowVideoLarge}"
+                            SelectionChanged="OnTabSelectionChanged">
+                    <TabItem x:Name="WideRoomTab" Header="Room">
+                        <ContentControl Content="{Binding}"
+                                        ContentTemplate="{StaticResource RoomTabView}" />
+                    </TabItem>
+                    <TabItem x:Name="WideChatTab" Header="Chat">
+                        <ContentControl Content="{Binding}"
+                                        ContentTemplate="{StaticResource ChatView}" />
+                    </TabItem>
+                    <TabItem x:Name="WideSettingsTab" Header="Settings">
+                        <ContentControl Content="{Binding}"
+                                        ContentTemplate="{StaticResource SettingsView}" />
+                    </TabItem>
+                </TabControl>
+            </Grid>
+
+            <!-- small window, or local mode at any window size -->
+            <TabControl x:Name="CompactTabControl"
+                        Grid.Row="0"
+                        IsVisible="False"
                         SelectionChanged="OnTabSelectionChanged">
-                <TabItem x:Name="WideRoomTab" Header="Room">
+                <TabItem x:Name="CompactQueueTab" Header="Queue">
+                    <ContentControl Content="{Binding}"
+                                    ContentTemplate="{StaticResource QueueView}" />
+                </TabItem>
+                <TabItem x:Name="CompactRoomTab"
+                         Header="Room"
+                         IsVisible="{Binding !IsLocalMode}">
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource RoomTabView}" />
                 </TabItem>
-                <TabItem x:Name="WideChatTab" Header="Chat">
+                <TabItem x:Name="CompactChatTab"
+                         Header="Chat"
+                         IsVisible="{Binding !IsLocalMode}">
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource ChatView}" />
                 </TabItem>
-                <TabItem x:Name="WideSettingsTab" Header="Settings">
+                <TabItem x:Name="CompactSettingsTab" Header="Settings">
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource SettingsView}" />
                 </TabItem>
             </TabControl>
-        </Grid>
 
-        <!-- small window, or local mode at any window size -->
-        <TabControl x:Name="CompactTabControl"
-                    Grid.Row="0"
-                    IsVisible="False"
-                    SelectionChanged="OnTabSelectionChanged">
-            <TabItem x:Name="CompactQueueTab" Header="Queue">
-                <ContentControl Content="{Binding}"
-                                ContentTemplate="{StaticResource QueueView}" />
-            </TabItem>
-            <TabItem x:Name="CompactRoomTab"
-                     Header="Room"
-                     IsVisible="{Binding !IsLocalMode}">
-                <ContentControl Content="{Binding}"
-                                ContentTemplate="{StaticResource RoomTabView}" />
-            </TabItem>
-            <TabItem x:Name="CompactChatTab"
-                     Header="Chat"
-                     IsVisible="{Binding !IsLocalMode}">
-                <ContentControl Content="{Binding}"
-                                ContentTemplate="{StaticResource ChatView}" />
-            </TabItem>
-            <TabItem x:Name="CompactSettingsTab" Header="Settings">
-                <ContentControl Content="{Binding}"
-                                ContentTemplate="{StaticResource SettingsView}" />
-            </TabItem>
-        </TabControl>
+            <!-- playback controls -->
+            <Border Grid.Row="1"
+                    BorderBrush="{DynamicResource SemiColorBorder}"
+                    BorderThickness="0 1 0 1"
+                    Background="{DynamicResource PlayroomToolbarBackground}">
+                <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+                    <!-- transport buttons -->
+                    <Border Grid.Column="0"
+                            BorderBrush="{DynamicResource SemiColorBorder}"
+                            BorderThickness="0 0 1 0">
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="8 0"
+                                    Spacing="2"
+                                    IsEnabled="{Binding CanControlPlayback}">
+                            <Button Theme="{DynamicResource BorderlessButton}"
+                                    Focusable="False"
+                                    Padding="7"
+                                    ToolTip.Tip="Previous (P)"
+                                    Command="{Binding Player.PreviousCommand}">
+                                <PathIcon Width="16" Height="16" Data="{StaticResource PrevRegular}" />
+                            </Button>
+                            <Button Theme="{DynamicResource BorderlessButton}"
+                                    Focusable="False"
+                                    Padding="7"
+                                    ToolTip.Tip="Play / Pause (Space)"
+                                    Command="{Binding Player.PlayPauseCommand}">
+                                <Panel>
+                                    <PathIcon Width="16" Height="16"
+                                              Data="{StaticResource PlayRegular}"
+                                              IsVisible="{Binding !Player.IsPlaying}" />
+                                    <PathIcon Width="16" Height="16"
+                                              Data="{StaticResource PauseRegular}"
+                                              IsVisible="{Binding Player.IsPlaying}" />
+                                </Panel>
+                            </Button>
+                            <Button Theme="{DynamicResource BorderlessButton}"
+                                    Focusable="False"
+                                    Padding="7"
+                                    ToolTip.Tip="Next (N)"
+                                    Command="{Binding Player.NextCommand}">
+                                <PathIcon Width="16" Height="16" Data="{StaticResource NextRegular}" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
 
-        <!-- playback controls -->
-        <Border Grid.Row="1"
-                BorderBrush="{DynamicResource SemiColorBorder}"
-                BorderThickness="0 1 0 1">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto"
-                  Background="{DynamicResource SemiColorFill0}">
+                    <!-- compact album cover thumbnail -->
+                    <Border Grid.Column="1"
+                            Width="34"
+                            Height="34"
+                            CornerRadius="4"
+                            ClipToBounds="True"
+                            Margin="8 0 0 0"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding HasCover}">
+                        <Image Source="{Binding Cover}"
+                               Stretch="UniformToFill"
+                               RenderOptions.BitmapInterpolationMode="HighQuality" />
+                    </Border>
 
-                <!-- transport buttons -->
-                <Border Grid.Column="0"
-                        BorderBrush="{DynamicResource SemiColorBorder}"
-                        BorderThickness="0 0 1 0">
-                    <StackPanel Orientation="Horizontal"
+                    <!-- track timestamp -->
+                    <TextBlock Grid.Column="2"
+                               Text="{Binding Player.TimeText}"
+                               FontFeatures="tnum"
+                               FontSize="12"
+                               MinWidth="76"
+                               TextAlignment="Center"
+                               Classes.muted="{Binding !Player.HasCurrentTrack}"
+                               VerticalAlignment="Center"
+                               Margin="8 0 0 0" />
+
+                    <!-- seek bar -->
+                    <Border Grid.Column="3"
+                            Background="Transparent"
+                            PointerWheelChanged="OnSeekPointerWheelChanged">
+                        <Slider x:Name="SeekSlider"
+                                Orientation="Horizontal"
                                 VerticalAlignment="Center"
                                 Margin="8 0"
-                                Spacing="2"
-                                IsEnabled="{Binding CanControlPlayback}">
-                        <Button Theme="{DynamicResource BorderlessButton}"
-                                Focusable="False"
-                                Padding="7"
-                                ToolTip.Tip="Previous (P)"
-                                Command="{Binding Player.PreviousCommand}">
-                            <PathIcon Width="16" Height="16" Data="{StaticResource PrevRegular}" />
-                        </Button>
-                        <Button Theme="{DynamicResource BorderlessButton}"
-                                Focusable="False"
-                                Padding="7"
-                                ToolTip.Tip="Play / Pause (Space)"
-                                Command="{Binding Player.PlayPauseCommand}">
-                            <Panel>
-                                <PathIcon Width="16" Height="16"
-                                          Data="{StaticResource PlayRegular}"
-                                          IsVisible="{Binding !Player.IsPlaying}" />
-                                <PathIcon Width="16" Height="16"
-                                          Data="{StaticResource PauseRegular}"
-                                          IsVisible="{Binding Player.IsPlaying}" />
-                            </Panel>
-                        </Button>
-                        <Button Theme="{DynamicResource BorderlessButton}"
-                                Focusable="False"
-                                Padding="7"
-                                ToolTip.Tip="Next (N)"
-                                Command="{Binding Player.NextCommand}">
-                            <PathIcon Width="16" Height="16" Data="{StaticResource NextRegular}" />
-                        </Button>
-                    </StackPanel>
-                </Border>
-
-                <!-- track timestamp -->
-                <TextBlock Grid.Column="1"
-                           Text="{Binding Player.TimeText}"
-                           FontFeatures="tnum"
-                           FontSize="12"
-                           MinWidth="76"
-                           TextAlignment="Center"
-                           Classes.muted="{Binding !Player.HasCurrentTrack}"
-                           VerticalAlignment="Center"
-                           Margin="8 0 0 0" />
-
-                <!-- seek bar -->
-                <Border Grid.Column="2"
-                        Background="Transparent"
-                        PointerWheelChanged="OnSeekPointerWheelChanged">
-                    <Slider x:Name="SeekSlider"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center"
-                            Margin="8 0"
-                            Minimum="0"
-                            Maximum="{Binding Player.SeekMaximum}"
-                            SmallChange="5"
-                            LargeChange="15"
-                            Value="{Binding Player.Position, Mode=TwoWay}"
-                            IsEnabled="{Binding CanSeek}"
-                            ToolTip.Tip="{Binding Player.NowPlayingText}" />
-                </Border>
-
-                <!-- volume -->
-                <Border Grid.Column="3"
-                        Background="Transparent"
-                        BorderBrush="{DynamicResource SemiColorBorder}"
-                        BorderThickness="1 0 0 0"
-                        PointerWheelChanged="OnVolumePointerWheelChanged">
-                    <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Margin="6 0 10 0"
-                                Spacing="4">
-                        <Button Theme="{DynamicResource BorderlessButton}"
-                                Focusable="False"
-                                Padding="6"
-                                MinHeight="0"
-                                MinWidth="0"
-                                Command="{Binding Player.ToggleMuteCommand}"
-                                ToolTip.Tip="{Binding Player.MuteTooltip}">
-                            <Panel>
-                                <PathIcon Width="15" Height="15"
-                                          Data="{StaticResource SpeakerMuteRegular}"
-                                          IsVisible="{Binding Player.IsVolumeOff}" />
-                                <PathIcon Width="15" Height="15"
-                                          Data="{StaticResource Speaker1Regular}"
-                                          IsVisible="{Binding Player.IsVolumeLow}" />
-                                <PathIcon Width="15" Height="15"
-                                          Data="{StaticResource Speaker2Regular}"
-                                          IsVisible="{Binding Player.IsVolumeHigh}" />
-                            </Panel>
-                        </Button>
-                        <Slider Width="84"
                                 Minimum="0"
-                                Maximum="100"
+                                Maximum="{Binding Player.SeekMaximum}"
                                 SmallChange="5"
-                                LargeChange="10"
-                                Value="{Binding Player.Volume, Mode=TwoWay}"
-                                VerticalAlignment="Center"
-                                ToolTip.Tip="Volume (scroll or Ctrl+↑/↓)" />
-                        <TextBlock Text="{Binding Player.VolumeText}"
-                                   FontFeatures="tnum"
-                                   FontSize="12"
-                                   MinWidth="34"
-                                   TextAlignment="Right"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </Border>
-            </Grid>
-        </Border>
+                                LargeChange="15"
+                                Value="{Binding Player.Position, Mode=TwoWay}"
+                                IsEnabled="{Binding CanSeek}"
+                                ToolTip.Tip="{Binding Player.NowPlayingText}" />
+                    </Border>
 
-        <!-- statusbar -->
-        <Border Grid.Row="2"
-                Padding="10 0"
-                Background="{DynamicResource SemiColorFill0}">
-            <Grid ColumnDefinitions="*,Auto"
-                  ColumnSpacing="12">
-                <Grid Grid.Column="0"
-                      ColumnDefinitions="Auto,*"
-                      ColumnSpacing="7"
-                      VerticalAlignment="Center">
-                    <Panel Grid.Column="0"
-                           Width="7"
-                           Height="7"
-                           VerticalAlignment="Center">
-                        <Ellipse Fill="{DynamicResource SemiColorSuccess}"
-                                 IsVisible="{Binding IsConnectedToNetworkedRoom}" />
-                        <Ellipse Fill="{DynamicResource SemiColorWarning}"
-                                 IsVisible="{Binding IsReconnectingInRoom}" />
-                        <Ellipse Fill="{DynamicResource SemiColorPrimary}"
-                                 IsVisible="{Binding IsLocalMode}" />
-                        <Ellipse Fill="{DynamicResource SemiColorText3}"
-                                 IsVisible="{Binding !IsUserInRoom}" />
-                    </Panel>
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding StatusText}"
-                               FontSize="12"
-                               TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding StatusText}"
-                               VerticalAlignment="Center" />
+                    <!-- volume -->
+                    <Border Grid.Column="4"
+                            Background="Transparent"
+                            BorderBrush="{DynamicResource SemiColorBorder}"
+                            BorderThickness="1 0 0 0"
+                            PointerWheelChanged="OnVolumePointerWheelChanged">
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="6 0 10 0"
+                                    Spacing="4">
+                            <Button Theme="{DynamicResource BorderlessButton}"
+                                    Focusable="False"
+                                    Padding="6"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    Command="{Binding Player.ToggleMuteCommand}"
+                                    ToolTip.Tip="{Binding Player.MuteTooltip}">
+                                <Panel>
+                                    <PathIcon Width="15" Height="15"
+                                              Data="{StaticResource SpeakerMuteRegular}"
+                                              IsVisible="{Binding Player.IsVolumeOff}" />
+                                    <PathIcon Width="15" Height="15"
+                                              Data="{StaticResource Speaker1Regular}"
+                                              IsVisible="{Binding Player.IsVolumeLow}" />
+                                    <PathIcon Width="15" Height="15"
+                                              Data="{StaticResource Speaker2Regular}"
+                                              IsVisible="{Binding Player.IsVolumeHigh}" />
+                                </Panel>
+                            </Button>
+                            <Slider Width="84"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    SmallChange="5"
+                                    LargeChange="10"
+                                    Value="{Binding Player.Volume, Mode=TwoWay}"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="Volume (scroll or Ctrl+↑/↓)" />
+                            <TextBlock Text="{Binding Player.VolumeText}"
+                                       FontFeatures="tnum"
+                                       FontSize="12"
+                                       MinWidth="34"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
                 </Grid>
+            </Border>
 
-                <Panel Grid.Column="1"
-                       MaxWidth="340"
-                       VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Player.NowPlayingText}"
-                               FontSize="12"
-                               Classes="muted"
-                               TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding Player.NowPlayingText}"
-                               IsVisible="{Binding !HasStatusError}"
-                               VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding StatusError}"
-                               FontSize="12"
-                               Foreground="{DynamicResource SemiColorDanger}"
-                               TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding StatusError}"
-                               IsVisible="{Binding HasStatusError}"
-                               VerticalAlignment="Center" />
-                </Panel>
-            </Grid>
-        </Border>
-    </Grid>
+            <!-- statusbar -->
+            <Border Grid.Row="2"
+                    Padding="10 0"
+                    Background="{DynamicResource PlayroomToolbarBackground}">
+                <Grid ColumnDefinitions="*,Auto"
+                      ColumnSpacing="12">
+                    <Grid Grid.Column="0"
+                          ColumnDefinitions="Auto,*"
+                          ColumnSpacing="7"
+                          VerticalAlignment="Center">
+                        <Panel Grid.Column="0"
+                               Width="7"
+                               Height="7"
+                               VerticalAlignment="Center">
+                            <Ellipse Fill="{DynamicResource SemiColorSuccess}"
+                                     IsVisible="{Binding IsConnectedToNetworkedRoom}" />
+                            <Ellipse Fill="{DynamicResource SemiColorWarning}"
+                                     IsVisible="{Binding IsReconnectingInRoom}" />
+                            <Ellipse Fill="{DynamicResource SemiColorPrimary}"
+                                     IsVisible="{Binding IsLocalMode}" />
+                            <Ellipse Fill="{DynamicResource SemiColorText3}"
+                                     IsVisible="{Binding !IsUserInRoom}" />
+                        </Panel>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding StatusText}"
+                                   FontSize="12"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding StatusText}"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Panel Grid.Column="1"
+                           MaxWidth="360"
+                           VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Player.EngineWarning}"
+                                   IsVisible="{Binding !Player.IsEngineAvailable}"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource SemiColorDanger}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Player.EngineWarning}"
+                                   VerticalAlignment="Center" />
+                        <Panel IsVisible="{Binding Player.IsEngineAvailable}">
+                            <TextBlock Text="{Binding Player.NowPlayingText}"
+                                       FontSize="12"
+                                       Classes="muted"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding Player.NowPlayingText}"
+                                       IsVisible="{Binding !HasStatusError}"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="4"
+                                        IsVisible="{Binding HasStatusError}"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusError}"
+                                           FontSize="12"
+                                           MaxWidth="320"
+                                           Foreground="{DynamicResource SemiColorDanger}"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding StatusError}"
+                                           VerticalAlignment="Center" />
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        Content="×"
+                                        Click="OnDismissError"
+                                        Padding="4 0"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="Dismiss error (Esc)" />
+                            </StackPanel>
+                        </Panel>
+                    </Panel>
+                </Grid>
+            </Border>
+
+            <!-- find music modal -->
+            <Panel Grid.RowSpan="3"
+                   IsVisible="{Binding DiscoverOpen}">
+                <Border Background="#70000000"
+                        PointerPressed="DismissDiscovery" />
+                <Border Background="{DynamicResource PlayroomModalBackground}"
+                        BorderBrush="{DynamicResource SemiColorBorder}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        MaxWidth="640"
+                        MaxHeight="500"
+                        Margin="20"
+                        Padding="16">
+                    <Grid RowDefinitions="Auto,Auto,*"
+                          RowSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Find music"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Content="Done"
+                                    Command="{Binding CloseDiscoveryCommand}" />
+                        </Grid>
+
+                        <Grid Grid.Row="1"
+                              ColumnDefinitions="*,*"
+                              ColumnSpacing="8"
+                              IsVisible="{Binding CanAddMedia}">
+                            <Button Content="Spotify links"
+                                    Command="{Binding OpenDiscoveryCommand}"
+                                    CommandParameter="spotify"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    Classes.Primary="{Binding SpotifyTab}" />
+                            <Button Grid.Column="1"
+                                    Content="Search YouTube"
+                                    Command="{Binding OpenDiscoveryCommand}"
+                                    CommandParameter="youtube"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    Classes.Primary="{Binding !SpotifyTab}" />
+                        </Grid>
+
+                        <!-- spotify tab -->
+                        <Grid Grid.Row="2"
+                              RowDefinitions="Auto,Auto,*"
+                              RowSpacing="10"
+                              IsVisible="{Binding SpotifyTab}">
+                            <TextBlock Text="Open songs, albums, playlists and podcasts in Spotify. To listen together, share a Spotify Jam invite. Joining remotely requires Premium."
+                                       Classes="muted"
+                                       FontSize="12"
+                                       TextWrapping="Wrap" />
+                            <Grid Grid.Row="1"
+                                  ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="8"
+                                  IsVisible="{Binding CanAddMedia}"
+                                  IsEnabled="{Binding !IsImporting}">
+                                <TextBox Text="{Binding LinkDraft, Mode=TwoWay}"
+                                         PlaceholderText="Paste a Spotify link or Jam invite"
+                                         MaxLength="2048">
+                                    <TextBox.KeyBindings>
+                                        <KeyBinding Gesture="Enter"
+                                                    Command="{Binding ImportCommand}" />
+                                    </TextBox.KeyBindings>
+                                </TextBox>
+                                <Button Grid.Column="1"
+                                        Classes="Primary"
+                                        IsEnabled="{Binding SpotifyDraft}"
+                                        Command="{Binding ImportCommand}"
+                                        Content="Add link" />
+                            </Grid>
+                            <TextBlock Grid.Row="2"
+                                       Text="No Spotify links yet."
+                                       Classes="muted"
+                                       IsVisible="{Binding !HasSpotify}"
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="Center" />
+                            <ListBox Grid.Row="2"
+                                     ItemsSource="{Binding SpotifyLinks}"
+                                     Background="Transparent"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="models:SpotifyShare">
+                                        <Grid ColumnDefinitions="*,Auto,Auto"
+                                              ColumnSpacing="8"
+                                              Margin="0 4">
+                                            <StackPanel Spacing="2"
+                                                        VerticalAlignment="Center"
+                                                        ToolTip.Tip="{Binding Url}">
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}"
+                                                           Classes="muted"
+                                                           FontSize="12"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="Open Spotify"
+                                                    Click="OnOpenSpotify"
+                                                    ToolTip.Tip="{Binding Url}" />
+                                            <Button Grid.Column="2"
+                                                    ToolTip.Tip="Remove link"
+                                                    Theme="{DynamicResource BorderlessButton}"
+                                                    IsVisible="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).CanEditQueue}"
+                                                    Command="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).RemoveSpotifyCommand}"
+                                                    CommandParameter="{Binding}">
+                                                <PathIcon Data="{StaticResource DeleteRegular}" Height="14" Width="14" />
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- youtube search tab -->
+                        <Grid Grid.Row="2"
+                              RowDefinitions="Auto,Auto,*"
+                              RowSpacing="10"
+                              IsVisible="{Binding !SpotifyTab}">
+                            <Grid ColumnDefinitions="*,Auto,Auto"
+                                  ColumnSpacing="8"
+                                  IsEnabled="{Binding !IsImporting}">
+                                <TextBox Text="{Binding SearchText, Mode=TwoWay}"
+                                         PlaceholderText="Song and artist"
+                                         MaxLength="140">
+                                    <TextBox.KeyBindings>
+                                        <KeyBinding Gesture="Enter"
+                                                    Command="{Binding SearchCommand}" />
+                                    </TextBox.KeyBindings>
+                                </TextBox>
+                                <ComboBox Grid.Column="1"
+                                          Width="84"
+                                          ItemsSource="{Binding VideoQualities}"
+                                          SelectedItem="{Binding VideoQuality, Mode=TwoWay}" />
+                                <Button Grid.Column="2"
+                                        Classes="Primary"
+                                        Command="{Binding SearchCommand}"
+                                        Content="{Binding SearchLabel}" />
+                            </Grid>
+                            <StackPanel Grid.Row="1" Spacing="4">
+                                <TextBlock Text="Setup downloads missing tools from GitHub (yt-dlp, FFmpeg and Deno)."
+                                           Classes="muted"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           IsVisible="{Binding NeedsTool}" />
+                                <TextBlock Text="{Binding SearchHint}"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           IsVisible="{Binding !IsImporting}" />
+                                <Grid ColumnDefinitions="*,Auto"
+                                      ColumnSpacing="8"
+                                      IsVisible="{Binding IsImporting}">
+                                    <TextBlock Text="{Binding LinkStatus}"
+                                               FontSize="12"
+                                               VerticalAlignment="Center" />
+                                    <Button Grid.Column="1"
+                                            Content="Cancel"
+                                            Command="{Binding CancelImportCommand}" />
+                                </Grid>
+                            </StackPanel>
+                            <ListBox Grid.Row="2"
+                                     ItemsSource="{Binding Matches}"
+                                     Background="Transparent"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="services:VideoMatch">
+                                        <Grid ColumnDefinitions="*,Auto,Auto"
+                                              ColumnSpacing="6"
+                                              Margin="0 4">
+                                            <StackPanel Spacing="2"
+                                                        ToolTip.Tip="{Binding Url}">
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontWeight="SemiBold"
+                                                           MaxLines="2"
+                                                           TextWrapping="Wrap"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}"
+                                                           Classes="muted"
+                                                           FontSize="12"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Theme="{DynamicResource BorderlessButton}"
+                                                    Content="Preview"
+                                                    VerticalAlignment="Center"
+                                                    Click="OnPreviewMatch"
+                                                    ToolTip.Tip="Open this result on YouTube" />
+                                            <Button Grid.Column="2"
+                                                    Content="Add to queue"
+                                                    VerticalAlignment="Center"
+                                                    Command="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).AddMatchCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Panel>
+        </Grid>
+    </Panel>
 </Window>

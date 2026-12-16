@@ -39,6 +39,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             {
                 SaveSettings(_settings with { Theme = value });
                 ApplyTheme(value);
+                OnPropertyChanged(nameof(IsAmoledBlack));
             }
         }
     }
@@ -78,6 +79,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (SetProperty(ref _currentRoom, value))
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
+                OnPropertyChanged(nameof(InviteLink));
+                OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
@@ -319,13 +322,24 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _userName = string.IsNullOrWhiteSpace(_settings.UserName) ? "Guest" : _settings.UserName;
         _settings = _settings with { UserName = _userName };
         _themePreference = _settings.Theme;
+        _accentMode = _settings.AccentMode;
+        _customAccent = ThemeAccentResolver.NormalizeHex(_settings.CustomAccent);
+        _customAccentDraft = _customAccent;
         _isLocalMode = _settings.LocalMode;
+        InitializeStudio(mediaPlayer);
+        InitializeDoki();
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
         Player.ErrorOccurred += ShowStatusError;
         Player.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
+            {
+                if (!Player.HasVideo) ShowVideoLarge = false;
+                OnPropertyChanged(nameof(CanChangeQuality));
+                _ = UpdateCoverAsync(Player.CurrentTrack);
+            }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
@@ -339,8 +353,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
         _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
         CreateRoomCommand = new RelayCommand(CreateRoom);
-        JoinWithCodeCommand = new AsyncRelayCommand(() => JoinAsync(withCode: true));
-        JoinLocalCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false));
+        JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
+        JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
         SaveSignalingUrlCommand = new RelayCommand(SaveSignalingUrl);
         StartSignalingCommand = new AsyncRelayCommand(StartSignalingAsync);
@@ -348,9 +362,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
+        SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
+        SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
+        UseDefaultThemeCommand = new RelayCommand(() =>
+        {
+            SelectedDokiTheme = null;
+            Preset = Presets[0];
+        });
 
         Queue.CollectionChanged += (_, _) =>
         {
+            OnPropertyChanged(nameof(CacheDetails));
             OnPropertyChanged(nameof(HasQueueTracks));
             OnPropertyChanged(nameof(IsQueueEmptyInRoom));
             OnPropertyChanged(nameof(QueueCountText));
@@ -452,12 +474,18 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        Player.Stop();
         CloseConnection();
+        ClearSoloImports();
         _statusErrorTimer.Stop();
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
+        DisposeDoki();
+        _cover?.Dispose();
+        _cover = null;
+        _coverVersion++;
     }
 
     public void ClearStatusError()
@@ -515,26 +543,48 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private readonly JsonSettingsService _settingsService;
     private AppSettings _settings = new();
+    private bool _settingsUnsaved;
+    public bool SettingsUnsaved
+    {
+        get => _settingsUnsaved;
+        private set => SetProperty(ref _settingsUnsaved, value);
+    }
 
     // saves all local settings in one file
     private void SaveSettings(AppSettings settings)
     {
         _settings = settings;
-        _settingsService.Save(settings);
+        try
+        {
+            _settingsService.Save(settings);
+            SettingsUnsaved = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SettingsUnsaved = true;
+            ClearUserNameSaved();
+            ShowStatusError("Changes apply to this session only. Check space and write access to your settings folder.");
+        }
     }
 
-    // switches avalonia between system, light, and dark themes
-    private static void ApplyTheme(ThemePreference preference)
+    // switches avalonia between system, light, dark, and black themes
+    private void ApplyTheme(ThemePreference preference)
     {
         if (Application.Current is null)
         {
             return;
         }
 
+        if (preference != ThemePreference.Black && _selectedDokiTheme is { } doki)
+        {
+            Application.Current.RequestedThemeVariant = doki.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
+            return;
+        }
+
         Application.Current.RequestedThemeVariant = preference switch
         {
+            ThemePreference.Dark or ThemePreference.Black => ThemeVariant.Dark,
             ThemePreference.Light => ThemeVariant.Light,
-            ThemePreference.Dark => ThemeVariant.Dark,
             _ => ThemeVariant.Default,
         };
     }
@@ -549,7 +599,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        UserName = userName;
+        if (userName == UserName && SettingsUnsaved) SaveSettings(_settings);
+        else UserName = userName;
+        if (SettingsUnsaved) return;
         UserNameDraft = string.Empty;
         IsUserNameSaved = true;
         _userNameSavedTimer.Stop();
@@ -605,6 +657,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Player.OnTrackRemoved(track);
         Queue.Remove(track);
+        if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import.Import);
     }
 
     private void ClearQueue()
@@ -622,10 +675,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Player.Stop();
         Queue.Clear();
+        ClearSoloImports();
     }
 
     private void ClearRoomForms()
     {
+        JoinInput = "";
+        InternetJoin = false;
+        LinkDraft = "";
         JoinCodeDraft = string.Empty;
         InternetJoinDraft = string.Empty;
         LanAddressDraft = string.Empty;
@@ -651,9 +708,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void LeaveRoom()
     {
-        CloseConnection();
         Player.Stop();
+        CloseConnection();
+        ClearDiscovery();
         Queue.Clear();
+        ClearSoloImports();
         ChatMessages.Clear();
         ChatDraft = string.Empty;
         ClearStatusError();

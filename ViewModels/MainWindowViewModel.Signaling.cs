@@ -83,9 +83,11 @@ public partial class MainWindowViewModel
                 StopSignaling();
                 SaveSettings(_settings with { SignalingUrl = url });
             }
+            else if (SettingsUnsaved) SaveSettings(_settings);
 
             SignalingUrlDraft = url;
-            ServiceFeedback = url.Length == 0 ? "Internet codes disabled." : "Service address saved.";
+            ServiceFeedback = SettingsUnsaved ? "Changed for this session only." :
+                url.Length == 0 ? "Online invites disabled." : "Signaling server saved.";
             OnPropertyChanged(nameof(HasSignalingService));
             OnPropertyChanged(nameof(CanOfferInternetCode));
         }
@@ -106,13 +108,16 @@ public partial class MainWindowViewModel
         using var opening = new CancellationTokenSource();
         _openingSignal = opening;
         ClearStatusError();
-        SignalingStatus = CanOfferInternetCode ? "Creating internet code…" : "Connecting directly to the host…";
+        SignalingStatus = CanOfferInternetCode ? "Creating invite code…" : "Connecting directly to the host…";
         NotifySignalingState();
         try
         {
-            if (!CanOfferInternetCode)
+            var hosting = CanOfferInternetCode;
+            if (!hosting) SetJoining(opening);
+            await Task.Run(WebRtcRoomTransport.EnsureAvailable, opening.Token);
+            if (opening.IsCancellationRequested) return;
+            if (!hosting)
             {
-                SetJoining(opening);
                 var room = await RoomSession.JoinInternetAsync(UserName, JoinPasswordDraft, _settings.SignalingUrl,
                     InternetJoinDraft, opening.Token);
                 if (opening.IsCancellationRequested)
@@ -143,7 +148,7 @@ public partial class MainWindowViewModel
             {
                 SignalingStatus = "";
                 ShowStatusError(ex is InvalidDataException ? ex.Message :
-                    "Could not connect. Check the signaling service address and room capacity.");
+                    "Could not connect. Check the signaling server address and room capacity.");
             }
         }
         finally
@@ -161,7 +166,7 @@ public partial class MainWindowViewModel
     {
         var expires = connection.ExpiresAt.LocalDateTime.ToShortTimeString();
         SignalingStatus = $"Accepting guests · Expires at {expires}";
-        var ended = "The internet code expired. Create another to invite more people.";
+        var ended = "The invite code expired. Create another to invite more people.";
         _invites = new WebRtcInvites(connection, _session!);
         try
         {
@@ -208,6 +213,7 @@ public partial class MainWindowViewModel
     {
         OnPropertyChanged(nameof(IsSignaling));
         OnPropertyChanged(nameof(InternetCode));
+        OnPropertyChanged(nameof(InviteLink));
         OnPropertyChanged(nameof(HasInternetCode));
     }
 }

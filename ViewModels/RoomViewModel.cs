@@ -130,6 +130,7 @@ public sealed class RoomMemberViewModel : ViewModelBase
             if (SetProperty(ref _name, value))
             {
                 OnPropertyChanged(nameof(DisplayName));
+                OnPropertyChanged(nameof(Initial));
             }
         }
     }
@@ -152,6 +153,8 @@ public sealed class RoomMemberViewModel : ViewModelBase
     public bool IsLocal { get; }
 
     public string DisplayName => IsLocal ? $"{Name} (you)" : Name;
+    public string Initial => string.IsNullOrEmpty(Name) ? "?" :
+        System.Globalization.StringInfo.GetNextTextElement(Name).ToUpperInvariant();
 
     public string RoleText => Role.ToString();
 }

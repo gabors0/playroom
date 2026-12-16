@@ -25,7 +25,8 @@ internal static class SignalingChecks
             }
         }
 
-        Check(!host.HasSignalingService && !host.IsSignaling, "signaling disabled by default");
+        Check(host.HasSignalingService && host.SignalingUrlDraft == AppSettings.DefaultSignalingUrl && !host.IsSignaling,
+            "default signaling server is preconfigured without connecting");
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = limit.Token;
         await using var first = await SignalingClient.OpenAsync(service, null, token);
@@ -90,10 +91,11 @@ internal static class SignalingChecks
         Check(!guest.IsSignaling && guest.StatusError.Contains("expired"), "expired code rejected by the app");
         await StartAsync(host);
         Check(host.HasInternetCode, "host can create another code");
-        guest.InternetJoinDraft = host.InternetCode;
+        guest.JoinCodeDraft = host.InternetCode;
         guest.JoinPasswordDraft = "local-room-only";
-        await StartAsync(guest);
-        Check(guest.IsUserInRoom, "new code accepts WebRTC connections");
+        await ((IAsyncRelayCommand)guest.JoinWithCodeCommand).ExecuteAsync(null);
+        Check(guest.IsUserInRoom && guest.CurrentRoom?.ConnectionKind == RoomConnectionKind.JoinedOverWebRtc,
+            "unified code input falls back from local host to online WebRTC room");
         host.LeaveRoomCommand.Execute(null);
         Check(!host.IsSignaling && host.InternetCode == "", "leaving clears the host code");
         await Until(() => !guest.IsUserInRoom && guest.StatusError.Contains("host"), "host closes WebRTC room");

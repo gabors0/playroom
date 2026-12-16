@@ -1,0 +1,261 @@
+using CommunityToolkit.Mvvm.Input;
+using Avalonia.Headless;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using playroom.Views;
+using playroom.Models;
+using playroom.Services;
+using playroom.ViewModels;
+using static playroom.Tests.Program;
+
+namespace playroom.Tests;
+
+/// <summary>Checks public media with a local uploader and an independent playback engine.</summary>
+internal static class ExperienceChecks
+{
+    public static async Task CheckThemesAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "appearance.json"));
+        var sampleBg = CreateTestPng(directory, "custom-bg.png");
+        using (var vm = new MainWindowViewModel(() => { }, null, settings))
+        {
+            Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
+                "17 unique inline single-color presets");
+            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.Preset.IsSelected &&
+                  vm.Presets.Count(p => p.IsSelected) == 1 && vm.CanCustomizeAccent && !vm.HasDokiTheme,
+                "first launch uses the Default classic theme with selection indicator");
+
+            // test Black (AMOLED) + custom & system accent controls on Default theme
+            vm.ThemePreference = ThemePreference.Black;
+            Check(vm.IsAmoledBlack, "Black (AMOLED) theme flag active");
+            vm.CustomAccentDraft = "bad";
+            vm.SaveCustomAccentCommand.Execute(null);
+            Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default, "invalid custom accent hex rejected");
+            vm.SelectAccentSwatchCommand.Execute("#E11D48");
+            Check(vm.AccentMode == AccentSource.Custom && vm.CustomAccent == "#E11D48" && vm.IsCustomAccentMode &&
+                  vm.AccentSwatches.Single(s => s.IsSelected).Hex == "#E11D48",
+                "accent swatch switches to custom accent and highlights active circle");
+            vm.AccentMode = AccentSource.System;
+            Check(vm.AccentMode == AccentSource.System && !vm.IsCustomAccentMode, "system accent mode selectable");
+
+            // test inline single-color preset selection
+            var aurora = vm.Presets.Single(p => p.Name == "Aurora");
+            vm.SelectPresetCommand.Execute(aurora);
+            Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 && !vm.CanCustomizeAccent,
+                "inline color circle activates preset and updates selection indicator");
+
+            // test Doki theme catalog, filter, selection, and local custom background image
+            Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
+                "embedded Doki Theme catalog loaded");
+            vm.DokiFilter = "zero two";
+            Check(vm.FilteredDokiThemes.Length > 0 &&
+                  vm.FilteredDokiThemes.All(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase) ||
+                      t.DisplayName.Contains("Zero Two", StringComparison.OrdinalIgnoreCase)),
+                "Doki filter narrows themes by character");
+            var doki = vm.FilteredDokiThemes[0];
+            vm.SelectedDokiTheme = doki;
+            Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork && vm.Presets.All(p => !p.IsSelected),
+                "Doki theme selected without auto-downloading artwork and clears palette circle indicator");
+            vm.SetCustomBackground(sampleBg);
+            Check(vm.HasCustomBackground && vm.CustomBackgroundName == "custom-bg.png",
+                "custom background metadata updated");
+            vm.ThemePreference = ThemePreference.Black;
+        }
+        using var restored = new MainWindowViewModel(() => { }, null, settings);
+        Check(restored.Preset.Name == "Aurora" &&
+            restored.ThemePreference == ThemePreference.Black &&
+            restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48" &&
+            restored.HasDokiTheme && restored.HasCustomBackground,
+            "theme, AMOLED black, accent, Doki theme, and custom background survive restart");
+        restored.ClearCustomBackgroundCommand.Execute(null);
+        Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage, "clearing custom background removes image");
+        restored.UseDefaultThemeCommand.Execute(null);
+        Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
+            "UseDefaultThemeCommand restores Default preset and clears Doki theme");
+        restored.ThemePreference = ThemePreference.System;
+    }
+
+    private static string CreateTestPng(DirectoryInfo directory, string name)
+    {
+        var path = Path.Combine(directory.FullName, name);
+        // valid 1x1 RGBA PNG that works without Skia in headless smoke tests
+        byte[] png =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+            0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99,
+            0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+            0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+        ];
+        File.WriteAllBytes(path, png);
+        return path;
+    }
+
+    public static async Task PreviewAsync(MainWindowViewModel vm, MainWindow window, string audio, string folder,
+        string? sample)
+    {
+        Directory.CreateDirectory(folder);
+        async Task SaveAsync(string name)
+        {
+            await Task.Delay(350);
+            using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("No frame");
+            frame.Save(Path.Combine(folder, name + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        }
+
+        vm.ThemePreference = ThemePreference.Light;
+        await SaveAsync("home");
+        vm.ThemePreference = ThemePreference.Black;
+        vm.SelectAccentSwatchCommand.Execute("#E11D48");
+        var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+        wideTabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+        await SaveAsync("amoled-settings");
+        var doki = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
+        vm.SelectedDokiTheme = doki;
+        vm.ThemePreference = ThemePreference.Dark;
+        await SaveAsync("doki-settings");
+        var bgPath = CreateTestPng(new DirectoryInfo(folder), "sample-bg.png");
+        vm.SetCustomBackground(bgPath);
+        await Until(() => vm.HasWindowBackgroundImage, "Skia decoded local custom background image");
+        vm.ClearCustomBackgroundCommand.Execute(null);
+        File.Delete(bgPath);
+        wideTabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
+        vm.NewRoomNameDraft = "Late night radio";
+        vm.CreateRoomCommand.Execute(null);
+        await vm.AddLocalFilesAsync([audio, audio, audio]);
+        vm.Player.PlayPauseCommand.Execute(null);
+        await SaveAsync("room");
+        vm.SpotifyLinks.Add(new SpotifyShare(Guid.NewGuid(), "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
+            "Global Warming", vm.UserName));
+        vm.OpenDiscoveryCommand.Execute("spotify");
+        await SaveAsync("spotify");
+        vm.OpenDiscoveryCommand.Execute("youtube");
+        await SaveAsync("discover");
+        vm.DiscoverOpen = false;
+        if (sample != null)
+        {
+            await vm.AddLocalFilesAsync([sample]);
+            vm.PlayTrackCommand.Execute(vm.Queue.Last());
+            await Until(() => vm.Player.Position > .5, "video in preview");
+            vm.Player.Position = 40;
+            await Task.Delay(750);
+            await SaveAsync("video");
+            vm.ShowVideoLarge = true;
+            await SaveAsync("expanded");
+        }
+        vm.LeaveRoomCommand.Execute(null);
+        Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
+        vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
+        vm.JoinForm = true;
+        window.Width = 560;
+        window.Height = 650;
+        await SaveAsync("compact");
+        vm.IsLocalMode = true;
+        await SaveAsync("solo");
+    }
+
+    internal static async Task LinkAsync(MainWindowViewModel host, MainWindow window, LibVlcMediaPlayer player, DirectoryInfo directory,
+        string url, string? service)
+    {
+        host.CreateRoomCommand.Execute(null);
+        Check(host.CurrentRoom?.IsHost == true && !host.NeedsTool, "room and link helper ready");
+        var remoteEngine = new LibVlcMediaPlayer();
+        using var remote = new MainWindowViewModel(() => { }, remoteEngine,
+            new JsonSettingsService(Path.Combine(directory.FullName, "links.json")));
+        if (service != null)
+        {
+            Check(SignalingClient.ServiceUri(service).IsLoopback, "isolated test signaling service");
+            foreach (var vm in new[] { host, remote })
+            {
+                vm.SignalingUrlDraft = service;
+                vm.SaveSignalingUrlCommand.Execute(null);
+            }
+            await ((IAsyncRelayCommand)host.StartSignalingCommand).ExecuteAsync(null);
+            Check(host.HasInternetCode, "internet invite for provider test");
+        }
+        remote.JoinInput = host.InviteLink;
+        await ((IAsyncRelayCommand)remote.JoinInputCommand).ExecuteAsync(null);
+        var kind = service == null ? RoomConnectionKind.JoinedWithCode : RoomConnectionKind.JoinedOverWebRtc;
+        Check(remote.CurrentRoom?.ConnectionKind == kind && !remote.CanAddMedia, $"invite opened as listener ({kind})");
+        host.LinkDraft = "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy?si=test";
+        await ((IAsyncRelayCommand)host.ImportCommand).ExecuteAsync(null);
+        await Until(() => remote.SpotifyLinks.Count == 1, "Spotify album shared with listener");
+        Check(remote.SpotifyLinks[0].Url.EndsWith("4aawyAB9vmqN3uQ7FjRGTy", StringComparison.Ordinal) &&
+            host.Queue.Count == 0, $"Spotify preview, no autoplay: {remote.SpotifyLinks[0].Title}");
+        host.RemoveSpotifyCommand.Execute(host.SpotifyLinks[0]);
+        await Until(() => remote.SpotifyLinks.Count == 0, "Spotify removal reaches listener");
+        host.DiscoverOpen = false;
+        remote.LinkDraft = url;
+        await ((IAsyncRelayCommand)remote.ImportCommand).ExecuteAsync(null);
+        Check(host.Queue.Count == 0, "listener import blocked");
+        if (url.EndsWith("aqz-KE-bpKQ", StringComparison.Ordinal))
+        {
+            host.SearchText = "Big Buck Bunny Blender Foundation";
+            await ((IAsyncRelayCommand)host.SearchCommand).ExecuteAsync(null);
+            Check(host.Matches.Length > 0 && host.Queue.Count == 0 && remote.Queue.Count == 0, "search does not enqueue without review");
+            var selected = host.Matches.FirstOrDefault(m => m.Url == url);
+            if (selected != null) await ((IAsyncRelayCommand)host.AddMatchCommand).ExecuteAsync(selected);
+            else
+            {
+                host.LinkDraft = url;
+                await ((IAsyncRelayCommand)host.ImportCommand).ExecuteAsync(null);
+            }
+        }
+        else
+        {
+            host.LinkDraft = url;
+            await ((IAsyncRelayCommand)host.ImportCommand).ExecuteAsync(null);
+        }
+        Check(host.Queue.Count == 1, $"provider returned playable media {host.StatusError}".Trim());
+        await Until(() => remote.Queue.Count == 1, "link shared with listener");
+        var video = MediaLink.Parse(url).Provider != "SoundCloud";
+        var path = host.Queue[0].Source.Location;
+        Check(host.Queue[0].Title == remote.Queue[0].Title && remote.Queue[0].Source.IsVideo == video &&
+            remote.Queue[0].IsRemote && new Uri(remote.Queue[0].Source.Location).IsLoopback,
+            "remote item has the same title, media type and a local proxy");
+        host.Player.PlayPauseCommand.Execute(null);
+        await Until(() => (!video || player.Frames.Displayed > 4 && remoteEngine.Frames.Displayed > 4) &&
+            player.Position.TotalMilliseconds > 300 && remoteEngine.Position.TotalMilliseconds > 300,
+            "both engines started playback");
+        if (video)
+            await Until(() => window.GetVisualDescendants().OfType<VideoScreen>()
+                .Any(screen => screen.IsEffectivelyVisible && screen.Source?.Size.Width > 0),
+                "decoded video reached the desktop player");
+        await Until(() => Math.Abs((player.Position - remoteEngine.Position).TotalMilliseconds) < 400,
+            "timeline aligned");
+        host.Player.PlayPauseCommand.Execute(null);
+        await Until(() => !remote.Player.IsPlaying, "paused for everyone");
+        if (video)
+        {
+            var wideScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
+            window.Width = 600;
+            await Until(() => window.ClientSize.Width < 700 && window.GetVisualDescendants().OfType<VideoScreen>()
+                .Any(s => s != wideScreen && s.IsEffectivelyVisible && s.Source != null), "paused video visible in compact layout");
+            window.Width = 1200;
+        }
+        host.Player.Position = 3;
+        await Until(() => Math.Abs(remote.Player.Position - 3) < 0.1, "remote paused seek");
+        if (url.EndsWith("aqz-KE-bpKQ", StringComparison.Ordinal))
+        {
+            Check(host.CanChangeQuality && !remote.CanChangeQuality, "only uploader with queue control can change quality");
+            Check(host.Queue[0].Album?.Contains("1080p") == true, $"1080p selected, got {host.Queue[0].Album}");
+            var screen = window.GetVisualDescendants().OfType<VideoScreen>().First(s => s.IsEffectivelyVisible);
+            await Until(() => screen.Source?.Size.Width >= 1900, "Full HD video reached the desktop");
+            host.VideoQuality = "360p";
+            await ((IAsyncRelayCommand)host.ChangeQualityCommand).ExecuteAsync(null);
+            await Until(() => !File.Exists(path) && remote.Queue.SingleOrDefault()?.Album?.Contains("360p") == true,
+                "room switched to 360p without creating another entry");
+            Check(!remote.Player.IsPlaying && Math.Abs(remote.Player.Position - 3) < .1, "quality change kept paused position");
+            path = host.Queue[0].Source.Location;
+        }
+        host.Player.PlayPauseCommand.Execute(null);
+        await Until(() => remoteEngine.IsPlaying && remoteEngine.Position.TotalSeconds > 3, "playback resumed at seek");
+        host.ClearQueueCommand.Execute(null);
+        await Until(() => !File.Exists(path) && remote.Queue.Count == 0, "clearing releases the temporary source");
+        host.LeaveRoomCommand.Execute(null);
+        Console.WriteLine($"PASS: shared {MediaLink.Parse(url).Provider} playback");
+    }
+}

@@ -5,15 +5,33 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- The XAML compiler otherwise embeds the absolute path of the portable PDB. -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DefaultItemExcludes>$(DefaultItemExcludes);Signaling/node_modules/**;Signaling/.wrangler/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- The VLC package defaults to all three Windows architectures on AnyCPU builds. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <VlcWindowsX64Enabled Condition="'$(RuntimeIdentifier)' != 'win-x64'">false</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled Condition="'$(RuntimeIdentifier)' != 'win-x86'">false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled Condition="'$(RuntimeIdentifier)' != 'win-arm64'">false</VlcWindowsArm64Enabled>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Remove="Tests/**/*.cs" />
     <InternalsVisibleTo Include="Playroom.Integration" />
     <Folder Include="Models\" />
-    <AvaloniaResource Include="Assets\**" />
+    <AvaloniaResource Include="Assets/avalonia-logo.ico" />
+    <AvaloniaResource Include="Assets/doki-themes.json" />
   </ItemGroup>
+
+  <!-- Native packages also contribute debugging symbols and linker libraries. -->
+  <Target Name="OmitDevelopmentFiles" AfterTargets="ComputeFilesToPublish" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+          Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb' or '%(ResolvedFileToPublish.Extension)' == '.lib'" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.6" />
@@ -29,6 +47,6 @@
     <PackageReference Include="Semi.Avalonia" Version="12.1.0.2" />
     <PackageReference Include="TagLibSharp" Version="2.3.0" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24"
-                      Condition="$([MSBuild]::IsOSPlatform('Windows')) or $(RuntimeIdentifier.StartsWith('win'))" />
+                      Condition="('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))) or $(RuntimeIdentifier.StartsWith('win-'))" />
   </ItemGroup>
 </Project>

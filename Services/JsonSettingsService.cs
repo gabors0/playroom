@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using playroom.Models;
 
 namespace playroom.Services;
@@ -11,7 +13,6 @@ namespace playroom.Services;
 public sealed class JsonSettingsService
 {
     private const string SettingsFileName = "settings.json";
-    private const string AppFolderName = "playroom";
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -21,10 +22,7 @@ public sealed class JsonSettingsService
     private readonly string _settingsPath;
 
     public JsonSettingsService()
-        : this(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            AppFolderName,
-            SettingsFileName))
+        : this(AppPaths.Data is { } folder ? Path.Combine(folder, SettingsFileName) : "")
     {
     }
 
@@ -38,13 +36,37 @@ public sealed class JsonSettingsService
     {
         try
         {
-            if (!File.Exists(_settingsPath))
+            var stored = WithProfileAccess(() => File.Exists(_settingsPath)
+                ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsPath)) ?? new AppSettings()
+                : new AppSettings());
+            var name = stored.UserName?.Trim();
+            var dokiThemeId = stored.DokiThemeId?.Trim();
+            var customBackgroundPath = stored.CustomBackgroundPath?.Trim();
+            var service = "";
+            if (!string.IsNullOrWhiteSpace(stored.SignalingUrl))
             {
-                return new AppSettings();
+                try { service = SignalingClient.ServiceUri(stored.SignalingUrl).GetLeftPart(UriPartial.Authority); }
+                catch (InvalidDataException) { /* leave invalid service addresses disabled */ }
             }
 
-            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsPath))
-                ?? new AppSettings();
+            return stored with
+            {
+                UserName = name is { Length: > 0 and <= 48 } && !name.Any(char.IsControl)
+                    ? name : "Guest",
+                Theme = Enum.IsDefined(stored.Theme) ? stored.Theme : ThemePreference.System,
+                SignalingUrl = service,
+                Preset = string.IsNullOrWhiteSpace(stored.Preset) ? "Default" : stored.Preset,
+                VideoQuality = Array.IndexOf(LinkImport.Qualities, stored.VideoQuality) >= 0 ? stored.VideoQuality : 1080,
+                AccentMode = Enum.IsDefined(stored.AccentMode) ? stored.AccentMode : AccentSource.Default,
+                CustomAccent = ThemeAccentResolver.NormalizeHex(stored.CustomAccent),
+                DokiThemeId = dokiThemeId is { Length: > 0 and <= 64 } && !dokiThemeId.Any(char.IsControl)
+                    ? dokiThemeId : "",
+                CustomBackgroundPath = customBackgroundPath is { Length: > 0 and <= 1024 } && !customBackgroundPath.Any(char.IsControl)
+                    ? customBackgroundPath : "",
+                BackgroundOpacity = double.IsFinite(stored.BackgroundOpacity) && stored.BackgroundOpacity > 0
+                    ? Math.Clamp(stored.BackgroundOpacity, 0.05, 1.0)
+                    : 0.30
+            };
         }
         catch (IOException)
         {
@@ -66,10 +88,43 @@ public sealed class JsonSettingsService
 
         if (string.IsNullOrEmpty(directory))
         {
-            throw new InvalidOperationException("The settings path must include a directory.");
+            throw new IOException("No user folder is available for settings.");
         }
 
         Directory.CreateDirectory(directory);
-        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(settings, SerializerOptions));
+        // Keep the last complete file readable even when two windows save at once.
+        var temporary = Path.Combine(directory, $".settings-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, settings, SerializerOptions);
+                file.Flush(flushToDisk: true);
+            }
+            WithProfileAccess(() =>
+            {
+                File.Move(temporary, _settingsPath, overwrite: true);
+                return true;
+            });
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    // On Windows a pending delete can block the next rename while another instance reads the file.
+    private static T WithProfileAccess<T>(Func<T> operation)
+    {
+        if (!OperatingSystem.IsWindows()) return operation();
+        using var access = new Mutex(false, @"Local\playroom-settings");
+        try
+        {
+            if (!access.WaitOne(500)) throw new IOException("Settings are busy.");
+        }
+        catch (AbandonedMutexException) { /* the previous writer closed and we now own the mutex */ }
+
+        try { return operation(); }
+        finally { access.ReleaseMutex(); }
     }
 }

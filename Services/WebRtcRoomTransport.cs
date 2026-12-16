@@ -26,22 +26,40 @@ internal sealed class WebRtcRoomTransport : IRoomTransport
     private int _queuedBytes;
     private int _openChannels;
     private int _disposed;
-    private static int _initialized;
+    private static readonly Lock Initialization = new();
+    private static bool _initialized;
+
+    // a host should know the native library is missing before it shares an invite
+    internal static void EnsureAvailable()
+    {
+        lock (Initialization)
+        {
+            if (_initialized) return;
+            try { RtcTools.Preload(); }
+            catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or
+                EntryPointNotFoundException or TypeInitializationException)
+            {
+                var hint = OperatingSystem.IsWindows()
+                    ? "Use the x64 build and check the x64 Visual C++ runtime."
+                    : "Check the x64 build, OpenSSL 3, glibc and libstdc++.";
+                throw new InvalidDataException($"WebRTC unavailable. {hint}", ex);
+            }
+
+            // let native worker threads finish before the CLR unloads the callbacks
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => RtcTools.Cleanup();
+            _initialized = true;
+        }
+    }
 
     internal WebRtcRoomTransport(WebRtcSetup setup, bool useStun)
     {
+        EnsureAvailable();
         _peer = new RtcPeerConnection(new RtcPeerConfiguration
         {
             DisableAutoNegotiation = true,
             IceServers = useStun ? ["stun:stun.cloudflare.com:3478"] : [],
             MaxMessageSize = FragmentSize
         });
-        if (Interlocked.Exchange(ref _initialized, 1) == 0)
-        {
-            // let native worker threads finish before the CLR unloads the callbacks
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => RtcTools.Cleanup();
-        }
-
         try
         {
             _peer.OnConnectionStateChange += (_, state) =>

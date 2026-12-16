@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm dev
 ```
 
-Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Internet codes** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then an internet code. In the second copy, enter the password if required and use the code under **Join over the internet**. Confirm that the room shows two people and the guest sees **WebRTC**. Add a track on the host. Retiring the code should leave the guest connected and playback working.
+Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Signaling server** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then select **Create invite code**. In the second copy, enter the code and optional password under **Join a room** and select **Join with code**. Confirm that the room shows two people and the guest sees **WebRTC**. Add a track on the host. Retiring the code should leave the guest connected and playback working.
 
 Only loopback addresses can use HTTP. For a service on another computer use an HTTPS origin without a path, query string or credentials. The app saves the service address and keeps claim tokens in memory. New connections and automatic reconnects use signaling. Loopback tests skip external STUN discovery.
 
@@ -27,6 +27,8 @@ pnpm run check
 - The desktop test starts a temporary local Worker and runs the .NET integration project. It needs the .NET 10 SDK, LibVLC, the [WebRTC runtime dependencies](../README.md#requirements) and port 48392 free for a local room. It covers the signaling protocol, password checks, mixed local and remote membership, large queue updates, role changes, playback across two processes, upload relay, forced reconnect and teardown.
 - The last command builds a Wrangler deployment bundle in the ignored `dist/` directory using `--dry-run`. All three checks run without Cloudflare account credentials.
 
+For an optional live video test, run `pnpm run test:desktop "<public-video-url>"` with the [link tools](../README.md#share-a-video-or-song) installed. This uses the local Worker for signaling and contacts the provider for the video. It runs the video scenario in place of the general desktop checks.
+
 ## Deployment
 
 For an internet-accessible service, choose a Worker name and rate-limit namespace IDs for your account in `wrangler.json`. Check the target Cloudflare account and applicable usage limits before deploying. The first deployment creates a SQLite-backed Durable Object binding. See [Cloudflare's Durable Object setup](https://developers.cloudflare.com/durable-objects/get-started/).
@@ -37,7 +39,7 @@ pnpm exec wrangler whoami
 pnpm exec wrangler deploy
 ```
 
-Share the resulting HTTPS origin with the participants. No shared production address ships in the app. Keep operational logs private because request paths can contain room codes. The Worker config disables observability by default.
+Share the resulting HTTPS origin with the participants (or use the app's default `https://playroom.gs0.workers.dev`). Keep operational logs private because request paths can contain room codes. The Worker config disables observability by default.
 
 ## Protocol
 

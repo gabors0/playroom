@@ -1,9 +1,11 @@
+using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using playroom.Models;
 
 namespace playroom.ViewModels;
 
+/// <summary>Connection details and the live member list for one window.</summary>
 public sealed class RoomViewModel : ViewModelBase
 {
     // stores everything the room tab shows about the current room
@@ -55,9 +57,9 @@ public sealed class RoomViewModel : ViewModelBase
     public string ConnectionSummary => ConnectionKind switch
     {
         RoomConnectionKind.Local => "Local playback only",
-        RoomConnectionKind.Hosting => "You're hosting this room",
-        RoomConnectionKind.JoinedWithCode => "Joined with a room code",
-        _ => "Joined on your local network",
+        RoomConnectionKind.Hosting => "Hosting on this computer · Assign roles below",
+        RoomConnectionKind.JoinedWithCode => "Connected by code on this computer",
+        _ => "Connected on this computer",
     };
 
     public string MemberCountText => Members.Count == 1 ? "1 person here" : $"{Members.Count} people here";
@@ -76,14 +78,35 @@ public sealed class RoomViewModel : ViewModelBase
     }
 }
 
+/// <summary>A member and, for the owner, a way to request a role change.</summary>
 public sealed class RoomMemberViewModel : ViewModelBase
 {
+    private readonly Action<RoomRole>? _requestRole;
+
     // stores display data for one person in the room
-    public RoomMemberViewModel(string name, RoomRole role, bool isLocal)
+    public RoomMemberViewModel(string name, RoomRole role, bool isLocal,
+        Action<RoomRole>? requestRole = null)
     {
         _name = name;
         _role = role;
         IsLocal = isLocal;
+        _requestRole = requestRole;
+    }
+
+    public bool CanChangeRole => _requestRole is not null;
+
+    public RoomRole[] AvailableRoles { get; } = [RoomRole.Guest, RoomRole.Member, RoomRole.Admin];
+
+    public RoomRole? SelectedRole
+    {
+        get => Role;
+        set
+        {
+            if (value is { } role && role != Role)
+            {
+                _requestRole?.Invoke(role);
+            }
+        }
     }
 
     private string _name;
@@ -110,6 +133,7 @@ public sealed class RoomMemberViewModel : ViewModelBase
             if (SetProperty(ref _role, value))
             {
                 OnPropertyChanged(nameof(RoleText));
+                OnPropertyChanged(nameof(SelectedRole));
             }
         }
     }

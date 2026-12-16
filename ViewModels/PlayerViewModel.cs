@@ -1,8 +1,10 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Windows.Input;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
+using playroom.Models;
 using playroom.Services;
 
 namespace playroom.ViewModels;
@@ -28,6 +30,9 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private bool _hasLoadedCurrentTrack;
     private long _seekGuardUntilMs;
     private bool _disposed;
+    private volatile int _loadVersion;
+
+    internal RoomSession? Session { get; set; }
 
     public PlayerViewModel(
         ObservableCollection<QueueTrackViewModel> queue,
@@ -48,7 +53,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.SetMute(IsVolumeOff);
 
         PlayPauseCommand = new RelayCommand(PlayPause);
-        NextCommand = new RelayCommand(() => SkipTo(FindReadyTrack(CurrentIndex + 1, 1)));
+        NextCommand = new RelayCommand(Next);
         PreviousCommand = new RelayCommand(Previous);
         ToggleMuteCommand = new RelayCommand(ToggleMute);
     }
@@ -129,7 +134,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
             OnPropertyChanged(nameof(TimeText));
 
-            if (!_isUpdatingPositionFromPlayer && !_isSeeking && CurrentTrack is not null && _hasLoadedCurrentTrack)
+            if (!_isUpdatingPositionFromPlayer && !_isSeeking && CanCommitSeek)
             {
                 CommitSeek(clamped);
             }
@@ -250,7 +255,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         _isSeeking = false;
 
-        if (CurrentTrack is not null && _hasLoadedCurrentTrack)
+        if (CanCommitSeek)
         {
             CommitSeek(_position);
         }
@@ -270,8 +275,70 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return true;
         }
 
+        if (Session is not null)
+        {
+            Session.Request(new(RoomAction.Play, track.Id));
+            return true;
+        }
+
         LoadAndPlayTrack(track);
         return true;
+    }
+
+    // apply host decisions without sending them back through the UI commands
+    internal void ApplyPlayback(Playback state)
+    {
+        var track = _queue.FirstOrDefault(item => item.Id == state.TrackId);
+        if (track is null)
+        {
+            Stop();
+            return;
+        }
+
+        _isSeeking = false;
+        var position = TimeSpan.FromMilliseconds(state.PositionNow());
+        if (track.Duration > TimeSpan.Zero && position > track.Duration)
+        {
+            position = track.Duration;
+        }
+
+        if (!state.Playing)
+        {
+            // a late join or skip while paused must never start sound
+            if (_hasLoadedCurrentTrack && CurrentTrack == track && _mediaPlayer.IsPlaying)
+            {
+                _mediaPlayer.Pause();
+            }
+            else if (_hasLoadedCurrentTrack && (CurrentTrack != track || IsPlaying))
+            {
+                _loadVersion++;
+                _mediaPlayer.Stop();
+                _hasLoadedCurrentTrack = false;
+            }
+
+            CurrentTrack = track;
+            IsPlaying = false;
+            SetPositionFromPlayer(position.TotalSeconds);
+            return;
+        }
+
+        if (CurrentTrack != track || !_hasLoadedCurrentTrack)
+        {
+            if (!LoadAndPlayTrack(track, position) && Session?.Kind == RoomConnectionKind.Hosting)
+            {
+                Session.Request(new(RoomAction.Failed, track.Id));
+            }
+        }
+        else
+        {
+            SeekEngine(position.TotalSeconds);
+            SetPositionFromPlayer(position.TotalSeconds);
+            if (!IsPlaying)
+            {
+                _mediaPlayer.Resume();
+                IsPlaying = true;
+            }
+        }
     }
 
     // called when a track is removed from the queue
@@ -286,6 +353,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     // unloads the current track, used when leaving a room or reaching the end of the queue
     public void Stop()
     {
+        _loadVersion++;
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
         _mediaPlayer.Stop();
@@ -317,7 +385,20 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.SetMute(IsVolumeOff);
     }
 
+    private bool CanCommitSeek => CurrentTrack is not null && (_hasLoadedCurrentTrack || Session is not null);
+
     private void CommitSeek(double targetSeconds)
+    {
+        if (Session is not null)
+        {
+            Session.Request(new(RoomAction.Seek, CurrentTrack!.Id, PositionMs: (long)(targetSeconds * 1000)));
+            return;
+        }
+
+        SeekEngine(targetSeconds);
+    }
+
+    private void SeekEngine(double targetSeconds)
     {
         _seekGuardUntilMs = Environment.TickCount64 + SeekGuardMilliseconds;
         _mediaPlayer.Seek(TimeSpan.FromSeconds(Math.Max(0, targetSeconds)));
@@ -336,6 +417,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void PlayPause()
     {
+        if (Session is not null)
+        {
+            Session.Request(new(IsPlaying ? RoomAction.Pause : RoomAction.Resume));
+            return;
+        }
+
         if (IsPlaying)
         {
             _mediaPlayer.Pause();
@@ -367,8 +454,25 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private void Next()
+    {
+        if (Session is not null)
+        {
+            Session.Request(new(RoomAction.Next));
+            return;
+        }
+
+        SkipTo(FindReadyTrack(CurrentIndex + 1, 1));
+    }
+
     private void Previous()
     {
+        if (Session is not null)
+        {
+            Session.Request(new(RoomAction.Previous));
+            return;
+        }
+
         if (CurrentTrack is null)
         {
             return;
@@ -413,10 +517,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return false;
         }
 
+        _loadVersion++;
+        _seekGuardUntilMs = 0;
         CurrentTrack = track;
         ApplyVolumeToEngine();
 
-        if (startPosition is { TotalSeconds: > 0 } start)
+        if (startPosition is { } start)
         {
             SetPositionFromPlayer(start.TotalSeconds);
         }
@@ -464,9 +570,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void OnMediaPositionChanged(TimeSpan position)
     {
+        var version = _loadVersion;
         _dispatchToUi(() =>
         {
-            if (_disposed || CurrentTrack is null || _isSeeking)
+            if (_disposed || version != _loadVersion || !_hasLoadedCurrentTrack || CurrentTrack is null ||
+                _isSeeking || (Session is not null && !IsPlaying))
             {
                 return;
             }
@@ -482,9 +590,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void OnMediaDurationChanged(TimeSpan duration)
     {
+        var version = _loadVersion;
         _dispatchToUi(() =>
         {
-            if (_disposed || CurrentTrack is null || duration <= TimeSpan.Zero)
+            if (_disposed || version != _loadVersion || CurrentTrack is null || duration <= TimeSpan.Zero)
             {
                 return;
             }
@@ -502,9 +611,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void OnMediaPlaybackStateChanged(bool isPlaying)
     {
+        var version = _loadVersion;
         _dispatchToUi(() =>
         {
-            if (_disposed || CurrentTrack is null)
+            if (_disposed || version != _loadVersion || Session is not null || CurrentTrack is null)
             {
                 return;
             }
@@ -515,10 +625,22 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void OnMediaEnded()
     {
+        var version = _loadVersion;
         _dispatchToUi(() =>
         {
-            if (_disposed || CurrentTrack is null)
+            if (_disposed || version != _loadVersion || CurrentTrack is null || !_hasLoadedCurrentTrack)
             {
+                return;
+            }
+
+            if (Session is not null)
+            {
+                _hasLoadedCurrentTrack = false;
+                if (Session.Kind == RoomConnectionKind.Hosting)
+                {
+                    Session.Request(new(RoomAction.Ended, CurrentTrack.Id));
+                }
+
                 return;
             }
 
@@ -537,9 +659,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void OnMediaPlaybackError(string message)
     {
+        var version = _loadVersion;
         _dispatchToUi(() =>
         {
-            if (_disposed)
+            if (_disposed || version != _loadVersion)
             {
                 return;
             }
@@ -547,6 +670,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _hasLoadedCurrentTrack = false;
             IsPlaying = false;
             ErrorOccurred?.Invoke(message);
+            if (Session?.Kind == RoomConnectionKind.Hosting && CurrentTrack is not null)
+            {
+                Session.Request(new(RoomAction.Failed, CurrentTrack.Id));
+            }
         });
     }
 }

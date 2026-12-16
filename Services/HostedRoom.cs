@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using playroom.Models;
+
+namespace playroom.Services;
+
+/// <summary>Single source of truth for membership, queue order and playback decisions.</summary>
+internal sealed class HostedRoom
+{
+    private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    internal const int MaxTracks = 250;
+    private readonly Dictionary<Guid, RoomMember> _members = new();
+    private readonly List<RoomTrack> _queue = new();
+    private readonly string _password;
+    private readonly string _name;
+    private Playback _playback = Playback.Stopped;
+
+    public Guid OwnerId { get; } = Guid.NewGuid();
+    public string Code { get; } = RandomNumberGenerator.GetString(Alphabet, 7).Insert(4, "-");
+
+    public HostedRoom(string ownerName, string roomName, string password)
+    {
+        if (!ValidName(ownerName) || roomName.Length > 80 || password.Length > 128)
+        {
+            throw new InvalidDataException("Use a display name up to 48 characters, room name up to 80 and password up to 128.");
+        }
+
+        _name = string.IsNullOrWhiteSpace(roomName) ? $"{ownerName}'s room" : roomName.Trim();
+        _password = password;
+        _members.Add(OwnerId, new RoomMember(OwnerId, ownerName.Trim(), RoomRole.Owner));
+    }
+
+    private static bool ValidName(string name) =>
+        !string.IsNullOrWhiteSpace(name) && name.Length <= 48 && !name.Any(char.IsControl);
+
+    public static string NormalizeCode(string input)
+    {
+        var raw = string.Concat(input.Where(c => c != '-' && !char.IsWhiteSpace(c))).ToUpperInvariant();
+        if (raw.Length != 7 || raw.Any(c => !Alphabet.Contains(c)))
+        {
+            throw new InvalidDataException("Room codes look like J7K2-MP9.");
+        }
+
+        return raw.Insert(4, "-");
+    }
+
+    public RoomUpdate Snapshot(Guid id) => new(
+        new Welcome(id, _name, Code, _password.Length != 0),
+        [.. _members.Values], [.. _queue], _playback);
+
+    public RoomUpdate Join(Guid id, JoinRequest request)
+    {
+        if (request.Code is not null && request.Code != Code)
+        {
+            return new(Error: "That room code does not match the host on this computer.");
+        }
+
+        if (request.Password != _password)
+        {
+            return new(Error: "Incorrect room password.");
+        }
+
+        if (!ValidName(request.Name))
+        {
+            return new(Error: "Use a display name between 1 and 48 characters.");
+        }
+
+        var name = request.Name.Trim();
+        _members.Add(id, new RoomMember(id, name, RoomRole.Guest));
+        return MembershipChanged($"{name} joined the room.");
+    }
+
+    public RoomUpdate Leave(Guid id)
+    {
+        var name = _members[id].Name;
+        _members.Remove(id);
+        return MembershipChanged($"{name} left the room.");
+    }
+
+    private RoomUpdate MembershipChanged(string message) =>
+        new(Members: [.. _members.Values], Message: new("room", message, DateTimeOffset.UtcNow, true));
+
+    public RoomUpdate Apply(Guid sender, RoomCommand command)
+    {
+        var member = _members[sender];
+        var role = member.Role;
+        switch (command.Action)
+        {
+            case RoomAction.Chat:
+                if (string.IsNullOrWhiteSpace(command.Text) || command.Text.Length > 2000)
+                {
+                    return new(Error: "Messages must contain between 1 and 2000 characters.");
+                }
+
+                return new(Message: new(member.Name, command.Text.Trim(), DateTimeOffset.UtcNow));
+
+            case RoomAction.Rename:
+                if (command.Text is null || !ValidName(command.Text))
+                {
+                    return new(Error: "Use a display name between 1 and 48 characters.");
+                }
+
+                _members[sender] = member with { Name = command.Text.Trim() };
+                return MembershipChanged($"{member.Name} is now {_members[sender].Name}.");
+
+            case RoomAction.SetRole when role.CanManageMembers():
+                if (!_members.TryGetValue(command.Target, out var target) || target.Role.CanManageMembers() ||
+                    command.Role is not (RoomRole.Guest or RoomRole.Member or RoomRole.Admin))
+                {
+                    return new(Error: "That role cannot be assigned.");
+                }
+
+                _members[target.Id] = target with { Role = command.Role.Value };
+                return MembershipChanged($"{target.Name} is now {command.Role}.");
+
+            case RoomAction.Add when role.CanAddMedia():
+                if (command.Tracks is not { Length: > 0 } tracks || tracks.Length > MaxTracks - _queue.Count)
+                {
+                    return new(Error: $"Room queues can hold up to {MaxTracks} tracks.");
+                }
+
+                if (tracks.Any(t => !AudioMetadataReader.IsValidOffer(t) || !File.Exists(t.Path)))
+                {
+                    return new(Error: "Select readable local audio files on this computer.");
+                }
+
+                foreach (var file in tracks)
+                {
+                    _queue.Add(new RoomTrack(Guid.NewGuid(), file, member.Name));
+                }
+
+                return new(Queue: [.. _queue]);
+
+            case RoomAction.Remove when role.CanEditQueue():
+                if (_queue.RemoveAll(track => track.Id == command.Target) == 0)
+                {
+                    return new(Error: "That track has already been removed.");
+                }
+
+                if (command.Target == _playback.TrackId)
+                {
+                    _playback = Playback.Stopped;
+                    return new(Queue: [.. _queue], Playback: _playback);
+                }
+
+                return new(Queue: [.. _queue]);
+
+            case RoomAction.Clear when role.CanEditQueue():
+                _queue.Clear();
+                return new(Queue: [], Playback: _playback = Playback.Stopped);
+        }
+
+        if (!role.CanControlPlayback())
+        {
+            return Denied();
+        }
+
+        var index = _queue.FindIndex(track => track.Id == _playback.TrackId);
+        switch (command.Action)
+        {
+            case RoomAction.Play:
+                var requested = _queue.FindIndex(track => track.Id == command.Target);
+                return requested == -1 ? new(Error: "That track is no longer queued.") : Select(requested, true);
+            case RoomAction.Resume:
+                return index == -1 ? Select(0, true) : Select(index, true, _playback.PositionNow());
+            case RoomAction.Pause when index >= 0:
+                return Select(index, false, _playback.PositionNow());
+            case RoomAction.Seek when index >= 0 && command.Target == _playback.TrackId:
+                return Select(index, _playback.Playing, command.PositionMs);
+            case RoomAction.Previous when index >= 0:
+                return Select(index == 0 || _playback.PositionNow() > 3000 ? index : index - 1, _playback.Playing);
+            case RoomAction.Next:
+                return Select(index + 1, _playback.Playing);
+            case RoomAction.Ended when sender == OwnerId && command.Target == _playback.TrackId &&
+                                       _playback.Playing:
+                return Select(index + 1, true);
+            case RoomAction.Failed when sender == OwnerId && command.Target == _playback.TrackId:
+                return new(Playback: _playback = Playback.Stopped);
+            case RoomAction.Previous or RoomAction.Pause or RoomAction.Seek:
+                return new(Playback: _playback);
+            default:
+                return Denied();
+        }
+    }
+
+    private static RoomUpdate Denied() => new(Error: "Your role cannot perform this action.");
+
+    private RoomUpdate Select(int index, bool playing, long position = 0)
+    {
+        if (index >= _queue.Count)
+        {
+            return new(Playback: _playback = Playback.Stopped);
+        }
+
+        var track = _queue[index];
+        var duration = (long)track.File.Metadata.Duration.TotalMilliseconds;
+        position = Math.Clamp(position, 0, duration > 0 ? duration : (long)TimeSpan.FromDays(7).TotalMilliseconds);
+        _playback = new Playback(track.Id, playing, position, Environment.TickCount64);
+        return new(Playback: _playback);
+    }
+}

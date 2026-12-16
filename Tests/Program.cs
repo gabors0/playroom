@@ -1,0 +1,261 @@
+using System.Diagnostics;
+using System.Reflection;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using CommunityToolkit.Mvvm.Input;
+using playroom.Models;
+using playroom.Services;
+using playroom.ViewModels;
+using playroom.Views;
+
+namespace playroom.Tests;
+
+/// <summary>Two real app windows on Avalonia's headless platform, with independent LibVLC engines.</summary>
+internal static class Program
+{
+    private static MainWindowViewModel _vm = null!;
+    private static MainWindow _window = null!;
+    private static LibVlcMediaPlayer _engine = null!;
+    private static PlayerViewModel Player => _vm.Player;
+    private static long _playbackOrigin;
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
+        using var done = new CancellationTokenSource();
+        var result = 1;
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var directory = Directory.CreateTempSubdirectory("playroom-tests-");
+            try
+            {
+                _engine = new LibVlcMediaPlayer();
+                Check(_engine.IsAvailable, _engine.UnavailableReason ?? "LibVLC");
+                _engine.PositionChanged += position =>
+                    Interlocked.Exchange(ref _playbackOrigin, Environment.TickCount64 - (long)position.TotalMilliseconds);
+                using var vm = new MainWindowViewModel(() => { }, _engine,
+                    new JsonSettingsService(Path.Combine(directory.FullName, "settings.json")));
+                _vm = vm;
+                _window = new MainWindow { DataContext = vm };
+                _window.Show();
+                if (args.Length == 0)
+                {
+                    await HostAsync(CreateSilence(directory));
+                }
+                else
+                {
+                    await ClientAsync(args[0], args[1]);
+                }
+
+                _window.Close();
+                result = 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+                done.Cancel();
+            }
+        });
+        Dispatcher.UIThread.MainLoop(done.Token);
+        return result;
+    }
+
+    private static async Task HostAsync(string path)
+    {
+        _vm.UserName = "Owner";
+        _vm.NewRoomNameDraft = "Test room";
+        _vm.NewRoomPasswordDraft = "sample";
+        _vm.CreateRoomCommand.Execute(null);
+        Check(_vm.CurrentRoom is { IsHost: true, Members.Count: 1 }, "host started");
+        await _vm.AddLocalFilesAsync([path, path]);
+        Check(_vm.Queue.Count == 2 && _vm.Queue[0].Id != _vm.Queue[1].Id, "independent duplicate tracks");
+        Player.PlayPauseCommand.Execute(null);
+        await Until(() => _engine.Position.TotalSeconds > 0.4, "host playing");
+
+        var start = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        if (Path.GetFileNameWithoutExtension(start.FileName) == "dotnet")
+        {
+            start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
+        }
+
+        start.ArgumentList.Add(_vm.CurrentRoom!.JoinCode);
+        start.ArgumentList.Add(path);
+        using var client = Process.Start(start)!;
+        client.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
+        client.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
+        client.BeginOutputReadLine();
+        client.BeginErrorReadLine();
+        await Until(() => Received("ready") || client.HasExited, "waiting for client");
+        Check(Received("ready"), "client joined mid-track and sent chat");
+        var clientOrigin = long.Parse(_vm.ChatMessages.First(m => m.Body.StartsWith("origin ")).Body[7..]);
+        var difference = Math.Abs(clientOrigin - Interlocked.Read(ref _playbackOrigin));
+        Check(difference < 250, $"mid-track engine position estimates differ by {difference} ms");
+        Check(_vm.CurrentRoom.Members.Count == 2 && _vm.CurrentRoom.Members[1].Name == "Client",
+            "rename and membership");
+        Check(Player.CurrentTrack == _vm.Queue[0], "guest cannot skip");
+        Chat("welcome");
+        await Until(() => RolePicker() is not null, "owner role picker");
+        RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Member);
+        await Until(() => _vm.Queue.Count == 3, "member added a track");
+        Check(_vm.Queue[2].AddedBy == "Client", "host assigned member");
+        RolePicker()!.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, RoomRole.Admin);
+        await Until(() => !Player.IsPlaying && Math.Abs(Player.Position - 6) < 0.05, "admin paused and sought");
+        Check(!_engine.IsPlaying && Player.Volume == 50, "paused engine and independent volume");
+        Chat("paused");
+        await Until(() => _engine.Position.TotalSeconds > 6.1 && _engine.IsPlaying, "both resumed");
+        Chat("resumed");
+        await Until(() => Received("advance") && _vm.Queue.Count == 2, "admin controls and removal");
+        Player.Position = 19;
+        await Until(() => Player.CurrentTrack == _vm.Queue[1] && _engine.IsPlaying, "host auto-advance");
+        await Until(() => Received("clear"), "client followed auto-advance");
+        _vm.ClearQueueCommand.Execute(null);
+        await Until(() => Received("cleared"), "clear confirmed");
+        await _vm.AddLocalFilesAsync([path]);
+        Player.NextCommand.Execute(null);
+        Player.Position = 4;
+        Chat("rejoin");
+        await Until(() => _vm.ChatMessages.Any(m => m.IsSystem && m.Body == "Client left the room."),
+            "leave removed member");
+        await Until(() => Received("rejoined"), "address join restored paused state");
+        _vm.LeaveRoomCommand.Execute(null);
+        await client.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        Check(client.ExitCode == 0, "client disconnected cleanly");
+        _vm.CreateRoomCommand.Execute(null);
+        Check(_vm.CurrentRoom?.IsHost == true, "port reusable");
+        _vm.IsLocalMode = true;
+        await _vm.AddLocalFilesAsync([path]);
+        Player.PlayPauseCommand.Execute(null);
+        await Until(() => _engine.IsPlaying && _vm.CurrentRoom?.IsLocal == true, "solo mode still plays");
+        _vm.IsLocalMode = false;
+        Console.WriteLine("PASS: two-process room and solo playback");
+    }
+
+    private static ComboBox? RolePicker() => _window.GetVisualDescendants().OfType<ComboBox>()
+        .FirstOrDefault(c => c.IsEffectivelyVisible && c.DataContext is RoomMemberViewModel { CanChangeRole: true });
+
+    private static async Task ClientAsync(string code, string path)
+    {
+        _vm.UserName = "Guest";
+        _vm.CreateRoomCommand.Execute(null);
+        Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("port"), "second host rejected");
+        _vm.LanAddressDraft = "192.168.1.1";
+        await ((IAsyncRelayCommand)_vm.JoinLocalCommand).ExecuteAsync(null);
+        Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("localhost"), "non-local address rejected");
+        _vm.JoinCodeDraft = code == "AAAA-AAA" ? "BBBB-BBB" : "AAAA-AAA";
+        await ((IAsyncRelayCommand)_vm.JoinWithCodeCommand).ExecuteAsync(null);
+        Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("code"), "incorrect code rejected");
+        _vm.JoinCodeDraft = code.ToLowerInvariant().Replace("-", "");
+        _vm.JoinPasswordDraft = "wrong";
+        await ((IAsyncRelayCommand)_vm.JoinWithCodeCommand).ExecuteAsync(null);
+        Check(_vm.CurrentRoom is null && _vm.StatusError.Contains("password"), "incorrect password rejected");
+        _vm.JoinPasswordDraft = "sample";
+        await ((IAsyncRelayCommand)_vm.JoinWithCodeCommand).ExecuteAsync(null);
+        Check(_vm.CurrentRoom is { IsHost: false, Name: "Test room", Members.Count: 2 } &&
+              _vm.Queue.Count == 2 && !_vm.CanControlPlayback && !_vm.CanAddMedia, "code join and snapshot");
+        await Until(() => _engine.IsPlaying && Interlocked.Read(ref _playbackOrigin) != 0, "client playing");
+        Player.NextCommand.Execute(null);
+        await Until(() => _vm.StatusError.Contains("role"), "host rejected guest command");
+        _vm.ClearStatusError();
+        _vm.UserName = "Client";
+        Chat($"origin {Interlocked.Read(ref _playbackOrigin)}");
+        Chat("ready");
+        await Until(() => Received("welcome") && _vm.CanAddMedia, "chat and member permission");
+        Check(!_vm.CanEditQueue && !_vm.CanControlPlayback, "member restrictions");
+        await _vm.AddLocalFilesAsync([path]);
+        await Until(() => _vm.CanControlPlayback && _vm.Queue.Count == 3, "admin granted");
+        Player.Volume = 14;
+        Player.PlayPauseCommand.Execute(null);
+        await Until(() => !Player.IsPlaying, "pause");
+        Player.BeginSeek();
+        Player.Position = 6;
+        Player.EndSeek();
+        await Until(() => Received("paused"), "host acknowledged paused seek");
+        Player.PlayPauseCommand.Execute(null);
+        await Until(() => Received("resumed") && _engine.Position.TotalSeconds > 6.1, "resumed position");
+        Player.NextCommand.Execute(null);
+        await Until(() => Player.CurrentTrack == _vm.Queue[1], "next");
+        Player.PreviousCommand.Execute(null);
+        await Until(() => Player.CurrentTrack == _vm.Queue[0], "previous");
+        _vm.RemoveTrackCommand.Execute(_vm.Queue[2]);
+        await Until(() => _vm.Queue.Count == 2 && Player.IsPlaying, "remove preserved playback");
+        Chat("advance");
+        await Until(() => Player.CurrentTrack == _vm.Queue[1] && _engine.IsPlaying, "automatic next");
+        Chat("clear");
+        await Until(() => _vm.Queue.Count == 0 && !Player.HasCurrentTrack && !_engine.IsPlaying, "clear stops playback");
+        Chat("cleared");
+        await Until(() => Received("rejoin"), "new queue ready");
+        _vm.LeaveRoomCommand.Execute(null);
+        _vm.LanAddressDraft = "localhost";
+        _vm.JoinPasswordDraft = "sample";
+        await ((IAsyncRelayCommand)_vm.JoinLocalCommand).ExecuteAsync(null);
+        Check(_vm.CurrentRoom?.LocalMember?.Role == RoomRole.Guest && _vm.Queue.Count == 1 &&
+              !Player.IsPlaying && Player.Position == 4 && !_engine.IsPlaying, "paused rejoin");
+        Chat("rejoined");
+        await Until(() => !_vm.IsUserInRoom && _vm.StatusError.Contains("host"), "host exit");
+    }
+
+    private static bool Received(string text) => _vm.ChatMessages.Any(m => !m.IsSystem && m.Body == text);
+
+    private static void Chat(string text)
+    {
+        _vm.ChatDraft = text;
+        _vm.SendChatMessageCommand.Execute(null);
+    }
+
+    private static void Check(bool success, string step)
+    {
+        if (!success)
+        {
+            throw new InvalidOperationException($"{step} failed. {_vm?.StatusError}");
+        }
+
+        Console.WriteLine($"{Environment.ProcessId}: {step}");
+    }
+
+    private static async Task Until(Func<bool> condition, string step)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!condition() && timer.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            await Task.Delay(25);
+        }
+
+        Check(condition(), step);
+    }
+
+    private static string CreateSilence(DirectoryInfo directory)
+    {
+        var path = Path.Combine(directory.FullName, "Silent test.wav");
+        const int rate = 44100, bytes = rate * 2 * 20;
+        using var wav = new BinaryWriter(File.Create(path));
+        wav.Write("RIFF"u8);
+        wav.Write(bytes + 36);
+        wav.Write("WAVEfmt "u8);
+        wav.Write(16);
+        wav.Write((short)1);
+        wav.Write((short)1);
+        wav.Write(rate);
+        wav.Write(2 * rate);
+        wav.Write((short)2);
+        wav.Write((short)16);
+        wav.Write("data"u8);
+        wav.Write(bytes);
+        wav.Write(new byte[bytes]);
+        return path;
+    }
+}

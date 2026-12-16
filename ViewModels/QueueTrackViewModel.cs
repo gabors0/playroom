@@ -4,11 +4,13 @@ using playroom.Models;
 
 namespace playroom.ViewModels;
 
+/// <summary>A queue entry with local playback state and an optional shared identity.</summary>
 public sealed class QueueTrackViewModel : ViewModelBase
 {
     // stores display data and media source for one queued song
-    public QueueTrackViewModel(MediaSource source, TrackMetadata metadata, string addedBy, bool isReady = true)
+    public QueueTrackViewModel(MediaSource source, TrackMetadata metadata, string addedBy, bool isReady = true, Guid id = default)
     {
+        Id = id;
         Source = source;
         Title = metadata.Title;
         Artist = metadata.Artist;
@@ -19,6 +21,8 @@ public sealed class QueueTrackViewModel : ViewModelBase
         _duration = metadata.Duration;
         _isReady = isReady;
     }
+
+    public Guid Id { get; }
 
     public MediaSource Source { get; }
 

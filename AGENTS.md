@@ -4,10 +4,10 @@ playroom is an Avalonia desktop app (.NET 10) for listening to music together in
 
 ## Current state
 
-- **Phase 1 (app shell) and Phase 2 (local audio playback) are done.**
+- **Phases 1–3 are implemented**, including local audio and same-machine host/client rooms.
   - Real local audio playback runs through `Services/IMediaPlayer.cs` (`Services/LibVlcMediaPlayer.cs` at runtime, `Services/NullMediaPlayer.cs` for the Avalonia designer), backed by `Models/MediaSource.cs` and `Services/AudioMetadataReader.cs`.
-  - Rooms and members are still simulated locally by `Services/FakeRoomService.cs`.
-- **Remaining fakes are stand-ins.** Later phases replace `FakeRoomService` with real networking (`IRoomTransport`). Don't build real networking features into it.
+  - `HostedRoom` owns membership, permissions, the queue and playback. `RoomSession` handles admission and dispatches updates over `IRoomTransport` on the UI synchronization context.
+  - `LocalhostTransport` is loopback-only. Shared paths and the shared monotonic clock are Phase 3 assumptions. Keep solo playback independent of rooms.
 - **Stay inside the current phase's scope.** Leave out anything `project_plan.md` lists under "Things to avoid in the MVP".
 
 ## Commands
@@ -17,7 +17,7 @@ dotnet build        # must finish with 0 warnings and 0 errors
 dotnet run
 ```
 
-There are no tests yet.
+Run `dotnet run --project Tests/Playroom.Integration.csproj` with port 48392 available for the two-process headless LibVLC integration test.
 
 ## Conventions
 

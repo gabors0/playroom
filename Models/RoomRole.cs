@@ -18,12 +18,15 @@ public enum RoomConnectionKind
 {
     Hosting,
     JoinedWithCode,
-    JoinedOnLocalNetwork,
+    JoinedOnLocalhost,
     Local,
 }
 
 public static class RoomRoleExtensions
 {
+    // only the owner can assign member roles
+    public static bool CanManageMembers(this RoomRole role) => role is RoomRole.Owner;
+
     // owner and admin can play, pause, seek and skip
     public static bool CanControlPlayback(this RoomRole role) =>
         role is RoomRole.Owner or RoomRole.Admin;

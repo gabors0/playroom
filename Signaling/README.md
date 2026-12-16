@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm dev
 ```
 
-Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Internet codes** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then an internet code. In the second copy, choose **Join an existing room**, check **Use an internet code**, enter the code and optional password and select **Join room**. Confirm that the room shows two people and the guest sees **WebRTC**. Add a track on the host. Retiring the code should leave the guest connected and playback working.
+Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Signaling server** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then select **Create invite code**. In the second copy, enter the code and optional password under **Join a room** and select **Join with code**. Confirm that the room shows two people and the guest sees **WebRTC**. Add a track on the host. Retiring the code should leave the guest connected and playback working.
 
 Only loopback addresses can use HTTP. For a service on another computer use an HTTPS origin without a path, query string or credentials. The app saves the service address and keeps claim tokens in memory. New connections and automatic reconnects use signaling. Loopback tests skip external STUN discovery.
 
@@ -39,7 +39,7 @@ pnpm exec wrangler whoami
 pnpm exec wrangler deploy
 ```
 
-Share the resulting HTTPS origin with the participants. No shared production address ships in the app. Keep operational logs private because request paths can contain room codes. The Worker config disables observability by default.
+Share the resulting HTTPS origin with the participants (or use the app's default `https://playroom.gs0.workers.dev`). Keep operational logs private because request paths can contain room codes. The Worker config disables observability by default.
 
 ## Protocol
 

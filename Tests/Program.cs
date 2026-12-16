@@ -248,6 +248,8 @@ internal static class Program
         _vm.UserName = "Guest";
         if (service == null)
         {
+            _vm.SignalingUrlDraft = "";
+            _vm.SaveSignalingUrlCommand.Execute(null);
             await CheckLocalJoinAsync(code);
         }
         else

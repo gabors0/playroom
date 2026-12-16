@@ -4,12 +4,12 @@ A cross-platform desktop app for listening to music together in private rooms, i
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Phase 9 · Music, video and themes.** Listen or watch together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Internet rooms need a trusted [signaling service](Signaling/README.md) for introductions. No public service address is bundled.
+> **Phase 9 · Music, video and themes.** Listen or watch together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Online rooms use a [signaling server](Signaling/README.md) for introductions (defaulting to `https://playroom.gs0.workers.dev`, configurable or clearable in Settings).
 
 ## Features (current)
 
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
-- **Join a room** by local code, LAN address (default port `48392`), internet code, or a `playroom://` invite link.
+- **Join a room** by invite or local code, LAN address (default port `48392`), or a `playroom://` invite link.
 - **Internet rooms** use temporary codes. WebRTC and local or LAN guests can listen, chat and share the same queue together.
 - **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with an expand toggle, and **Spotify** and **YouTube** discovery buttons) and **Room / Chat / Settings** tabs on the right.
 - **Queue & metadata** accepts dropped files, **Add files** (`Ctrl+O`), and public links. The app reads media tags and displays embedded album covers on the device that has the original.
@@ -20,7 +20,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Progressive playback** starts while the rest of the track downloads. Seek to request a different part of a file. A thin line under a remote track shows progress until it finishes caching. Hover over the status icon for details.
 - **Local mode** plays files offline. Importing a public link still requires internet access.
 - **Appearance** in **Settings → Appearance** supports **System**, **Light**, **Dark**, and **Black (AMOLED)** themes, an inline row of single-color circles (**Default** plus 16 colors, with no popup picker), MIT-licensed **Doki Theme** palettes, and optional background images. Under **Default** (including Black AMOLED), choose **Default**, **System**, or a **Custom** hex accent color. Character artwork is not bundled; click **Download artwork** to fetch and cache a selected character's transparent PNG locally from `doki-theme/doki-theme-assets`, or use **Choose image…** to pick any local PNG, JPEG, or WebP file to display subtly in the main window background on any theme. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for theme and library attributions.
-- **Settings** save your appearance, display name, local mode and optional signaling service address on your device.
+- **Settings** save your appearance, display name, local mode and signaling server address on your device.
 
 ## Getting started
 
@@ -86,9 +86,9 @@ Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a 
 
 ### Listen over the internet
 
-1. Use a trusted [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development) for a same-computer test. Under **Settings → Internet codes**, save the same service address on both copies of playroom. Clearing it disables new internet invites.
-2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create internet code**. Share this temporary code privately. Local room codes have a separate purpose.
-3. The guest enters the internet code and optional password under **Join a room** (or pastes a `playroom://` internet invite link), then joins. The room status shows **WebRTC** after admission.
+1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Clearing it disables online invites.
+2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create invite code**. Share this temporary code privately.
+3. The guest enters the invite code and optional password under **Join a room** (using **Join with code** or a `playroom://` invite link). Playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
 4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.
 
 Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.

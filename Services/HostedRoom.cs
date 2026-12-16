@@ -10,6 +10,7 @@ namespace playroom.Services;
 /// <summary>Single source of truth for membership, queue order and playback decisions.</summary>
 internal sealed class HostedRoom
 {
+    internal const string CodeMismatchError = "That room code does not match the host.";
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     internal const int MaxTracks = 250;
     private readonly Dictionary<Guid, RoomMember> _members = new();
@@ -65,7 +66,7 @@ internal sealed class HostedRoom
 
         if (request.Code is not null && request.Code != Code)
         {
-            return new(Error: "That room code does not match the host.");
+            return new(Error: CodeMismatchError);
         }
 
         if (!ValidName(request.Name))

@@ -80,9 +80,9 @@ internal sealed class SignalingClient : IAsyncDisposable
         {
             throw new InvalidDataException(response.StatusCode switch
             {
-                HttpStatusCode.NotFound => "Internet code not found or expired.",
+                HttpStatusCode.NotFound => "Invite code not found or expired.",
                 HttpStatusCode.TooManyRequests => "Too many requests. Try again in a minute.",
-                _ => "The signaling service could not open this room."
+                _ => "The signaling server could not open this room."
             });
         }
 
@@ -91,7 +91,7 @@ internal sealed class SignalingClient : IAsyncDisposable
             !host && code != room.Code || host && (room.HostToken is not { Length: 64 } ||
                 !IsHex(room.HostToken)))
         {
-            throw new InvalidDataException("Invalid signaling service response.");
+            throw new InvalidDataException("Invalid signaling server response.");
         }
 
         var socket = new ClientWebSocket();
@@ -116,7 +116,7 @@ internal sealed class SignalingClient : IAsyncDisposable
             if (ready is not { Type: "ready", PeerId: { } id, ExpiresAt: > 0 and <= 253402300799999 } ||
                 !(host ? id == "host" : Guid.TryParseExact(id, "D", out _)))
             {
-                throw new InvalidDataException("The signaling service did not confirm the connection.");
+                throw new InvalidDataException("The signaling server did not confirm the connection.");
             }
 
             return new SignalingClient(socket, origin, room.Code, id, DateTimeOffset.FromUnixTimeMilliseconds(ready.ExpiresAt.Value));

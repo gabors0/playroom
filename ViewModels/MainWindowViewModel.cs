@@ -353,8 +353,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
         _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
         CreateRoomCommand = new RelayCommand(CreateRoom);
-        JoinWithCodeCommand = new AsyncRelayCommand(() => JoinAsync(withCode: true));
-        JoinLocalCommand = new AsyncRelayCommand(() => JoinAsync(withCode: false));
+        JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
+        JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
         SaveSignalingUrlCommand = new RelayCommand(SaveSignalingUrl);
         StartSignalingCommand = new AsyncRelayCommand(StartSignalingAsync);

@@ -8,7 +8,7 @@ public sealed record AppSettings(
     string UserName = "Guest",
     ThemePreference Theme = ThemePreference.System,
     bool LocalMode = false,
-    string SignalingUrl = "",
+    string SignalingUrl = AppSettings.DefaultSignalingUrl,
     string Preset = "Default",
     int VideoQuality = 1080,
     AccentSource AccentMode = AccentSource.Default,
@@ -16,7 +16,10 @@ public sealed record AppSettings(
     string DokiThemeId = "",
     bool ShowDokiArtwork = false,
     string CustomBackgroundPath = "",
-    double BackgroundOpacity = 0.30);
+    double BackgroundOpacity = 0.30)
+{
+    public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
+}
 
 /// <summary>
 /// Selects the base color scheme applied to the desktop window.

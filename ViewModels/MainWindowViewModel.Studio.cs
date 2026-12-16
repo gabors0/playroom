@@ -147,6 +147,7 @@ public partial class MainWindowViewModel
     {
         if (IsConnecting || IsUserInRoom) return;
         var input = JoinInput.Trim();
+        var explicitLocal = false;
         var internet = InternetJoin;
         if (input.StartsWith("playroom:", StringComparison.OrdinalIgnoreCase))
         {
@@ -159,6 +160,7 @@ public partial class MainWindowViewModel
                 return;
             }
             internet = invite.Segments[1] == "internet/";
+            explicitLocal = invite.Segments[1] == "local/";
             input = invite.Segments[2];
         }
 
@@ -166,7 +168,7 @@ public partial class MainWindowViewModel
         {
             if (!HasSignalingService)
             {
-                ShowStatusError("Save the host’s signaling service in Settings before joining.");
+                ShowStatusError("Save the host’s signaling server in Settings before joining.");
                 return;
             }
 
@@ -177,12 +179,12 @@ public partial class MainWindowViewModel
             input.Equals("localhost", StringComparison.OrdinalIgnoreCase))
         {
             LanAddressDraft = input;
-            await JoinAsync(withCode: false);
+            await JoinByAddressAsync();
         }
         else
         {
             JoinCodeDraft = input;
-            await JoinAsync(withCode: true);
+            await JoinByCodeAsync(allowOnline: !explicitLocal);
         }
     }
 

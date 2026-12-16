@@ -113,7 +113,120 @@ public partial class MainWindowViewModel
         _sendChatMessageCommand.NotifyCanExecuteChanged();
     }
 
-    private async Task JoinAsync(bool withCode)
+    private async Task JoinByCodeAsync(bool allowOnline = true)
+    {
+        if (IsUserInRoom || IsConnecting || IsSignaling)
+        {
+            return;
+        }
+
+        string code;
+        try
+        {
+            code = HostedRoom.NormalizeCode(JoinCodeDraft);
+        }
+        catch (InvalidDataException ex)
+        {
+            ShowStatusError(ex.Message);
+            return;
+        }
+
+        using var joining = new CancellationTokenSource();
+        SetJoining(joining);
+        ClearStatusError();
+        string? localError = null;
+        try
+        {
+            try
+            {
+                var endpoint = new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort);
+                var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, endpoint, joining.Token);
+                if (joining.IsCancellationRequested)
+                {
+                    session.Dispose();
+                    return;
+                }
+
+                SetJoining(null);
+                EnterRoom(session);
+                return;
+            }
+            catch (InvalidDataException ex) when (ex.Message == HostedRoom.CodeMismatchError)
+            {
+                // another room is hosted locally, so let the online signaling server check the code
+                localError = ex.Message;
+            }
+            catch (Exception ex) when (ex is not InvalidDataException && RoomSession.IsConnectionError(ex))
+            {
+                // no local room is listening on this computer; fall through to online invite
+            }
+            catch (Exception ex) when (RoomSession.IsConnectionError(ex))
+            {
+                if (!joining.IsCancellationRequested)
+                {
+                    ShowStatusError(ex.Message);
+                }
+
+                return;
+            }
+
+            if (joining.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!allowOnline || !HasSignalingService || IsLocalMode)
+            {
+                ShowStatusError(localError ?? "Could not join. Check the room code and host.");
+                return;
+            }
+
+            _openingSignal = joining;
+            SignalingStatus = "Connecting directly to the host…";
+            NotifySignalingState();
+            try
+            {
+                await Task.Run(WebRtcRoomTransport.EnsureAvailable, joining.Token);
+                if (joining.IsCancellationRequested) return;
+                var room = await RoomSession.JoinInternetAsync(UserName, JoinPasswordDraft, _settings.SignalingUrl,
+                    code, joining.Token);
+                if (joining.IsCancellationRequested)
+                {
+                    room.Dispose();
+                    return;
+                }
+
+                SetJoining(null);
+                _openingSignal = null;
+                EnterRoom(room);
+            }
+            catch (Exception ex) when (SignalingClient.IsConnectionError(ex))
+            {
+                if (!joining.IsCancellationRequested)
+                {
+                    SignalingStatus = "";
+                    ShowStatusError(ex is InvalidDataException ? ex.Message :
+                        localError ?? "Could not connect. Check the signaling server address and room capacity.");
+                }
+            }
+        }
+        finally
+        {
+            if (_joining == joining)
+            {
+                SetJoining(null);
+            }
+
+            if (_openingSignal == joining)
+            {
+                _openingSignal = null;
+                SignalingStatus = "";
+                NotifySignalingState();
+            }
+        }
+    }
+
+    private async Task JoinByAddressAsync()
     {
         if (IsUserInRoom || IsConnecting)
         {
@@ -125,10 +238,8 @@ public partial class MainWindowViewModel
         ClearStatusError();
         try
         {
-            var code = withCode ? HostedRoom.NormalizeCode(JoinCodeDraft) : null;
-            var endpoint = withCode ? new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort) :
-                RoomAddress.Parse(LanAddressDraft);
-            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, endpoint, joining.Token);
+            var endpoint = RoomAddress.Parse(LanAddressDraft);
+            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, null, endpoint, joining.Token);
             if (joining.IsCancellationRequested)
             {
                 session.Dispose();

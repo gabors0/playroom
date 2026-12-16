@@ -21,9 +21,12 @@ internal static class SettingsChecks
         var settings = new JsonSettingsService(path);
         Check(settings.Load() == new AppSettings(), "first launch without a settings file");
         File.WriteAllText(path, """{"UserName":"Listener","Theme":2}""");
-        Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light, Preset: "Default",
+        Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light,
+                SignalingUrl: AppSettings.DefaultSignalingUrl, Preset: "Default",
                 VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#0064FA" },
             "existing settings retain their values and pick up new defaults");
+        File.WriteAllText(path, """{"SignalingUrl":""}""");
+        Check(settings.Load().SignalingUrl == "", "blank signaling server stays disabled");
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings(), "truncated preferences recover without crashing");
         File.WriteAllText(path, """

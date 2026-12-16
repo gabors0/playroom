@@ -62,6 +62,7 @@ public partial class MainWindowViewModel
             }
 
             ApplyTheme(ThemePreference);
+            UpdateSwatchSelections();
             OnPropertyChanged(nameof(HasDokiTheme));
             OnPropertyChanged(nameof(IsDokiArtworkCached));
             OnPropertyChanged(nameof(CanDownloadDokiArtwork));
@@ -209,6 +210,7 @@ public partial class MainWindowViewModel
         ClearCustomBackgroundCommand = new RelayCommand(() => SetCustomBackground(null));
 
         RefreshDokiThemes();
+        UpdateSwatchSelections();
         OnPropertyChanged(nameof(DokiThemes));
         OnPropertyChanged(nameof(SelectedDokiTheme));
         OnPropertyChanged(nameof(HasDokiTheme));

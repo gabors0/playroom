@@ -21,8 +21,9 @@ internal static class ExperienceChecks
         {
             Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
                 "17 unique inline single-color presets");
-            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.CanCustomizeAccent && !vm.HasDokiTheme,
-                "first launch uses the Default classic theme");
+            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.Preset.IsSelected &&
+                  vm.Presets.Count(p => p.IsSelected) == 1 && vm.CanCustomizeAccent && !vm.HasDokiTheme,
+                "first launch uses the Default classic theme with selection indicator");
 
             // test Black (AMOLED) + custom & system accent controls on Default theme
             vm.ThemePreference = ThemePreference.Black;
@@ -31,15 +32,17 @@ internal static class ExperienceChecks
             vm.SaveCustomAccentCommand.Execute(null);
             Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default, "invalid custom accent hex rejected");
             vm.SelectAccentSwatchCommand.Execute("#E11D48");
-            Check(vm.AccentMode == AccentSource.Custom && vm.CustomAccent == "#E11D48" && vm.IsCustomAccentMode,
-                "accent swatch switches to custom accent");
+            Check(vm.AccentMode == AccentSource.Custom && vm.CustomAccent == "#E11D48" && vm.IsCustomAccentMode &&
+                  vm.AccentSwatches.Single(s => s.IsSelected).Hex == "#E11D48",
+                "accent swatch switches to custom accent and highlights active circle");
             vm.AccentMode = AccentSource.System;
             Check(vm.AccentMode == AccentSource.System && !vm.IsCustomAccentMode, "system accent mode selectable");
 
             // test inline single-color preset selection
             var aurora = vm.Presets.Single(p => p.Name == "Aurora");
             vm.SelectPresetCommand.Execute(aurora);
-            Check(vm.Preset == aurora && !vm.CanCustomizeAccent, "inline color circle activates preset");
+            Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 && !vm.CanCustomizeAccent,
+                "inline color circle activates preset and updates selection indicator");
 
             // test Doki theme catalog, filter, selection, and local custom background image
             Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
@@ -51,8 +54,8 @@ internal static class ExperienceChecks
                 "Doki filter narrows themes by character");
             var doki = vm.FilteredDokiThemes[0];
             vm.SelectedDokiTheme = doki;
-            Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork,
-                "Doki theme selected without auto-downloading artwork");
+            Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork && vm.Presets.All(p => !p.IsSelected),
+                "Doki theme selected without auto-downloading artwork and clears palette circle indicator");
             vm.SetCustomBackground(sampleBg);
             Check(vm.HasCustomBackground && vm.CustomBackgroundName == "custom-bg.png",
                 "custom background metadata updated");

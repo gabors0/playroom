@@ -10,12 +10,37 @@ using playroom.Services;
 namespace playroom.ViewModels;
 
 /// <summary>A selectable quick accent swatch for Settings.</summary>
-public sealed record AccentSwatch(string Hex, IBrush Brush);
+public sealed class AccentSwatch(string hex) : ViewModelBase
+{
+    private bool _isSelected;
+
+    public string Hex { get; } = hex;
+    public IBrush Brush { get; } = new SolidColorBrush(Color.Parse(hex));
+    public IBrush CheckBrush { get; } = new SolidColorBrush(ThemeAccentResolver.ContrastingForeground(Color.Parse(hex)));
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        internal set => SetProperty(ref _isSelected, value);
+    }
+}
 
 /// <summary>A named single-color palette selectable in Settings.</summary>
-public sealed record StudioPreset(string Name, string Accent, string Bright)
+public sealed class StudioPreset(string name, string accent, string bright) : ViewModelBase
 {
-    public IBrush Swatch { get; } = new SolidColorBrush(Color.Parse(Accent));
+    private bool _isSelected;
+
+    public string Name { get; } = name;
+    public string Accent { get; } = accent;
+    public string Bright { get; } = bright;
+    public IBrush Swatch { get; } = new SolidColorBrush(Color.Parse(accent));
+    public IBrush CheckBrush { get; } = new SolidColorBrush(ThemeAccentResolver.ContrastingForeground(Color.Parse(accent)));
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        internal set => SetProperty(ref _isSelected, value);
+    }
 }
 
 /// <summary>Local appearance preferences. Theme selections stay on this device.</summary>
@@ -49,6 +74,7 @@ public partial class MainWindowViewModel
         {
             if (value == null || !SetProperty(ref _preset, value)) return;
             SaveSettings(_settings with { Preset = value.Name });
+            UpdateSwatchSelections();
             OnPropertyChanged(nameof(IsDefaultPreset));
             OnPropertyChanged(nameof(CanCustomizeAccent));
             OnPropertyChanged(nameof(IsCustomAccentMode));
@@ -69,7 +95,7 @@ public partial class MainWindowViewModel
     public IReadOnlyList<AccentSource> AccentModes { get; } = Enum.GetValues<AccentSource>();
     public string[] QuickAccentSwatches => ThemeAccentResolver.QuickSwatches;
     public AccentSwatch[] AccentSwatches { get; } = ThemeAccentResolver.QuickSwatches
-        .Select(hex => new AccentSwatch(hex, new SolidColorBrush(Color.Parse(hex)))).ToArray();
+        .Select(hex => new AccentSwatch(hex)).ToArray();
     public bool IsCustomAccentMode => CanCustomizeAccent && AccentMode == AccentSource.Custom;
     public bool IsSystemAccentAvailable => ThemeAccentResolver.GetSystemAccentColor() is not null;
     public bool HasAccentHint => AccentHint.Length > 0;
@@ -105,6 +131,7 @@ public partial class MainWindowViewModel
         {
             if (!SetProperty(ref _accentMode, value)) return;
             SaveSettings(_settings with { AccentMode = value });
+            UpdateSwatchSelections();
             OnPropertyChanged(nameof(IsCustomAccentMode));
             OnPropertyChanged(nameof(AccentHint));
             OnPropertyChanged(nameof(HasAccentHint));
@@ -120,6 +147,7 @@ public partial class MainWindowViewModel
             var normalized = ThemeAccentResolver.NormalizeHex(value, _customAccent);
             if (!SetProperty(ref _customAccent, normalized)) return;
             SaveSettings(_settings with { CustomAccent = normalized });
+            UpdateSwatchSelections();
             OnPropertyChanged(nameof(EffectiveAccentHex));
         }
     }
@@ -161,5 +189,20 @@ public partial class MainWindowViewModel
         CustomAccentDraft = normalized;
         AccentMode = AccentSource.Custom;
         ClearStatusError();
+    }
+
+    // keeps the active ring and checkmark in sync across palette and accent swatch circles
+    internal void UpdateSwatchSelections()
+    {
+        foreach (var preset in Presets)
+        {
+            preset.IsSelected = !HasDokiTheme && ReferenceEquals(preset, _preset);
+        }
+
+        foreach (var swatch in AccentSwatches)
+        {
+            swatch.IsSelected = IsCustomAccentMode &&
+                string.Equals(swatch.Hex, _customAccent, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

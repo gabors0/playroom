@@ -43,6 +43,15 @@
         <Style Selector="Border.videoControls:focus-within, Border.videoSurface:pointerover Border.videoControls, Border.videoControls.paused">
             <Setter Property="Opacity" Value="1" />
         </Style>
+        <Style Selector="Border.swatchRing">
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Padding" Value="2" />
+        </Style>
+        <Style Selector="Border.swatchRing.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorText0}" />
+        </Style>
     </Window.Styles>
 
     <Window.Resources>
@@ -952,19 +961,28 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:StudioPreset">
-                                            <Button Margin="0 0 6 6"
-                                                    Padding="0"
-                                                    Width="22"
-                                                    Height="22"
-                                                    MinWidth="0"
-                                                    MinHeight="0"
-                                                    CornerRadius="11"
-                                                    BorderBrush="{DynamicResource SemiColorBorder}"
-                                                    BorderThickness="1"
-                                                    Background="{Binding Swatch}"
-                                                    ToolTip.Tip="{Binding Name}"
-                                                    Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectPresetCommand}"
-                                                    CommandParameter="{Binding}" />
+                                            <Border Margin="0 0 4 4"
+                                                    Classes="swatchRing"
+                                                    Classes.selected="{Binding IsSelected}">
+                                                <Button Padding="0"
+                                                        Width="22"
+                                                        Height="22"
+                                                        MinWidth="0"
+                                                        MinHeight="0"
+                                                        CornerRadius="11"
+                                                        BorderBrush="{DynamicResource SemiColorBorder}"
+                                                        BorderThickness="1"
+                                                        Background="{Binding Swatch}"
+                                                        ToolTip.Tip="{Binding Name}"
+                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectPresetCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <PathIcon Width="11"
+                                                              Height="11"
+                                                              Data="{StaticResource CheckmarkRegular}"
+                                                              Foreground="{Binding CheckBrush}"
+                                                              IsVisible="{Binding IsSelected}" />
+                                                </Button>
+                                            </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -996,19 +1014,28 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="vm:AccentSwatch">
-                                                <Button Margin="0 0 6 6"
-                                                        Padding="0"
-                                                        Width="22"
-                                                        Height="22"
-                                                        MinWidth="0"
-                                                        MinHeight="0"
-                                                        CornerRadius="11"
-                                                        BorderBrush="{DynamicResource SemiColorBorder}"
-                                                        BorderThickness="1"
-                                                        Background="{Binding Brush}"
-                                                        ToolTip.Tip="{Binding Hex}"
-                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectAccentSwatchCommand}"
-                                                        CommandParameter="{Binding Hex}" />
+                                                <Border Margin="0 0 4 4"
+                                                        Classes="swatchRing"
+                                                        Classes.selected="{Binding IsSelected}">
+                                                    <Button Padding="0"
+                                                            Width="22"
+                                                            Height="22"
+                                                            MinWidth="0"
+                                                            MinHeight="0"
+                                                            CornerRadius="11"
+                                                            BorderBrush="{DynamicResource SemiColorBorder}"
+                                                            BorderThickness="1"
+                                                            Background="{Binding Brush}"
+                                                            ToolTip.Tip="{Binding Hex}"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectAccentSwatchCommand}"
+                                                            CommandParameter="{Binding Hex}">
+                                                        <PathIcon Width="11"
+                                                                  Height="11"
+                                                                  Data="{StaticResource CheckmarkRegular}"
+                                                                  Foreground="{Binding CheckBrush}"
+                                                                  IsVisible="{Binding IsSelected}" />
+                                                    </Button>
+                                                </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

@@ -26,6 +26,21 @@ public sealed class FakeRoomService
     private const int CodeLength = 7;
     private const int CodeSplitAt = 4;
 
+    // creates a solo local-only room with no network details or other members
+    public RoomSession CreateLocalRoom(string userName)
+    {
+        var room = new RoomViewModel(
+            "Local session",
+            RoomConnectionKind.Local,
+            joinCode: string.Empty,
+            lanAddress: string.Empty,
+            hasPassword: false);
+
+        room.AddMember(new RoomMemberViewModel(userName, RoomRole.Owner, isLocal: true));
+
+        return new RoomSession(room, []);
+    }
+
     public RoomSession CreateRoom(string userName, string roomName, string password)
     {
         var name = string.IsNullOrWhiteSpace(roomName) ? $"{userName}'s room" : roomName.Trim();

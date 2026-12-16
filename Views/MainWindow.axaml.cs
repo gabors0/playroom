@@ -60,8 +60,14 @@ public partial class MainWindow : Window
         if (DataContext is MainWindowViewModel vm)
         {
             _viewModel = vm;
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _viewModel.ChatMessages.CollectionChanged += OnChatMessagesChanged;
             _viewModel.Player.PropertyChanged += OnPlayerPropertyChanged;
+
+            if (_isWideLayout is not null)
+            {
+                ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
+            }
         }
     }
 
@@ -72,10 +78,19 @@ public partial class MainWindow : Window
             return;
         }
 
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.ChatMessages.CollectionChanged -= OnChatMessagesChanged;
         _viewModel.Player.PropertyChanged -= OnPlayerPropertyChanged;
         _viewModel.Player.Stop();
         _viewModel = null;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainWindowViewModel.IsLocalMode))
+        {
+            ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
+        }
     }
 
     private void OnWindowSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -84,31 +99,73 @@ public partial class MainWindow : Window
     }
 
     // switches between side-by-side and tabbed layouts while keeping the active tab in sync
-    private void ApplyLayout(bool useWideLayout)
+    private void ApplyLayout(bool isWideWindow, bool localModeChanged = false)
     {
-        if (_isWideLayout == useWideLayout)
-        {
-            return;
-        }
+        var isLocalMode = _viewModel?.IsLocalMode == true;
+        var useWideLayout = isWideWindow && !isLocalMode;
 
-        if (_isWideLayout is not null)
+        if (_isWideLayout != useWideLayout)
         {
-            if (useWideLayout)
+            if (_isWideLayout is not null)
             {
-                if (CompactTabControl.SelectedIndex >= 1)
+                if (useWideLayout)
                 {
-                    WideTabControl.SelectedIndex = Math.Clamp(CompactTabControl.SelectedIndex - 1, 0, WideTabControl.ItemCount - 1);
+                    if (ReferenceEquals(CompactTabControl.SelectedItem, CompactSettingsTab))
+                    {
+                        WideTabControl.SelectedItem = WideSettingsTab;
+                    }
+                    else if (ReferenceEquals(CompactTabControl.SelectedItem, CompactChatTab))
+                    {
+                        WideTabControl.SelectedItem = WideChatTab;
+                    }
+                    else if (ReferenceEquals(CompactTabControl.SelectedItem, CompactRoomTab) || localModeChanged)
+                    {
+                        WideTabControl.SelectedItem = WideRoomTab;
+                    }
+                }
+                else
+                {
+                    if (ReferenceEquals(WideTabControl.SelectedItem, WideSettingsTab))
+                    {
+                        CompactTabControl.SelectedItem = CompactSettingsTab;
+                    }
+                    else if (isLocalMode)
+                    {
+                        CompactTabControl.SelectedItem = CompactQueueTab;
+                    }
+                    else if (ReferenceEquals(WideTabControl.SelectedItem, WideChatTab))
+                    {
+                        CompactTabControl.SelectedItem = CompactChatTab;
+                    }
+                    else
+                    {
+                        CompactTabControl.SelectedItem = CompactRoomTab;
+                    }
                 }
             }
-            else
-            {
-                CompactTabControl.SelectedIndex = Math.Clamp(WideTabControl.SelectedIndex, 0, 2) + 1;
-            }
+
+            _isWideLayout = useWideLayout;
+            WideMainContent.IsVisible = useWideLayout;
+            CompactTabControl.IsVisible = !useWideLayout;
         }
 
-        _isWideLayout = useWideLayout;
-        WideMainContent.IsVisible = useWideLayout;
-        CompactTabControl.IsVisible = !useWideLayout;
+        if (localModeChanged && !useWideLayout)
+        {
+            if (isLocalMode)
+            {
+                // never leave a hidden room or chat tab selected in local mode
+                if (ReferenceEquals(CompactTabControl.SelectedItem, CompactRoomTab) ||
+                    ReferenceEquals(CompactTabControl.SelectedItem, CompactChatTab))
+                {
+                    CompactTabControl.SelectedItem = CompactQueueTab;
+                }
+            }
+            else if (ReferenceEquals(CompactTabControl.SelectedItem, CompactQueueTab))
+            {
+                // exiting local mode from the queue tab lands on the room join screen
+                CompactTabControl.SelectedItem = CompactRoomTab;
+            }
+        }
     }
 
     private void OnTabSelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -118,9 +175,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        var isChatSelected = ReferenceEquals(tabs, WideTabControl)
-            ? tabs.SelectedIndex == (int)Section.Chat
-            : tabs.SelectedIndex == (int)Section.Chat + 1;
+        var isChatSelected = ReferenceEquals(tabs.SelectedItem, WideChatTab) ||
+                             ReferenceEquals(tabs.SelectedItem, CompactChatTab);
 
         if (isChatSelected)
         {
@@ -128,8 +184,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ReferenceEquals(tabs, CompactTabControl) &&
-            tabs.SelectedIndex == 0 &&
+        if (ReferenceEquals(tabs.SelectedItem, CompactQueueTab) &&
             _viewModel?.Player.CurrentTrack is { } track)
         {
             Dispatcher.UIThread.Post(() => ScrollQueueToTrack(track), DispatcherPriority.Background);
@@ -492,15 +547,23 @@ public partial class MainWindow : Window
 
                     case Key.D2:
                     case Key.NumPad2:
-                        SelectSection(Section.Room);
-                        e.Handled = true;
+                        if (!_viewModel.IsLocalMode)
+                        {
+                            SelectSection(Section.Room);
+                            e.Handled = true;
+                        }
+
                         return;
 
                     case Key.D3:
                     case Key.NumPad3:
-                        SelectSection(Section.Chat);
-                        FocusChatInput();
-                        e.Handled = true;
+                        if (!_viewModel.IsLocalMode)
+                        {
+                            SelectSection(Section.Chat);
+                            FocusChatInput();
+                            e.Handled = true;
+                        }
+
                         return;
 
                     case Key.D4:
@@ -605,7 +668,7 @@ public partial class MainWindow : Window
                 return;
 
             case Key.OemQuestion:
-                if (_viewModel.IsUserInRoom)
+                if (_viewModel.IsUserInRoom && !_viewModel.IsLocalMode)
                 {
                     SelectSection(Section.Chat);
                     FocusChatInput();
@@ -625,15 +688,28 @@ public partial class MainWindow : Window
 
     private void SelectSection(Section section)
     {
-        var wideIndex = (int)section;
+        if (_viewModel?.IsLocalMode == true && section is Section.Room or Section.Chat)
+        {
+            return;
+        }
 
         if (WideMainContent.IsVisible)
         {
-            WideTabControl.SelectedIndex = wideIndex;
+            WideTabControl.SelectedItem = section switch
+            {
+                Section.Room => WideRoomTab,
+                Section.Chat => WideChatTab,
+                _ => WideSettingsTab,
+            };
         }
         else
         {
-            CompactTabControl.SelectedIndex = wideIndex + 1;
+            CompactTabControl.SelectedItem = section switch
+            {
+                Section.Room => CompactRoomTab,
+                Section.Chat => CompactChatTab,
+                _ => CompactSettingsTab,
+            };
         }
     }
 
@@ -641,7 +717,7 @@ public partial class MainWindow : Window
     {
         if (!WideMainContent.IsVisible)
         {
-            CompactTabControl.SelectedIndex = 0;
+            CompactTabControl.SelectedItem = CompactQueueTab;
         }
 
         Dispatcher.UIThread.Post(() =>
@@ -657,7 +733,7 @@ public partial class MainWindow : Window
 
     private void FocusChatInput()
     {
-        if (_viewModel?.IsUserInRoom != true)
+        if (_viewModel is not { IsUserInRoom: true, IsLocalMode: false })
         {
             return;
         }
@@ -676,21 +752,19 @@ public partial class MainWindow : Window
     private void CycleActiveTab(int delta)
     {
         var tabs = ActiveTabControl;
-        var count = tabs.ItemCount;
+        var visibleTabs = tabs.Items.OfType<TabItem>().Where(tab => tab.IsVisible).ToList();
 
-        if (count <= 0)
+        if (visibleTabs.Count <= 1)
         {
             return;
         }
 
-        var next = (tabs.SelectedIndex + delta) % count;
+        var currentIndex = tabs.SelectedItem is TabItem selected ? visibleTabs.IndexOf(selected) : -1;
+        var nextIndex = currentIndex < 0
+            ? 0
+            : (currentIndex + delta + visibleTabs.Count) % visibleTabs.Count;
 
-        if (next < 0)
-        {
-            next += count;
-        }
-
-        tabs.SelectedIndex = next;
+        tabs.SelectedItem = visibleTabs[nextIndex];
     }
 
     private bool IsTextInputFocused()

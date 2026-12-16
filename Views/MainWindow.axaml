@@ -111,8 +111,7 @@
                                     BorderBrush="{DynamicResource SemiColorBorder}"
                                     BorderThickness="0 0 0 1"
                                     Padding="8 5">
-                                <Grid ColumnDefinitions="22,*,96,48"
-                                      ColumnSpacing="8">
+                                <Grid ColumnDefinitions="22,*,Auto,Auto">
                                     <TextBlock Grid.Column="0"
                                                Text="#"
                                                FontSize="11"
@@ -121,16 +120,23 @@
                                     <TextBlock Grid.Column="1"
                                                Text="Title"
                                                FontSize="11"
-                                               Classes="muted" />
+                                               Classes="muted"
+                                               Margin="8 0 0 0" />
                                     <TextBlock Grid.Column="2"
                                                Text="Added by"
                                                FontSize="11"
-                                               Classes="muted" />
+                                               Classes="muted"
+                                               Width="96"
+                                               Margin="8 0 0 0"
+                                               IsVisible="{Binding !IsLocalMode}" />
                                     <TextBlock Grid.Column="3"
                                                Text="Time"
                                                FontSize="11"
                                                Classes="muted"
-                                               HorizontalAlignment="Right" />
+                                               Width="48"
+                                               Margin="8 0 0 0"
+                                               HorizontalAlignment="Right"
+                                               TextAlignment="Right" />
                                 </Grid>
                             </Border>
 
@@ -152,8 +158,7 @@
 
                                 <ListBox.ItemTemplate>
                                     <DataTemplate x:DataType="vm:QueueTrackViewModel">
-                                        <Grid ColumnDefinitions="22,*,96,48"
-                                              ColumnSpacing="8"
+                                        <Grid ColumnDefinitions="22,*,Auto,Auto"
                                               Height="24"
                                               VerticalAlignment="Center"
                                               Background="Transparent">
@@ -181,6 +186,7 @@
                                                        FontSize="12"
                                                        TextWrapping="NoWrap"
                                                        TextTrimming="CharacterEllipsis"
+                                                       Margin="8 0 0 0"
                                                        VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="2"
                                                        Text="{Binding AddedBy}"
@@ -190,6 +196,9 @@
                                                        FontSize="12"
                                                        TextWrapping="NoWrap"
                                                        TextTrimming="CharacterEllipsis"
+                                                       Width="96"
+                                                       Margin="8 0 0 0"
+                                                       IsVisible="{Binding !$parent[ListBox].((vm:MainWindowViewModel)DataContext).IsLocalMode, FallbackValue=True}"
                                                        VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="3"
                                                        Text="{Binding DurationText}"
@@ -197,7 +206,10 @@
                                                        Classes.downloading="{Binding IsDownloading}"
                                                        FontFeatures="tnum"
                                                        FontSize="12"
+                                                       Width="48"
+                                                       Margin="8 0 0 0"
                                                        HorizontalAlignment="Right"
+                                                       TextAlignment="Right"
                                                        VerticalAlignment="Center" />
                                         </Grid>
                                     </DataTemplate>
@@ -216,7 +228,7 @@
                 <Grid Margin="20"
                       MaxWidth="620"
                       VerticalAlignment="Center"
-                      RowDefinitions="Auto,Auto"
+                      RowDefinitions="Auto,Auto,Auto"
                       ColumnDefinitions="*,1,*"
                       ColumnSpacing="20">
                     <TextBlock Grid.Row="0"
@@ -318,6 +330,27 @@
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
                                 MinHeight="34" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2"
+                                Grid.Column="0"
+                                Grid.ColumnSpan="3"
+                                Orientation="Horizontal"
+                                HorizontalAlignment="Center"
+                                Spacing="6"
+                                Margin="0 20 0 0">
+                        <TextBlock Text="Just listening on your own?"
+                                   Classes="muted"
+                                   FontSize="12"
+                                   VerticalAlignment="Center" />
+                        <Button Theme="{DynamicResource BorderlessButton}"
+                                Content="Switch to local mode"
+                                Command="{Binding ToggleLocalModeCommand}"
+                                Padding="6 2"
+                                MinHeight="0"
+                                MinWidth="0"
+                                FontSize="12"
+                                VerticalAlignment="Center" />
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
@@ -495,57 +528,82 @@
                                FontWeight="SemiBold" />
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
-                    <Grid ColumnDefinitions="100,Auto"
-                          RowDefinitions="Auto,Auto"
-                          ColumnSpacing="16"
-                          RowSpacing="12"
-                          HorizontalAlignment="Left">
-                        <!-- general -> username -->
-                        <Label Grid.Row="0"
-                               Grid.Column="0"
-                               Content="Username"
-                               Classes="muted"
-                               Padding="0"
-                               VerticalAlignment="Center" />
-                        <StackPanel Grid.Row="0"
-                                    Grid.Column="1"
-                                    Orientation="Horizontal"
-                                    Spacing="8">
-                            <TextBox Text="{Binding UserNameDraft, Mode=TwoWay}"
-                                     PlaceholderText="{Binding UserName}"
-                                     Width="200">
-                                <TextBox.KeyBindings>
-                                    <KeyBinding Gesture="Enter"
-                                                Command="{Binding SaveUserNameCommand}" />
-                                </TextBox.KeyBindings>
-                            </TextBox>
-                            <Button Command="{Binding SaveUserNameCommand}"
-                                    Classes="Primary"
-                                    ToolTip.Tip="Save username (Enter)">
-                                <PathIcon Width="16"
-                                          Height="16"
-                                          Data="{StaticResource CheckmarkRegular}" />
-                            </Button>
-                            <TextBlock Text="Saved"
-                                       IsVisible="{Binding IsUserNameSaved}"
-                                       Foreground="{DynamicResource SemiColorSuccess}"
-                                       FontSize="12"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
+                    <StackPanel Spacing="12">
+                        <!-- general -> local mode -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Local mode"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <Grid Grid.Column="1"
+                                  ColumnDefinitions="Auto,*"
+                                  ColumnSpacing="10"
+                                  VerticalAlignment="Center">
+                                <ToggleSwitch Grid.Column="0"
+                                              IsChecked="{Binding IsLocalMode, Mode=TwoWay}"
+                                              OnContent=""
+                                              OffContent=""
+                                              VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="Hide room and chat UI to use as a local player"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Grid>
 
                         <!-- general -> theme -->
-                        <Label Grid.Row="1"
-                               Grid.Column="0"
-                               Content="Theme"
-                               Classes="muted"
-                               Padding="0"
-                               VerticalAlignment="Center" />
-                        <ComboBox Grid.Row="1"
-                                  Grid.Column="1"
-                                  Width="200"
-                                  ItemsSource="{Binding ThemePreferences}"
-                                  SelectedItem="{Binding ThemePreference, Mode=TwoWay}" />
-                    </Grid>
+                        <Grid ColumnDefinitions="100,Auto"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Theme"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1"
+                                      Width="200"
+                                      ItemsSource="{Binding ThemePreferences}"
+                                      SelectedItem="{Binding ThemePreference, Mode=TwoWay}" />
+                        </Grid>
+
+                        <!-- general -> username (hidden in local mode) -->
+                        <Grid ColumnDefinitions="100,Auto"
+                              ColumnSpacing="16"
+                              IsVisible="{Binding !IsLocalMode}">
+                            <Label Grid.Column="0"
+                                   Content="Username"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        Spacing="8">
+                                <TextBox Text="{Binding UserNameDraft, Mode=TwoWay}"
+                                         PlaceholderText="{Binding UserName}"
+                                         Width="200">
+                                    <TextBox.KeyBindings>
+                                        <KeyBinding Gesture="Enter"
+                                                    Command="{Binding SaveUserNameCommand}" />
+                                    </TextBox.KeyBindings>
+                                </TextBox>
+                                <Button Command="{Binding SaveUserNameCommand}"
+                                        Classes="Primary"
+                                        ToolTip.Tip="Save username (Enter)">
+                                    <PathIcon Width="16"
+                                              Height="16"
+                                              Data="{StaticResource CheckmarkRegular}" />
+                                </Button>
+                                <TextBlock Text="Saved"
+                                           IsVisible="{Binding IsUserNameSaved}"
+                                           Foreground="{DynamicResource SemiColorSuccess}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
 
                     <!-- keyboard shortcuts -->
                     <TextBlock Text="Keyboard shortcuts"
@@ -594,9 +652,15 @@
                         <TextBlock Grid.Row="6" Grid.Column="1" Text="Remove selected track from queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="7" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+1–4" Classes="kbd" />
+                            <Panel>
+                                <TextBlock Text="Ctrl+1–4" Classes="kbd" IsVisible="{Binding !IsLocalMode}" />
+                                <TextBlock Text="Ctrl+1" Classes="kbd" IsVisible="{Binding IsLocalMode}" />
+                            </Panel>
                         </Border>
-                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Switch between Queue, Room, Chat, Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <Panel Grid.Row="7" Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Switch between Queue, Room, Chat, Settings" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                            <TextBlock Text="Focus queue" IsVisible="{Binding IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        </Panel>
 
                         <Border Grid.Row="8" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Ctrl+Tab" Classes="kbd" />
@@ -609,14 +673,14 @@
                         <TextBlock Grid.Row="9" Grid.Column="1" Text="Open Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="10" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="/" Classes="kbd" />
-                        </Border>
-                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Focus chat input" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
-
-                        <Border Grid.Row="11" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Esc" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Leave text field or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Leave text field or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+
+                        <Border Grid.Row="11" Grid.Column="0" Classes="kbd" IsVisible="{Binding !IsLocalMode}">
+                            <TextBlock Text="/" Classes="kbd" />
+                        </Border>
+                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Focus chat input" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                     </Grid>
                 </StackPanel>
             </ScrollViewer>
@@ -744,39 +808,43 @@
             <TabControl x:Name="WideTabControl"
                         Grid.Column="2"
                         SelectionChanged="OnTabSelectionChanged">
-                <TabItem Header="Room">
+                <TabItem x:Name="WideRoomTab" Header="Room">
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource RoomTabView}" />
                 </TabItem>
-                <TabItem Header="Chat">
+                <TabItem x:Name="WideChatTab" Header="Chat">
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource ChatView}" />
                 </TabItem>
-                <TabItem Header="Settings">
+                <TabItem x:Name="WideSettingsTab" Header="Settings">
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource SettingsView}" />
                 </TabItem>
             </TabControl>
         </Grid>
 
-        <!-- small window: all in tabs -->
+        <!-- small window, or local mode at any window size -->
         <TabControl x:Name="CompactTabControl"
                     Grid.Row="0"
                     IsVisible="False"
                     SelectionChanged="OnTabSelectionChanged">
-            <TabItem Header="Queue">
+            <TabItem x:Name="CompactQueueTab" Header="Queue">
                 <ContentControl Content="{Binding}"
                                 ContentTemplate="{StaticResource QueueView}" />
             </TabItem>
-            <TabItem Header="Room">
+            <TabItem x:Name="CompactRoomTab"
+                     Header="Room"
+                     IsVisible="{Binding !IsLocalMode}">
                 <ContentControl Content="{Binding}"
                                 ContentTemplate="{StaticResource RoomTabView}" />
             </TabItem>
-            <TabItem Header="Chat">
+            <TabItem x:Name="CompactChatTab"
+                     Header="Chat"
+                     IsVisible="{Binding !IsLocalMode}">
                 <ContentControl Content="{Binding}"
                                 ContentTemplate="{StaticResource ChatView}" />
             </TabItem>
-            <TabItem Header="Settings">
+            <TabItem x:Name="CompactSettingsTab" Header="Settings">
                 <ContentControl Content="{Binding}"
                                 ContentTemplate="{StaticResource SettingsView}" />
             </TabItem>
@@ -920,7 +988,9 @@
                            Height="7"
                            VerticalAlignment="Center">
                         <Ellipse Fill="{DynamicResource SemiColorSuccess}"
-                                 IsVisible="{Binding IsUserInRoom}" />
+                                 IsVisible="{Binding IsInNetworkedRoom}" />
+                        <Ellipse Fill="{DynamicResource SemiColorPrimary}"
+                                 IsVisible="{Binding IsLocalMode}" />
                         <Ellipse Fill="{DynamicResource SemiColorText3}"
                                  IsVisible="{Binding !IsUserInRoom}" />
                     </Panel>

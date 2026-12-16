@@ -19,6 +19,7 @@ public enum RoomConnectionKind
     Hosting,
     JoinedWithCode,
     JoinedOnLocalNetwork,
+    Local,
 }
 
 public static class RoomRoleExtensions

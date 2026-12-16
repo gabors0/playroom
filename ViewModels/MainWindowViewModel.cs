@@ -47,6 +47,24 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ThemePreference[] ThemePreferences { get; } =
         Enum.GetValues<ThemePreference>();
 
+    // when enabled, runs a solo local room and hides room/chat UI
+    private bool _isLocalMode;
+
+    public bool IsLocalMode
+    {
+        get => _isLocalMode;
+        set
+        {
+            if (SetProperty(ref _isLocalMode, value))
+            {
+                SaveSettings(_settings with { LocalMode = value });
+                ApplyLocalMode(value);
+                OnPropertyChanged(nameof(IsInNetworkedRoom));
+                _sendChatMessageCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
     // the room this app is in, or null on the join screen
     private RoomViewModel? _currentRoom;
 
@@ -58,6 +76,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (SetProperty(ref _currentRoom, value))
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
+                OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(CanControlPlayback));
                 OnPropertyChanged(nameof(CanAddMedia));
                 OnPropertyChanged(nameof(CanEditQueue));
@@ -75,6 +94,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     // controls the room join screen
     public bool IsUserInRoom => CurrentRoom is not null;
+
+    // true when connected to or hosting a room rather than playing locally
+    public bool IsInNetworkedRoom => IsUserInRoom && !IsLocalMode;
 
     // only owners and admins get working player controls
     public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;
@@ -253,6 +275,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ICommand LeaveRoomCommand { get; }
 
+    public ICommand ToggleLocalModeCommand { get; }
+
     public ICommand PlayTrackCommand { get; }
 
     public ICommand RemoveTrackCommand => _removeTrackCommand;
@@ -272,6 +296,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _userName = string.IsNullOrWhiteSpace(_settings.UserName) ? "Guest" : _settings.UserName;
         _settings = _settings with { UserName = _userName };
         _themePreference = _settings.Theme;
+        _isLocalMode = _settings.LocalMode;
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
@@ -285,7 +310,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         };
 
         ExitCommand = new RelayCommand(exitApp);
-        _sendChatMessageCommand = new RelayCommand(SendChatMessage, () => IsUserInRoom && !string.IsNullOrWhiteSpace(ChatDraft));
+        _sendChatMessageCommand = new RelayCommand(SendChatMessage, () => IsUserInRoom && !IsLocalMode && !string.IsNullOrWhiteSpace(ChatDraft));
         _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
         _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
@@ -293,6 +318,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         JoinWithCodeCommand = new RelayCommand(JoinWithCode);
         JoinLocalCommand = new RelayCommand(JoinLocal);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
+        ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
 
         Queue.CollectionChanged += (_, _) =>
@@ -311,6 +337,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _statusErrorTimer.Tick += (_, _) => ClearStatusError();
         _copyFeedbackTimer.Tick += (_, _) => ClearCopyFeedback();
         _userNameSavedTimer.Tick += (_, _) => ClearUserNameSaved();
+
+        if (_isLocalMode)
+        {
+            EnterRoom(_roomService.CreateLocalRoom(_userName));
+        }
     }
 
     public async Task AddLocalFilesAsync(IReadOnlyList<string> filePaths)
@@ -552,9 +583,24 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ClearStatusError();
         ClearCopyFeedback();
 
-        AddRoomChatMessage(session.Room.IsHost
-            ? $"You created {session.Room.Name}."
-            : $"You joined {session.Room.Name}.");
+        if (!session.Room.IsLocal)
+        {
+            AddRoomChatMessage(session.Room.IsHost
+                ? $"You created {session.Room.Name}."
+                : $"You joined {session.Room.Name}.");
+        }
+    }
+
+    private void ApplyLocalMode(bool enabled)
+    {
+        if (enabled)
+        {
+            EnterRoom(_roomService.CreateLocalRoom(UserName));
+        }
+        else if (CurrentRoom?.IsLocal == true)
+        {
+            LeaveRoom();
+        }
     }
 
     private void LeaveRoom()
@@ -571,7 +617,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // adds the current draft to chat
     private void SendChatMessage()
     {
-        if (!IsUserInRoom)
+        if (!IsUserInRoom || IsLocalMode)
         {
             return;
         }

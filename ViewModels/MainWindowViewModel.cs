@@ -327,6 +327,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _customAccentDraft = _customAccent;
         _isLocalMode = _settings.LocalMode;
         InitializeStudio(mediaPlayer);
+        InitializeDoki();
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
@@ -363,7 +364,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
         SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
         SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
-        UseDefaultThemeCommand = new RelayCommand(() => Preset = Presets[0]);
+        UseDefaultThemeCommand = new RelayCommand(() =>
+        {
+            SelectedDokiTheme = null;
+            Preset = Presets[0];
+        });
 
         Queue.CollectionChanged += (_, _) =>
         {
@@ -477,6 +482,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _userNameSavedTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
+        DisposeDoki();
         _cover?.Dispose();
         _cover = null;
         _coverVersion++;
@@ -562,10 +568,16 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     // switches avalonia between system, light, dark, and black themes
-    private static void ApplyTheme(ThemePreference preference)
+    private void ApplyTheme(ThemePreference preference)
     {
         if (Application.Current is null)
         {
+            return;
+        }
+
+        if (preference != ThemePreference.Black && _selectedDokiTheme is { } doki)
+        {
+            Application.Current.RequestedThemeVariant = doki.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
             return;
         }
 

@@ -1049,7 +1049,106 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- doki theme and background image controls placeholder -->
+                        <!-- appearance -> Doki theme (MIT color palettes + opt-in artwork) -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Doki theme"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 6 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <TextBox Text="{Binding DokiFilter, Mode=TwoWay}"
+                                         MaxLength="64"
+                                         PlaceholderText="Filter Doki themes…" />
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <ComboBox Grid.Column="0"
+                                              HorizontalAlignment="Stretch"
+                                              PlaceholderText="None"
+                                              ItemsSource="{Binding FilteredDokiThemes}"
+                                              SelectedItem="{Binding SelectedDokiTheme, Mode=TwoWay}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate x:DataType="models:DokiTheme">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <Ellipse Width="10"
+                                                             Height="10"
+                                                             Fill="{Binding AccentBrush}"
+                                                             VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding Label}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <Button Grid.Column="1"
+                                            Content="Clear"
+                                            IsVisible="{Binding HasDokiTheme}"
+                                            Command="{Binding ClearDokiThemeCommand}" />
+                                </Grid>
+
+                                <StackPanel Spacing="6" IsVisible="{Binding HasDokiTheme}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="Download artwork"
+                                                Classes="Primary"
+                                                IsVisible="{Binding !IsDokiArtworkCached}"
+                                                IsEnabled="{Binding CanDownloadDokiArtwork}"
+                                                Command="{Binding DownloadDokiArtworkCommand}" />
+                                        <Button Content="Cancel"
+                                                IsVisible="{Binding IsDownloadingArtwork}"
+                                                Command="{Binding CancelArtworkDownloadCommand}" />
+                                        <CheckBox Content="Show artwork"
+                                                  IsVisible="{Binding IsDokiArtworkCached}"
+                                                  IsChecked="{Binding ShowDokiArtwork, Mode=TwoWay}" />
+                                        <Button Content="Remove artwork"
+                                                Theme="{DynamicResource BorderlessButton}"
+                                                IsVisible="{Binding IsDokiArtworkCached}"
+                                                IsEnabled="{Binding !IsDownloadingArtwork}"
+                                                Command="{Binding ClearDokiArtworkCommand}" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding ArtworkStatus}"
+                                               IsVisible="{Binding HasArtworkStatus}"
+                                               Classes="muted"
+                                               FontSize="12"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="Artwork is not bundled. Downloading fetches one PNG from doki-theme/doki-theme-assets and caches it locally."
+                                               IsVisible="{Binding !IsDokiArtworkCached}"
+                                               Classes="muted"
+                                               FontSize="11"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- appearance -> custom local background image (overrides Doki art on any theme) -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Background"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 6 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Choose image…"
+                                            Click="OnChooseBackgroundImageClick" />
+                                    <Button Content="Clear"
+                                            IsVisible="{Binding HasCustomBackground}"
+                                            Command="{Binding ClearCustomBackgroundCommand}" />
+                                    <TextBlock Text="{Binding CustomBackgroundName}"
+                                               Classes="muted"
+                                               FontSize="12"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="Show any local PNG, JPEG or WebP subtly behind the main window on any theme."
+                                           Classes="muted"
+                                           FontSize="11"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
                     </StackPanel>
 
                     <!-- internet codes -->
@@ -1255,7 +1354,18 @@
 
     <!-- root shell -->
     <Panel Background="{DynamicResource PlayroomWindowBackground}">
-        <!-- window background image layer placeholder -->
+        <Panel IsHitTestVisible="False"
+               IsVisible="{Binding HasWindowBackgroundImage}"
+               ClipToBounds="True">
+            <Image Source="{Binding WindowBackgroundImage}"
+                   Stretch="Uniform"
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Bottom"
+                   MaxHeight="480"
+                   Margin="0,16,8,74"
+                   Opacity="{DynamicResource PlayroomBgArtOpacity}"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+        </Panel>
         <!-- main grid: content, playback controls, status bar -->
         <Grid RowDefinitions="*,48,26">
             <!-- large window: queue + tabs -->

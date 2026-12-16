@@ -79,6 +79,18 @@ public partial class MainWindow
             };
         }
 
+        DokiPaletteColors? dokiPalette = _viewModel.SelectedDokiTheme is { } doki
+            ? new DokiPaletteColors(
+                doki.Dark,
+                Color.Parse(doki.Accent),
+                Color.Parse(doki.BaseBackground),
+                Color.Parse(doki.HeaderColor),
+                Color.Parse(doki.SecondaryBackground),
+                Color.Parse(doki.BorderColor),
+                Color.Parse(doki.ForegroundColor),
+                Color.Parse(doki.InfoForeground))
+            : null;
+
         var input = new ThemePaletteInput(
             IsDark: dark,
             IsBlack: _viewModel.IsAmoledBlack,
@@ -87,9 +99,37 @@ public partial class MainWindow
             PresetAccent: Color.Parse(preset.Accent),
             PresetBright: Color.Parse(preset.Bright),
             PresetInk: default,
-            PresetGlow: default);
+            PresetGlow: default,
+            HasBackgroundImage: _viewModel.HasWindowBackgroundImage,
+            DokiPalette: dokiPalette);
 
         ThemeResourceApplier.Apply(this, input);
+    }
+
+    private async void OnChooseBackgroundImageClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || StorageProvider is not { } storageProvider)
+        {
+            return;
+        }
+
+        var imageType = new FilePickerFileType("Images")
+        {
+            Patterns = DokiThemeService.SupportedImageExtensions.Select(ext => $"*{ext}").ToArray(),
+        };
+
+        var files = await storageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Choose background image",
+            AllowMultiple = false,
+            FileTypeFilter = [imageType, FilePickerFileTypes.All],
+        });
+
+        var localPath = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(localPath))
+        {
+            _viewModel.SetCustomBackground(localPath);
+        }
     }
 
     private void DismissDiscovery(object? sender, PointerPressedEventArgs e)

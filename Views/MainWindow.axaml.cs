@@ -92,7 +92,9 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(MainWindowViewModel.Preset)
             or nameof(MainWindowViewModel.ThemePreference)
             or nameof(MainWindowViewModel.AccentMode)
-            or nameof(MainWindowViewModel.CustomAccent))
+            or nameof(MainWindowViewModel.CustomAccent)
+            or nameof(MainWindowViewModel.SelectedDokiTheme)
+            or nameof(MainWindowViewModel.HasWindowBackgroundImage))
         {
             ApplyPalette();
         }

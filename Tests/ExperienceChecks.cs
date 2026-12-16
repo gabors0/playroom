@@ -13,13 +13,15 @@ namespace playroom.Tests;
 /// <summary>Checks public media with a local uploader and an independent playback engine.</summary>
 internal static class ExperienceChecks
 {
-    public static void CheckThemes(DirectoryInfo directory)
+    public static async Task CheckThemesAsync(DirectoryInfo directory)
     {
         var settings = new JsonSettingsService(Path.Combine(directory.FullName, "appearance.json"));
+        var sampleBg = CreateTestPng(directory, "custom-bg.png");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length, "unique saved theme names");
-            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.CanCustomizeAccent,
+            Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
+                "17 unique inline single-color presets");
+            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.CanCustomizeAccent && !vm.HasDokiTheme,
                 "first launch uses the Default classic theme");
 
             // test Black (AMOLED) + custom & system accent controls on Default theme
@@ -34,25 +36,60 @@ internal static class ExperienceChecks
             vm.AccentMode = AccentSource.System;
             Check(vm.AccentMode == AccentSource.System && !vm.IsCustomAccentMode, "system accent mode selectable");
 
-            vm.ThemesOpen = true;
-            Check(vm.ThemeFilter == "" && vm.GalleryItems.Length == 17,
-                "theme gallery lists Default + 16 color palettes");
-            vm.ThemeFilter = "ocean";
-            Check(vm.GalleryItems is [{ Name: "Lagoon" }] && vm.Preset.Name == "Default",
-                "series search filters themes and preserves active selection");
-            vm.ThemeFilter = "";
-            vm.Preset = vm.GalleryItems.Single(p => p.Name == "Aurora");
-            Check(!vm.CanCustomizeAccent, "color palette uses its own accent");
+            // test inline single-color preset selection
+            var aurora = vm.Presets.Single(p => p.Name == "Aurora");
+            vm.SelectPresetCommand.Execute(aurora);
+            Check(vm.Preset == aurora && !vm.CanCustomizeAccent, "inline color circle activates preset");
+
+            // test Doki theme catalog, filter, selection, and local custom background image
+            Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
+                "embedded Doki Theme catalog loaded");
+            vm.DokiFilter = "zero two";
+            Check(vm.FilteredDokiThemes.Length > 0 &&
+                  vm.FilteredDokiThemes.All(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase) ||
+                      t.DisplayName.Contains("Zero Two", StringComparison.OrdinalIgnoreCase)),
+                "Doki filter narrows themes by character");
+            var doki = vm.FilteredDokiThemes[0];
+            vm.SelectedDokiTheme = doki;
+            Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork,
+                "Doki theme selected without auto-downloading artwork");
+            vm.SetCustomBackground(sampleBg);
+            Check(vm.HasCustomBackground && vm.CustomBackgroundName == "custom-bg.png",
+                "custom background metadata updated");
             vm.ThemePreference = ThemePreference.Black;
         }
         using var restored = new MainWindowViewModel(() => { }, null, settings);
         Check(restored.Preset.Name == "Aurora" &&
             restored.ThemePreference == ThemePreference.Black &&
-            restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48",
-            "theme, AMOLED black, and accent settings survive restart");
+            restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48" &&
+            restored.HasDokiTheme && restored.HasCustomBackground,
+            "theme, AMOLED black, accent, Doki theme, and custom background survive restart");
+        restored.ClearCustomBackgroundCommand.Execute(null);
+        Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage, "clearing custom background removes image");
         restored.UseDefaultThemeCommand.Execute(null);
-        Check(restored.IsDefaultPreset && restored.CanCustomizeAccent, "UseDefaultThemeCommand restores Default preset");
+        Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
+            "UseDefaultThemeCommand restores Default preset and clears Doki theme");
         restored.ThemePreference = ThemePreference.System;
+    }
+
+    private static string CreateTestPng(DirectoryInfo directory, string name)
+    {
+        var path = Path.Combine(directory.FullName, name);
+        // valid 1x1 RGBA PNG that works without Skia in headless smoke tests
+        byte[] png =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+            0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99,
+            0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+            0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+        ];
+        File.WriteAllBytes(path, png);
+        return path;
     }
 
     public static async Task PreviewAsync(MainWindowViewModel vm, MainWindow window, string audio, string folder,
@@ -73,23 +110,16 @@ internal static class ExperienceChecks
         var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
         wideTabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
         await SaveAsync("amoled-settings");
-        wideTabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
-        var roomTheme = vm.Presets.Single(p => p.Name == "Iris");
-        vm.Preset = roomTheme;
+        var doki = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
+        vm.SelectedDokiTheme = doki;
         vm.ThemePreference = ThemePreference.Dark;
-        vm.ThemesOpen = true;
-        await SaveAsync("gallery");
-        var list = window.FindControl<ListBox>("ThemeList")!;
-        Check(ReferenceEquals(list.SelectedItem, vm.Preset), "gallery highlights the current theme on open");
-        vm.ThemeFilter = "zzzzzz";
-        Check(list.SelectedItem == null && vm.Preset == roomTheme, "empty search preserves the active palette");
-        vm.ThemeFilter = "";
-        Check(ReferenceEquals(list.SelectedItem, roomTheme), "clearing search restores the active selection");
-        vm.Preset = vm.Presets.Single(p => p.Name == "Aurora");
-        await SaveAsync("colors");
-        Check(vm.Preset.Name == "Aurora", "color theme selection");
-        vm.Preset = roomTheme;
-        vm.ThemesOpen = false;
+        await SaveAsync("doki-settings");
+        var bgPath = CreateTestPng(new DirectoryInfo(folder), "sample-bg.png");
+        vm.SetCustomBackground(bgPath);
+        await Until(() => vm.HasWindowBackgroundImage, "Skia decoded local custom background image");
+        vm.ClearCustomBackgroundCommand.Execute(null);
+        File.Delete(bgPath);
+        wideTabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
         vm.NewRoomNameDraft = "Late night radio";
         vm.CreateRoomCommand.Execute(null);
         await vm.AddLocalFilesAsync([audio, audio, audio]);
@@ -115,14 +145,11 @@ internal static class ExperienceChecks
         }
         vm.LeaveRoomCommand.Execute(null);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
+        vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
         vm.JoinForm = true;
         window.Width = 560;
         window.Height = 650;
         await SaveAsync("compact");
-        vm.ThemesOpen = true;
-        await SaveAsync("compactGallery");
-        Check(ReferenceEquals(list.SelectedItem, vm.Preset), "reopening the gallery restores the active selection");
-        vm.ThemesOpen = false;
         vm.IsLocalMode = true;
         await SaveAsync("solo");
     }

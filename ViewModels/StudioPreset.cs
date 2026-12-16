@@ -37,7 +37,9 @@ public partial class MainWindowViewModel
     // selects a single-color palette from the inline swatch row
     public ICommand SelectPresetCommand => _selectPresetCommand ??= new RelayCommand<StudioPreset>(p =>
     {
-        if (p != null) Preset = p;
+        if (p == null) return;
+        SelectedDokiTheme = null;
+        Preset = p;
     });
 
     public StudioPreset Preset
@@ -63,7 +65,7 @@ public partial class MainWindowViewModel
 
     public bool IsDefaultPreset => Preset.Name == "Default";
     public bool IsAmoledBlack => ThemePreference == ThemePreference.Black;
-    public bool CanCustomizeAccent => IsDefaultPreset;
+    public bool CanCustomizeAccent => IsDefaultPreset && !HasDokiTheme;
     public IReadOnlyList<AccentSource> AccentModes { get; } = Enum.GetValues<AccentSource>();
     public string[] QuickAccentSwatches => ThemeAccentResolver.QuickSwatches;
     public AccentSwatch[] AccentSwatches { get; } = ThemeAccentResolver.QuickSwatches
@@ -72,16 +74,19 @@ public partial class MainWindowViewModel
     public bool IsSystemAccentAvailable => ThemeAccentResolver.GetSystemAccentColor() is not null;
     public bool HasAccentHint => AccentHint.Length > 0;
 
-    public string AccentHint => !CanCustomizeAccent
-        ? "Switch to the Default theme to use a system or custom accent color."
-        : AccentMode == AccentSource.System && !IsSystemAccentAvailable
-            ? "System accent unavailable here; using default blue."
-            : string.Empty;
+    public string AccentHint => HasDokiTheme
+        ? "Clear the Doki theme or switch to Default to use a system or custom accent color."
+        : !IsDefaultPreset
+            ? "Switch to the Default theme to use a system or custom accent color."
+            : AccentMode == AccentSource.System && !IsSystemAccentAvailable
+                ? "System accent unavailable here; using default blue."
+                : string.Empty;
 
     public string EffectiveAccentHex
     {
         get
         {
+            if (SelectedDokiTheme is { } doki) return doki.Accent;
             if (!IsDefaultPreset) return Preset.Accent;
             if (AccentMode == AccentSource.Custom) return CustomAccent;
             if (AccentMode == AccentSource.System && ThemeAccentResolver.GetSystemAccentColor() is { } system)

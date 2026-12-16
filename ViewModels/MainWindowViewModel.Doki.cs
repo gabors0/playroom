@@ -61,10 +61,17 @@ public partial class MainWindowViewModel
                 _artworkStatus = "";
             }
 
+            ApplyTheme(ThemePreference);
             OnPropertyChanged(nameof(HasDokiTheme));
             OnPropertyChanged(nameof(IsDokiArtworkCached));
             OnPropertyChanged(nameof(CanDownloadDokiArtwork));
             OnPropertyChanged(nameof(ArtworkStatus));
+            OnPropertyChanged(nameof(HasArtworkStatus));
+            OnPropertyChanged(nameof(CanCustomizeAccent));
+            OnPropertyChanged(nameof(IsCustomAccentMode));
+            OnPropertyChanged(nameof(AccentHint));
+            OnPropertyChanged(nameof(HasAccentHint));
+            OnPropertyChanged(nameof(EffectiveAccentHex));
             _ = RefreshBackgroundImageAsync();
         }
     }
@@ -101,8 +108,16 @@ public partial class MainWindowViewModel
     public string ArtworkStatus
     {
         get => _artworkStatus;
-        private set => SetProperty(ref _artworkStatus, value);
+        private set
+        {
+            if (SetProperty(ref _artworkStatus, value))
+            {
+                OnPropertyChanged(nameof(HasArtworkStatus));
+            }
+        }
     }
+
+    public bool HasArtworkStatus => _artworkStatus.Length > 0;
 
     private string _customBackgroundPath = "";
 

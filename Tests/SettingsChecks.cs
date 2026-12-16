@@ -38,11 +38,18 @@ internal static class SettingsChecks
             Check(!vm.Player.IsEngineAvailable && vm.Player.EngineWarning.Length != 0, "missing engine has an explanation");
         }
 
-        // Black (AMOLED) theme and custom/system accent persistence
-        settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48"));
+        // Black (AMOLED) theme, custom accent, and Doki / background image persistence
+        settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48",
+            DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "bad\npath"));
         var loadedAmoled = settings.Load();
-        Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48" },
-            "AMOLED black theme and custom hex accent normalize and persist");
+        Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48",
+                DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "" },
+            "AMOLED black theme, custom accent, and Doki fields normalize and persist");
+
+        // PNG magic-byte verification
+        Check(DokiThemeService.IsPngBytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00]) &&
+              !DokiThemeService.IsPngBytes([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x00, 0x00, 0x00]),
+            "Doki artwork validator checks PNG file signature");
 
         settings.Save(new AppSettings("Writer"));
         Parallel.For(0, 12, i =>

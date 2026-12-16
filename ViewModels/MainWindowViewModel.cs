@@ -76,7 +76,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // controls the room join screen
     public bool IsUserInRoom => CurrentRoom is not null;
 
-    // only owners and djs get working player controls
+    // only owners and admins get working player controls
     public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;
 
     public bool CanAddMedia => CurrentRoom?.LocalMember?.Role.CanAddMedia() ?? false;

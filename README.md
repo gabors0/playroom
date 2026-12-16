@@ -11,7 +11,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Create a room**: you get a readable join code (e.g. `J7K2-MP9`) and your LAN address, each with a copy button. The password field is optional.
 - **Join a room** by code or by local address (`host` or `host:port`, default port `48392`).
 - **Queue & metadata**: pick local audio files (`Add files` or `Ctrl+O`), read title/artist/album/duration tags via TagLibSharp (falling back to filename), and remove or clear tracks.
-- **Local audio playback**: play, pause, seek, previous/next, live position and duration, volume and mute powered by LibVLCSharp. Only **Owner** and **DJ** roles can control playback or edit the queue; **Uploader** can also add tracks.
+- **Local audio playback**: play, pause, seek, previous/next, live position and duration, volume and mute powered by LibVLCSharp. Only **Owner** and **Admin** roles can control playback or edit the queue; **Member** can also add tracks.
 - **Room view**: member list with roles and local chat with system messages for room events.
 - **Settings**: display name and theme (System / Light / Dark), saved to a JSON file, plus a keyboard shortcut reference.
 
@@ -80,12 +80,12 @@ The host never re-encodes or streams live audio. Instead:
 
 ### Roles
 
-| Role     | Description                                  |
-| -------- | -------------------------------------------- |
-| Owner    | Created the room; full control               |
-| DJ       | Controls playback and the queue              |
-| Uploader | Can add tracks                               |
-| Listener | Listens only                                 |
+| Role   | Description                                  |
+| ------ | -------------------------------------------- |
+| Owner  | Created the room; full control               |
+| Admin  | Controls playback and the queue              |
+| Member | Can add tracks                               |
+| Guest  | Listens only                                 |
 
 ## Roadmap
 

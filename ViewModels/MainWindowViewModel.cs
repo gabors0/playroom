@@ -98,7 +98,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // true when connected to or hosting a room rather than playing locally
     public bool IsInNetworkedRoom => IsUserInRoom && !IsLocalMode;
 
-    // only owners and djs get working player controls
+    // only owners and admins get working player controls
     public bool CanControlPlayback => CurrentRoom?.LocalMember?.Role.CanControlPlayback() ?? false;
 
     public bool CanAddMedia => CurrentRoom?.LocalMember?.Role.CanAddMedia() ?? false;

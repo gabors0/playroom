@@ -266,9 +266,9 @@ Features:
 Basic permission roles:
 
 * Owner
-* DJ
-* Uploader
-* Listener
+* Admin
+* Member
+* Guest
 
 Example permissions:
 

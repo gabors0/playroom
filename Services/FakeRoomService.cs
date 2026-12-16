@@ -52,8 +52,8 @@ public sealed class FakeRoomService
             hasPassword: password.Length > 0);
 
         room.AddMember(new RoomMemberViewModel(userName, RoomRole.Owner, isLocal: true));
-        room.AddMember(new RoomMemberViewModel("mira", RoomRole.DJ, isLocal: false));
-        room.AddMember(new RoomMemberViewModel("toby", RoomRole.Listener, isLocal: false));
+        room.AddMember(new RoomMemberViewModel("mira", RoomRole.Admin, isLocal: false));
+        room.AddMember(new RoomMemberViewModel("toby", RoomRole.Guest, isLocal: false));
 
         return new RoomSession(room, []);
     }
@@ -157,8 +157,8 @@ public sealed class FakeRoomService
     private static void AddJoinedMembers(RoomViewModel room, string userName)
     {
         room.AddMember(new RoomMemberViewModel("sam", RoomRole.Owner, isLocal: false));
-        room.AddMember(new RoomMemberViewModel("mira", RoomRole.Listener, isLocal: false));
-        room.AddMember(new RoomMemberViewModel(userName, RoomRole.DJ, isLocal: true));
+        room.AddMember(new RoomMemberViewModel("mira", RoomRole.Guest, isLocal: false));
+        room.AddMember(new RoomMemberViewModel(userName, RoomRole.Admin, isLocal: true));
     }
 
     private static string CreateCode()

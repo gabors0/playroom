@@ -1,12 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using playroom.Models;
 using playroom.Services;
 using playroom.ViewModels;
@@ -16,12 +19,48 @@ namespace playroom.Views;
 /// <summary>Palette resources, drop targets and clipboard actions for the desktop shell.</summary>
 public partial class MainWindow
 {
+    private IPlatformSettings? _platformSettings;
+    private readonly HashSet<Button> _copiedLinkButtons = [];
+
     private void InitializeStudio()
     {
-        ActualThemeVariantChanged += (_, _) => ApplyPalette();
+        ActualThemeVariantChanged += OnStudioThemeVariantChanged;
+        _platformSettings = Application.Current?.PlatformSettings;
+        if (_platformSettings is not null)
+        {
+            _platformSettings.ColorValuesChanged += OnPlatformColorValuesChanged;
+        }
+
+        Closed += OnStudioClosed;
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnStudioDragOver);
         AddHandler(DragDrop.DropEvent, OnStudioDrop);
+    }
+
+    private void OnStudioClosed(object? sender, EventArgs e)
+    {
+        ActualThemeVariantChanged -= OnStudioThemeVariantChanged;
+        if (_platformSettings is not null)
+        {
+            _platformSettings.ColorValuesChanged -= OnPlatformColorValuesChanged;
+            _platformSettings = null;
+        }
+
+        Closed -= OnStudioClosed;
+    }
+
+    private void OnStudioThemeVariantChanged(object? sender, EventArgs e) => ApplyPalette();
+
+    private void OnPlatformColorValuesChanged(object? sender, PlatformColorValues e)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            ApplyPalette();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(ApplyPalette);
+        }
     }
 
     private void ApplyPalette()
@@ -29,33 +68,19 @@ public partial class MainWindow
         if (_viewModel == null) return;
         var preset = _viewModel.Preset;
         var dark = ActualThemeVariant == ThemeVariant.Dark;
-        var color = Color.Parse(dark ? preset.Bright : preset.Accent);
-        var glow = Color.Parse(preset.Glow);
-        var ink = Color.Parse(preset.Ink);
-        static Color Mix(string source, Color tint, double ratio)
-        {
-            var c = Color.Parse(source);
-            byte Blend(byte a, byte b) => (byte)(a + (b - a) * ratio);
-            return Color.FromRgb(Blend(c.R, tint.R), Blend(c.G, tint.G), Blend(c.B, tint.B));
-        }
-        void Brush(string key, Color value) => Resources[key] = new SolidColorBrush(value);
-        Brush("StudioBase", Mix(dark ? "#101017" : "#F6F7FB", color, dark ? .035 : .044));
-        Brush("StudioPanel", Mix(dark ? "#1A1A23" : "#FFFFFF", color, dark ? .024 : 0));
-        Brush("StudioLine", Mix(dark ? "#30303B" : "#ECEEF5", color, .055));
-        Brush("StudioTint", Mix(dark ? "#1C1C29" : "#FFFFFF", color, dark ? .15 : .095));
-        Brush("StudioAccent", color);
-        Brush("StudioOnAccent", Color.Parse(dark ? "#121522" : "#FFFFFF"));
-        Brush("SemiColorPrimary", color);
-        Brush("StudioGlow", Color.Parse(preset.Bright));
-        Resources["StudioStage"] = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, .1, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, .9, RelativeUnit.Relative),
-            GradientStops = new GradientStops
-            {
-                new(Mix("#0C1026", ink, .72), 0), new(ink, .42), new(glow, 1)
-            }
-        };
+        // once W1 merges, pass IsBlack, IsDefaultPreset and AccentOverride from _viewModel here
+        var input = new ThemePaletteInput(
+            IsDark: dark,
+            IsBlack: false,
+            IsDefaultPreset: false,
+            HasBackgroundArtwork: _viewModel.ShowPortrait,
+            AccentOverride: null,
+            PresetAccent: Color.Parse(preset.Accent),
+            PresetBright: Color.Parse(preset.Bright),
+            PresetInk: Color.Parse(preset.Ink),
+            PresetGlow: Color.Parse(preset.Glow));
+
+        ThemeResourceApplier.Apply(this, input);
     }
 
     private void OnThemesClick(object? sender, RoutedEventArgs e)
@@ -88,12 +113,19 @@ public partial class MainWindow
             if (await Launcher.LaunchUriAsync(new Uri(url))) return;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        if (await TryCopyTextAsync(url))
+        if (await TryCopyTextAsync(url) && _copiedLinkButtons.Add(button))
         {
             var label = button.Content;
             button.Content = "Link copied";
-            await System.Threading.Tasks.Task.Delay(1600);
-            button.Content = label;
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(1600);
+            }
+            finally
+            {
+                button.Content = label;
+                _copiedLinkButtons.Remove(button);
+            }
         }
     }
 

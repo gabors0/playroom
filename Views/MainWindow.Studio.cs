@@ -101,7 +101,8 @@ public partial class MainWindow
             PresetInk: default,
             PresetGlow: default,
             HasBackgroundImage: _viewModel.HasWindowBackgroundImage,
-            DokiPalette: dokiPalette);
+            DokiPalette: dokiPalette,
+            IsSticker: _viewModel.IsDokiStickerActive);
 
         ThemeResourceApplier.Apply(this, input);
     }

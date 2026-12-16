@@ -155,6 +155,9 @@ public partial class MainWindowViewModel
 
     public bool HasWindowBackgroundImage => _windowBackgroundImage != null;
 
+    // true when displaying a Doki character sticker rather than a full custom background image
+    public bool IsDokiStickerActive => HasWindowBackgroundImage && !HasCustomBackground;
+
     public ICommand SelectDokiThemeCommand { get; private set; } = null!;
     public ICommand ClearDokiThemeCommand { get; private set; } = null!;
     public ICommand DownloadDokiArtworkCommand { get; private set; } = null!;
@@ -329,12 +332,14 @@ public partial class MainWindowViewModel
             return;
         }
 
+        var isSticker = !DokiThemeService.IsValidLocalImage(_customBackgroundPath);
         var decoded = await Task.Run(() =>
         {
             try
             {
                 using var stream = File.OpenRead(sourcePath);
-                return Bitmap.DecodeToWidth(stream, 1280);
+                // keep stickers at their crisp native resolution instead of upscaling to 1280px
+                return isSticker ? new Bitmap(stream) : Bitmap.DecodeToWidth(stream, 1280);
             }
             catch (Exception)
             {
@@ -361,6 +366,7 @@ public partial class MainWindowViewModel
         }
 
         WindowBackgroundImage = next;
+        OnPropertyChanged(nameof(IsDokiStickerActive));
         previous?.Dispose();
     }
 }

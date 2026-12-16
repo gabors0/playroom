@@ -2,6 +2,7 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using playroom.Services;
 
 namespace playroom.Views;
 
@@ -27,7 +28,8 @@ internal readonly record struct ThemePaletteInput(
     Color PresetInk = default,
     Color PresetGlow = default,
     bool HasBackgroundImage = false,
-    DokiPaletteColors? DokiPalette = null);
+    DokiPaletteColors? DokiPalette = null,
+    bool IsSticker = false);
 
 /// <summary>Applies runtime Semi.Avalonia accent, AMOLED black, Doki palette and Playroom surface resources.</summary>
 internal static class ThemeResourceApplier
@@ -52,25 +54,32 @@ internal static class ThemeResourceApplier
         window.Resources.Remove("SemiColorPrimary");
 
         var effectiveIsDark = input.IsBlack || (input.DokiPalette?.IsDark ?? input.IsDark);
-        var effectiveAccent = input.DokiPalette is { } dokiAccentPalette
+        var rawAccent = input.DokiPalette is { } dokiAccentPalette
             ? dokiAccentPalette.Accent
             : input.IsDefaultPreset
                 ? input.AccentOverride
                 : input.IsDark ? input.PresetBright : input.PresetAccent;
 
+        // resolve surfaces first so every accent color can be verified for WCAG contrast against actual backgrounds
+        ResolveBaseSurfaces(input, rawAccent ?? (effectiveIsDark ? StockSemiDarkBlue : StockSemiLightBlue),
+            out var baseWindowColor, out var toolbarBaseColor, out var cardBaseColor);
+
         Color playroomAccent;
         Color playroomOnAccent;
         Color playroomAccentTint;
 
-        if (effectiveAccent is { } accent)
+        if (rawAccent is { } requestedAccent)
         {
+            // enforce at least 4.5:1 WCAG contrast on the window, toolbar and card backgrounds while preserving hue
+            var accent = ThemeAccentResolver.EnsureContrast(
+                requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor);
             var hover = Mix(accent, effectiveIsDark ? Colors.White : Colors.Black, 0.12);
             var active = Mix(accent, effectiveIsDark ? Colors.White : Colors.Black, 0.22);
             var disabled = WithAlpha(accent, 0x66);
             var lightTint = WithAlpha(accent, effectiveIsDark ? (byte)0x33 : (byte)0x1F);
             var lightHover = WithAlpha(accent, effectiveIsDark ? (byte)0x44 : (byte)0x2E);
             var lightActive = WithAlpha(accent, effectiveIsDark ? (byte)0x55 : (byte)0x3D);
-            var onAccent = GetContrastingForeground(accent);
+            var onAccent = ThemeAccentResolver.ContrastingForeground(accent);
 
             playroomAccent = accent;
             playroomOnAccent = onAccent;
@@ -107,6 +116,7 @@ internal static class ThemeResourceApplier
             SetBrush("CheckBoxCheckedPointeroverBorderBrush", hover);
             SetBrush("CheckBoxCheckedPressedBackground", active);
             SetBrush("CheckBoxCheckedPressedBorderBrush", active);
+            SetBrush("CheckBoxGlyphFill", onAccent);
 
             SetBrush("ToggleSwitchContainerCheckedDefaultBackground", accent);
             SetBrush("ToggleSwitchContainerCheckedPointeroverBackground", hover);
@@ -141,52 +151,12 @@ internal static class ThemeResourceApplier
             ApplyDokiSurfaces(doki);
         }
 
-        ApplyPlayroomSurfaces(input, playroomAccent);
+        ApplyPlayroomSurfaces(input, baseWindowColor, toolbarBaseColor, cardBaseColor);
     }
 
-    private static void ApplyBlackSurfaces()
+    private static void ResolveBaseSurfaces(ThemePaletteInput input, Color accent,
+        out Color baseWindowColor, out Color toolbarBaseColor, out Color cardBaseColor)
     {
-        SetBrush("SemiColorBackground0", Color.Parse("#000000"));
-        SetBrush("SemiColorBackground1", Color.Parse("#070707"));
-        SetBrush("SemiColorBackground2", Color.Parse("#0E0E0E"));
-        SetBrush("SemiColorBackground3", Color.Parse("#141414"));
-        SetBrush("SemiColorBackground4", Color.Parse("#1A1A1A"));
-        SetBrush("SemiColorNavBackground", Color.Parse("#000000"));
-        SetBrush("SemiColorFill0", Color.Parse("#0A0A0A"));
-        SetBrush("SemiColorFill1", Color.Parse("#141414"));
-        SetBrush("SemiColorFill2", Color.Parse("#1E1E1E"));
-        SetBrush("SemiColorBorder", Color.Parse("#242424"));
-        SetBrush("SemiColorOverlayBackground", Color.Parse("#CC000000"));
-        SetBrush("SemiColorText0", Color.Parse("#F5F5F5"));
-        SetBrush("SemiColorText1", Color.Parse("#D8D8D8"));
-        SetBrush("SemiColorText2", Color.Parse("#9E9E9E"));
-        SetBrush("SemiColorText3", Color.Parse("#6E6E6E"));
-    }
-
-    private static void ApplyDokiSurfaces(DokiPaletteColors doki)
-    {
-        SetBrush("SemiColorBackground0", doki.BaseBackground);
-        SetBrush("SemiColorBackground1", doki.SecondaryBackground);
-        SetBrush("SemiColorBackground2", doki.HeaderColor);
-        SetBrush("SemiColorBackground3", Mix(doki.SecondaryBackground, doki.ForegroundColor, 0.05));
-        SetBrush("SemiColorBackground4", Mix(doki.SecondaryBackground, doki.ForegroundColor, 0.09));
-        SetBrush("SemiColorNavBackground", doki.HeaderColor);
-        SetBrush("SemiColorFill0", doki.HeaderColor);
-        SetBrush("SemiColorFill1", Mix(doki.HeaderColor, doki.ForegroundColor, 0.07));
-        SetBrush("SemiColorFill2", Mix(doki.HeaderColor, doki.ForegroundColor, 0.13));
-        SetBrush("SemiColorBorder", doki.BorderColor);
-        SetBrush("SemiColorText0", doki.ForegroundColor);
-        SetBrush("SemiColorText1", Mix(doki.ForegroundColor, doki.BaseBackground, 0.12));
-        SetBrush("SemiColorText2", doki.InfoForeground);
-        SetBrush("SemiColorText3", Mix(doki.InfoForeground, doki.BaseBackground, 0.25));
-    }
-
-    private static void ApplyPlayroomSurfaces(ThemePaletteInput input, Color accent)
-    {
-        Color baseWindowColor;
-        Color toolbarBaseColor;
-        Color cardBaseColor;
-
         if (input.IsBlack)
         {
             baseWindowColor = Colors.Black;
@@ -213,7 +183,52 @@ internal static class ThemeResourceApplier
                 ? input.IsDefaultPreset ? Color.Parse("#202027") : Mix(Color.Parse("#202027"), accent, 0.025)
                 : Colors.White;
         }
+    }
 
+    private static void ApplyBlackSurfaces()
+    {
+        SetBrush("SemiColorBackground0", Color.Parse("#000000"));
+        SetBrush("SemiColorBackground1", Color.Parse("#070707"));
+        SetBrush("SemiColorBackground2", Color.Parse("#0E0E0E"));
+        SetBrush("SemiColorBackground3", Color.Parse("#141414"));
+        SetBrush("SemiColorBackground4", Color.Parse("#1A1A1A"));
+        SetBrush("SemiColorNavBackground", Color.Parse("#000000"));
+        SetBrush("SemiColorFill0", Color.Parse("#0A0A0A"));
+        SetBrush("SemiColorFill1", Color.Parse("#141414"));
+        SetBrush("SemiColorFill2", Color.Parse("#1E1E1E"));
+        SetBrush("SemiColorBorder", Color.Parse("#242424"));
+        SetBrush("SemiColorOverlayBackground", Color.Parse("#CC000000"));
+        SetBrush("SemiColorText0", Color.Parse("#F5F5F5"));
+        SetBrush("SemiColorText1", Color.Parse("#D8D8D8"));
+        SetBrush("SemiColorText2", Color.Parse("#9E9E9E"));
+        SetBrush("SemiColorText3", Color.Parse("#6E6E6E"));
+    }
+
+    private static void ApplyDokiSurfaces(DokiPaletteColors doki)
+    {
+        var text0 = ThemeAccentResolver.EnsureContrast(doki.ForegroundColor, 7.0, doki.BaseBackground, doki.HeaderColor);
+        var text2 = ThemeAccentResolver.EnsureContrast(doki.InfoForeground, 4.5, doki.BaseBackground, doki.HeaderColor);
+        var text3 = ThemeAccentResolver.EnsureContrast(Mix(text2, doki.BaseBackground, 0.18), 3.2, doki.BaseBackground);
+
+        SetBrush("SemiColorBackground0", doki.BaseBackground);
+        SetBrush("SemiColorBackground1", doki.SecondaryBackground);
+        SetBrush("SemiColorBackground2", doki.HeaderColor);
+        SetBrush("SemiColorBackground3", Mix(doki.SecondaryBackground, text0, 0.05));
+        SetBrush("SemiColorBackground4", Mix(doki.SecondaryBackground, text0, 0.09));
+        SetBrush("SemiColorNavBackground", doki.HeaderColor);
+        SetBrush("SemiColorFill0", doki.HeaderColor);
+        SetBrush("SemiColorFill1", Mix(doki.HeaderColor, text0, 0.07));
+        SetBrush("SemiColorFill2", Mix(doki.HeaderColor, text0, 0.13));
+        SetBrush("SemiColorBorder", doki.BorderColor);
+        SetBrush("SemiColorText0", text0);
+        SetBrush("SemiColorText1", Mix(text0, doki.BaseBackground, 0.10));
+        SetBrush("SemiColorText2", text2);
+        SetBrush("SemiColorText3", text3);
+    }
+
+    private static void ApplyPlayroomSurfaces(ThemePaletteInput input,
+        Color baseWindowColor, Color toolbarBaseColor, Color cardBaseColor)
+    {
         SetBrush("PlayroomWindowBackground", baseWindowColor);
 
         if (input.HasBackgroundImage)
@@ -223,7 +238,9 @@ internal static class ThemeResourceApplier
             SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, 0xDC));
             SetBrush("PlayroomCardBackground", WithAlpha(cardBaseColor, 0xE6));
             SetBrush("PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
-            ManagedResources["PlayroomBgArtOpacity"] = input.IsBlack ? 0.26 : (input.DokiPalette?.IsDark ?? input.IsDark) ? 0.25 : 0.20;
+            ManagedResources["PlayroomBgArtOpacity"] = input.IsSticker
+                ? 0.85
+                : input.IsBlack ? 0.38 : (input.DokiPalette?.IsDark ?? input.IsDark) ? 0.36 : 0.30;
         }
         else
         {
@@ -243,18 +260,5 @@ internal static class ThemeResourceApplier
     {
         byte Blend(byte a, byte b) => (byte)Math.Clamp(Math.Round(a + (b - a) * ratio), 0, 255);
         return Color.FromRgb(Blend(source.R, target.R), Blend(source.G, target.G), Blend(source.B, target.B));
-    }
-
-    // WCAG relative luminance check to keep foreground text legible on any accent color
-    private static Color GetContrastingForeground(Color color)
-    {
-        static double Linearize(byte channel)
-        {
-            var s = channel / 255.0;
-            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
-        }
-
-        var luminance = 0.2126 * Linearize(color.R) + 0.7152 * Linearize(color.G) + 0.0722 * Linearize(color.B);
-        return luminance > 0.22 ? DarkOnAccent : Colors.White;
     }
 }

@@ -53,7 +53,7 @@ internal static class DokiThemeService
         }
 
         var dir = cacheDir ?? ArtworkCacheDirectory;
-        return string.IsNullOrWhiteSpace(dir) ? null : Path.Combine(dir, $"{guid:D}.png");
+        return string.IsNullOrWhiteSpace(dir) ? null : Path.Combine(dir, $"{guid:D}-sticker.png");
     }
 
     public static bool IsArtworkCached(DokiTheme theme, string? cacheDir = null)
@@ -164,6 +164,13 @@ internal static class DokiThemeService
             if (File.Exists(path))
             {
                 File.Delete(path);
+            }
+
+            // also remove any earlier cached wallpaper file for this theme
+            var legacy = path.Replace("-sticker.png", ".png", StringComparison.Ordinal);
+            if (legacy != path && File.Exists(legacy))
+            {
+                File.Delete(legacy);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

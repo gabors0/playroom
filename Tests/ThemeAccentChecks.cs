@@ -100,5 +100,28 @@ internal static class ThemeAccentChecks
                 $"QuickSwatch '{swatch}' is a normalized #RRGGBB hex color");
             Check(seen.Add(swatch), $"QuickSwatch '{swatch}' is unique");
         }
+
+        // WCAG contrast adjustment must keep every Doki theme's accent and muted text legible
+        var themes = DokiThemeService.LoadCatalog();
+        Check(themes.Count >= 50, "Doki catalog loaded for contrast checks");
+        foreach (var theme in themes)
+        {
+            var bg = Color.Parse(theme.BaseBackground);
+            var hdr = Color.Parse(theme.HeaderColor);
+            var sec = Color.Parse(theme.SecondaryBackground);
+            var accent = ThemeAccentResolver.EnsureContrast(Color.Parse(theme.Accent), 4.5, bg, hdr, sec);
+            Check(ThemeAccentResolver.ContrastRatio(accent, bg) >= 4.49 &&
+                  ThemeAccentResolver.ContrastRatio(accent, hdr) >= 4.49,
+                $"Doki theme '{theme.Name}' accent meets WCAG 4.5:1 contrast");
+
+            var amoledAccent = ThemeAccentResolver.EnsureContrast(
+                Color.Parse(theme.Accent), 4.5, Colors.Black, Color.Parse("#0A0A0A"), Color.Parse("#0C0C0C"));
+            Check(ThemeAccentResolver.ContrastRatio(amoledAccent, Colors.Black) >= 4.49,
+                $"Doki theme '{theme.Name}' accent meets WCAG 4.5:1 contrast on AMOLED Black");
+
+            var muted = ThemeAccentResolver.EnsureContrast(Color.Parse(theme.InfoForeground), 4.5, bg, hdr);
+            Check(ThemeAccentResolver.ContrastRatio(muted, bg) >= 4.49,
+                $"Doki theme '{theme.Name}' muted text meets WCAG 4.5:1 contrast");
+        }
     }
 }

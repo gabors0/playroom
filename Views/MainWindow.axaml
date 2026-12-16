@@ -43,6 +43,10 @@
         <Style Selector="Border.videoControls:focus-within, Border.videoSurface:pointerover Border.videoControls, Border.videoControls.paused">
             <Setter Property="Opacity" Value="1" />
         </Style>
+        <Style Selector="Image.sticker">
+            <Setter Property="MaxHeight" Value="240" />
+            <Setter Property="Margin" Value="0,0,16,78" />
+        </Style>
     </Window.Styles>
 
     <Window.Resources>
@@ -943,10 +947,11 @@
                                 <TextBlock Text="{Binding Preset.Name}"
                                            FontSize="12"
                                            Classes="muted" />
-                                <ItemsControl ItemsSource="{Binding Presets}">
+                                <ItemsControl ItemsSource="{Binding Presets}"
+                                              HorizontalAlignment="Left">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
+                                            <UniformGrid Columns="9" Rows="2" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
@@ -1058,7 +1063,7 @@
                                    Padding="0"
                                    VerticalAlignment="Top"
                                    Margin="0 6 0 0" />
-                            <StackPanel Grid.Column="1" Spacing="8">
+                            <StackPanel Grid.Column="1" Spacing="8" HorizontalAlignment="Left" Width="320">
                                 <TextBox Text="{Binding DokiFilter, Mode=TwoWay}"
                                          MaxLength="64"
                                          PlaceholderText="Filter Doki themes…" />
@@ -1070,39 +1075,48 @@
                                               SelectedItem="{Binding SelectedDokiTheme, Mode=TwoWay}">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate x:DataType="models:DokiTheme">
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <Ellipse Width="10"
+                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                    <Ellipse Grid.Column="0"
+                                                             Width="10"
                                                              Height="10"
                                                              Fill="{Binding AccentBrush}"
                                                              VerticalAlignment="Center" />
-                                                    <TextBlock Text="{Binding Label}"
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding Label}"
                                                                TextTrimming="CharacterEllipsis"
                                                                VerticalAlignment="Center" />
-                                                </StackPanel>
+                                                </Grid>
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
                                     <Button Grid.Column="1"
                                             Content="Clear"
                                             IsVisible="{Binding HasDokiTheme}"
-                                            Command="{Binding ClearDokiThemeCommand}" />
+                                            Command="{Binding ClearDokiThemeCommand}"
+                                            VerticalAlignment="Center" />
                                 </Grid>
 
                                 <StackPanel Spacing="6" IsVisible="{Binding HasDokiTheme}">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <Button Content="Download artwork"
                                                 Classes="Primary"
+                                                VerticalAlignment="Center"
                                                 IsVisible="{Binding !IsDokiArtworkCached}"
                                                 IsEnabled="{Binding CanDownloadDokiArtwork}"
                                                 Command="{Binding DownloadDokiArtworkCommand}" />
                                         <Button Content="Cancel"
+                                                VerticalAlignment="Center"
                                                 IsVisible="{Binding IsDownloadingArtwork}"
                                                 Command="{Binding CancelArtworkDownloadCommand}" />
                                         <CheckBox Content="Show artwork"
+                                                  VerticalAlignment="Center"
                                                   IsVisible="{Binding IsDokiArtworkCached}"
                                                   IsChecked="{Binding ShowDokiArtwork, Mode=TwoWay}" />
                                         <Button Content="Remove artwork"
                                                 Theme="{DynamicResource BorderlessButton}"
+                                                Padding="8 4"
+                                                MinHeight="0"
+                                                VerticalAlignment="Center"
                                                 IsVisible="{Binding IsDokiArtworkCached}"
                                                 IsEnabled="{Binding !IsDownloadingArtwork}"
                                                 Command="{Binding ClearDokiArtworkCommand}" />
@@ -1358,10 +1372,11 @@
                IsVisible="{Binding HasWindowBackgroundImage}"
                ClipToBounds="True">
             <Image Source="{Binding WindowBackgroundImage}"
+                   Classes.sticker="{Binding IsDokiStickerActive}"
                    Stretch="Uniform"
                    HorizontalAlignment="Right"
                    VerticalAlignment="Bottom"
-                   MaxHeight="480"
+                   MaxHeight="520"
                    Margin="0,16,8,74"
                    Opacity="{DynamicResource PlayroomBgArtOpacity}"
                    RenderOptions.BitmapInterpolationMode="HighQuality" />

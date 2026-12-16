@@ -87,11 +87,144 @@ public static class ThemeAccentResolver
     // picks dark ink or white based on WCAG relative luminance contrast
     public static Color ContrastingForeground(Color background)
     {
-        var bgLuminance = RelativeLuminance(background);
-        var darkLuminance = RelativeLuminance(DarkForeground);
-        var whiteContrast = (1.0 + 0.05) / (bgLuminance + 0.05);
-        var darkContrast = (bgLuminance + 0.05) / (darkLuminance + 0.05);
+        var whiteContrast = ContrastRatio(Colors.White, background);
+        var darkContrast = ContrastRatio(DarkForeground, background);
         return darkContrast > whiteContrast ? DarkForeground : Colors.White;
+    }
+
+    // computes WCAG 2.1 contrast ratio between two opaque colors (1.0 to 21.0)
+    public static double ContrastRatio(Color a, Color b)
+    {
+        var l1 = RelativeLuminance(a);
+        var l2 = RelativeLuminance(b);
+        var hi = Math.Max(l1, l2);
+        var lo = Math.Min(l1, l2);
+        return (hi + 0.05) / (lo + 0.05);
+    }
+
+    // adjusts lightness along the same hue until color meets minRatio against all given backgrounds
+    public static Color EnsureContrast(Color color, double minRatio, params Color[] backgrounds)
+    {
+        if (backgrounds.Length == 0)
+        {
+            return color;
+        }
+
+        double WorstContrast(Color candidate)
+        {
+            var worst = double.MaxValue;
+            foreach (var bg in backgrounds)
+            {
+                var ratio = ContrastRatio(candidate, bg);
+                if (ratio < worst) worst = ratio;
+            }
+            return worst;
+        }
+
+        if (WorstContrast(color) >= minRatio)
+        {
+            return color;
+        }
+
+        RgbToHsl(color, out var h, out var s, out var l);
+        // keep a subtle floor on saturation for chromatic colors so brightened/darkened accents stay vivid
+        var adjustedS = s > 0.08 ? Math.Clamp(s, 0.25, 0.92) : s;
+
+        var avgBgLum = 0d;
+        foreach (var bg in backgrounds) avgBgLum += RelativeLuminance(bg);
+        avgBgLum /= backgrounds.Length;
+        var lighten = avgBgLum < 0.35;
+
+        // binary search lightness in the primary direction (lighter on dark bg, darker on light bg)
+        var best = SearchLightness(h, adjustedS, l, lighten, minRatio, WorstContrast);
+        if (WorstContrast(best) >= minRatio)
+        {
+            return best;
+        }
+
+        // fallback: try the opposite direction in case a mid-tone background allows higher contrast the other way
+        var alt = SearchLightness(h, adjustedS, l, !lighten, minRatio, WorstContrast);
+        return WorstContrast(alt) > WorstContrast(best) ? alt : best;
+    }
+
+    private static Color SearchLightness(double h, double s, double startL, bool lighten, double minRatio,
+        Func<Color, double> worstContrast)
+    {
+        var target = lighten ? 0.97 : 0.05;
+        var extreme = HslToRgb(h, s, target);
+        if (worstContrast(extreme) < minRatio)
+        {
+            // if even saturated extreme cannot reach minRatio, reduce saturation toward white/black
+            var neutral = lighten ? Colors.White : DarkForeground;
+            var loT = 0d;
+            var hiT = 1d;
+            for (var i = 0; i < 16; i++)
+            {
+                var mid = (loT + hiT) * 0.5;
+                if (worstContrast(Mix(extreme, neutral, mid)) >= minRatio) hiT = mid;
+                else loT = mid;
+            }
+            return Mix(extreme, neutral, hiT);
+        }
+
+        var lo = startL;
+        var hi = target;
+        for (var i = 0; i < 18; i++)
+        {
+            var mid = (lo + hi) * 0.5;
+            if (worstContrast(HslToRgb(h, s, mid)) >= minRatio) hi = mid;
+            else lo = mid;
+        }
+
+        return HslToRgb(h, s, hi);
+    }
+
+    private static void RgbToHsl(Color c, out double h, out double s, out double l)
+    {
+        var r = c.R / 255d;
+        var g = c.G / 255d;
+        var b = c.B / 255d;
+        var max = Math.Max(r, Math.Max(g, b));
+        var min = Math.Min(r, Math.Min(g, b));
+        l = (max + min) * 0.5;
+        var delta = max - min;
+        if (delta < 1e-6)
+        {
+            h = 0;
+            s = 0;
+            return;
+        }
+
+        s = l > 0.5 ? delta / (2d - max - min) : delta / (max + min);
+        if (max == r) h = ((g - b) / delta + (g < b ? 6 : 0)) / 6d;
+        else if (max == g) h = ((b - r) / delta + 2) / 6d;
+        else h = ((r - g) / delta + 4) / 6d;
+    }
+
+    private static Color HslToRgb(double h, double s, double l)
+    {
+        if (s < 1e-6)
+        {
+            var v = (byte)Math.Clamp(Math.Round(l * 255d), 0, 255);
+            return Color.FromRgb(v, v, v);
+        }
+
+        var q = l < 0.5 ? l * (1d + s) : l + s - l * s;
+        var p = 2d * l - q;
+        static double Channel(double p, double q, double t)
+        {
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1d / 6d) return p + (q - p) * 6d * t;
+            if (t < 0.5) return q;
+            if (t < 2d / 3d) return p + (q - p) * (2d / 3d - t) * 6d;
+            return p;
+        }
+
+        return Color.FromRgb(
+            (byte)Math.Clamp(Math.Round(Channel(p, q, h + 1d / 3d) * 255d), 0, 255),
+            (byte)Math.Clamp(Math.Round(Channel(p, q, h) * 255d), 0, 255),
+            (byte)Math.Clamp(Math.Round(Channel(p, q, h - 1d / 3d) * 255d), 0, 255));
     }
 
     private static double RelativeLuminance(Color color)

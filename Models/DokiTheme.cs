@@ -30,5 +30,5 @@ public sealed record DokiTheme(
     private IBrush? _accentBrush;
 
     [JsonIgnore]
-    public string PreferredAssetPath => !string.IsNullOrWhiteSpace(WallpaperPath) ? WallpaperPath : StickerPath;
+    public string PreferredAssetPath => !string.IsNullOrWhiteSpace(StickerPath) ? StickerPath : WallpaperPath;
 }

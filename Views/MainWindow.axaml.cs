@@ -60,6 +60,33 @@ public partial class MainWindow : Window
     private void OnWindowOpened(object? sender, EventArgs e)
     {
         ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint);
+        AttachOsMedia();
+    }
+
+    private void AttachOsMedia()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        _viewModel.AttachOsMediaWindow(handle, RaiseWindowFromOs);
+    }
+
+    private void RaiseWindowFromOs()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        Activate();
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
@@ -82,6 +109,7 @@ public partial class MainWindow : Window
             if (_isWideLayout is not null)
             {
                 ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
+                AttachOsMedia();
             }
         }
     }
@@ -565,9 +593,11 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        // on Windows, SMTC handles global media keys even while the window is focused
+        var osHandlesMediaKeys = OperatingSystem.IsWindows() && _viewModel.IsOsMediaActive;
         switch (e.Key)
         {
-            case Key.MediaPlayPause:
+            case Key.MediaPlayPause when !osHandlesMediaKeys:
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PlayPauseCommand.Execute(null);
@@ -576,7 +606,23 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
-            case Key.MediaNextTrack:
+            case Key.MediaStop when !osHandlesMediaKeys:
+                if (_viewModel.CanControlPlayback)
+                {
+                    if (_viewModel.Player.Session is not null)
+                    {
+                        _viewModel.Player.Pause();
+                    }
+                    else
+                    {
+                        _viewModel.Player.Stop();
+                    }
+                }
+
+                e.Handled = true;
+                return;
+
+            case Key.MediaNextTrack when !osHandlesMediaKeys:
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.NextCommand.Execute(null);
@@ -585,7 +631,7 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
-            case Key.MediaPreviousTrack:
+            case Key.MediaPreviousTrack when !osHandlesMediaKeys:
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PreviousCommand.Execute(null);

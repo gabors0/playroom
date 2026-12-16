@@ -36,6 +36,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private long? _pendingSeekMs;
     private long _audioSyncUntilMs;
     private int _audioSyncRetries;
+    private long _localAudioWriteUntilMs;
+    private long _volumeEventSeq;
+    private long _muteEventSeq;
 
     public LibVlcMediaPlayer()
     {
@@ -117,6 +120,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     public event Action? MediaEnded;
 
     public event Action<string>? PlaybackError;
+
+    public event Action<int, bool>? ExternalAudioChanged;
 
     public bool Play(MediaSource source, TimeSpan? startPosition = null)
     {
@@ -626,32 +631,81 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         }
 
         var gen = Volatile.Read(ref _playbackId);
+        var seq = Interlocked.Increment(ref _volumeEventSeq);
         var reportedPercent = e.Volume * 100f;
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            if (_disposed || gen != Volatile.Read(ref _playbackId) || seq < Volatile.Read(ref _volumeEventSeq))
             {
                 return;
             }
 
+            int notifyVolume = -1;
+            bool notifyMuted = false;
+
             lock (_stateLock)
             {
-                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null)
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null ||
+                    seq < Volatile.Read(ref _volumeEventSeq))
                 {
                     return;
                 }
 
+                var now = Environment.TickCount64;
+                var expectedVolume = _isMuted ? 0 : _volume;
+
                 // os mixers (pipewire/pulseaudio/wasapi) can restore a stale stream volume
                 // shortly after the audio output attaches; re-assert the app's volume once
-                var expectedVolume = _isMuted ? 0 : _volume;
-                if (Environment.TickCount64 <= _audioSyncUntilMs &&
-                    _audioSyncRetries > 0 &&
-                    Math.Abs(reportedPercent - expectedVolume) > 2f)
+                if (now <= _audioSyncUntilMs)
                 {
-                    _audioSyncRetries--;
-                    ApplyAudioOutputSettingsLocked();
+                    if (Math.Abs(reportedPercent - expectedVolume) <= 2f)
+                    {
+                        _audioSyncUntilMs = 0;
+                        _audioSyncRetries = 0;
+                        return;
+                    }
+
+                    if (_audioSyncRetries > 0)
+                    {
+                        _audioSyncRetries--;
+                        ApplyAudioOutputSettingsLocked();
+                        return;
+                    }
+
+                    _audioSyncUntilMs = 0;
                 }
+
+                // ignore async echo callbacks from our own SetVolume/SetMute writes
+                if (now <= _localAudioWriteUntilMs)
+                {
+                    return;
+                }
+
+                var clamped = Math.Clamp((int)Math.Round(reportedPercent), 0, 100);
+                if (_isMuted)
+                {
+                    if (clamped > 0 && clamped != _volume)
+                    {
+                        _volume = clamped;
+                    }
+
+                    return;
+                }
+
+                if (clamped == _volume)
+                {
+                    return;
+                }
+
+                _volume = clamped;
+                notifyVolume = _volume;
+                notifyMuted = _isMuted;
+            }
+
+            if (notifyVolume >= 0)
+            {
+                ExternalAudioChanged?.Invoke(notifyVolume, notifyMuted);
             }
         });
     }
@@ -663,28 +717,66 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private void HandleMuteReported(bool reportedMuted)
     {
         var gen = Volatile.Read(ref _playbackId);
+        var seq = Interlocked.Increment(ref _muteEventSeq);
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            if (_disposed || gen != Volatile.Read(ref _playbackId) || seq < Volatile.Read(ref _muteEventSeq))
             {
                 return;
             }
 
+            int notifyVolume = -1;
+            bool notifyMuted = false;
+
             lock (_stateLock)
             {
-                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null)
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || _mediaPlayer is null ||
+                    seq < Volatile.Read(ref _muteEventSeq))
                 {
                     return;
                 }
 
-                if (Environment.TickCount64 <= _audioSyncUntilMs &&
-                    _audioSyncRetries > 0 &&
-                    _isMuted != reportedMuted)
+                var now = Environment.TickCount64;
+                if (now <= _audioSyncUntilMs)
                 {
-                    _audioSyncRetries--;
-                    ApplyAudioOutputSettingsLocked();
+                    if (_isMuted == reportedMuted)
+                    {
+                        return;
+                    }
+
+                    if (_audioSyncRetries > 0)
+                    {
+                        _audioSyncRetries--;
+                        ApplyAudioOutputSettingsLocked();
+                        return;
+                    }
+
+                    _audioSyncUntilMs = 0;
                 }
+
+                if (now <= _localAudioWriteUntilMs || _isMuted == reportedMuted)
+                {
+                    return;
+                }
+
+                _isMuted = reportedMuted;
+                if (!reportedMuted)
+                {
+                    var actual = _mediaPlayer.Volume;
+                    if (actual > 0)
+                    {
+                        _volume = Math.Clamp(actual, 0, 100);
+                    }
+                }
+
+                notifyVolume = _volume;
+                notifyMuted = _isMuted;
+            }
+
+            if (notifyVolume >= 0)
+            {
+                ExternalAudioChanged?.Invoke(notifyVolume, notifyMuted);
             }
         });
     }
@@ -695,6 +787,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             return;
         }
+
+        _localAudioWriteUntilMs = Environment.TickCount64 + 350;
 
         if (_isMuted)
         {

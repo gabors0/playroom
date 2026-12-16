@@ -15,7 +15,7 @@
         MinWidth="520"
         MinHeight="440"
         SizeChanged="OnWindowSizeChanged"
-        Title="playroom">
+        Title="{Binding WindowTitle}">
 
     <Design.DataContext>
         <!-- This only sets the DataContext for the previewer in an IDE,

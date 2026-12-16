@@ -94,6 +94,33 @@ internal sealed class RoomMedia : IDisposable
 
     public MediaLink? OriginalLink(Guid fileId) => _files.GetValueOrDefault(fileId)?.Local?.Link;
 
+    // extracts embedded cover art from a fully cached remote track without extra network requests
+    internal (byte[] Bytes, string? MimeType)? TryReadCachedArtwork(Guid fileId)
+    {
+        if (!_files.TryGetValue(fileId, out var entry) || entry.Local is not null ||
+            _cache.Count(fileId) != entry.File.ChunkCount)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = new CachedFileStream(_cache, entry.File);
+            using var media = TagLib.File.Create(new CachedTagAbstraction($"cached{entry.File.Extension}", stream));
+            var art = media.Tag.Pictures.FirstOrDefault();
+            if (art?.Data.Count is not (> 0 and <= 4194304))
+            {
+                return null;
+            }
+
+            return (art.Data.Data, art.MimeType);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     // hint the cache with the approximate time range, leaving exact byte seeks to the decoder
     public Task PrepareAsync(Guid trackId, long positionMs, CancellationToken cancellation)
     {
@@ -443,5 +470,77 @@ internal sealed class RoomMedia : IDisposable
         public int CacheVersion;
         public int Percent;
         public int DisplayedPercent;
+    }
+
+    /// <summary>Read-only seekable view over a fully cached remote file for local tag inspection.</summary>
+    private sealed class CachedFileStream(ChunkCache cache, MediaOffer file) : Stream
+    {
+        private long _position;
+        private int _cachedIndex = -1;
+        private byte[]? _cachedChunk;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => file.Size;
+        public override long Position
+        {
+            get => _position;
+            set => _position = Math.Clamp(value, 0, file.Size);
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var total = 0;
+            while (count > 0 && _position < file.Size)
+            {
+                var index = (int)(_position / file.ChunkSize);
+                if (index != _cachedIndex)
+                {
+                    _cachedChunk = cache.Read(file, index);
+                    _cachedIndex = _cachedChunk is not null ? index : -1;
+                }
+
+                if (_cachedChunk is null)
+                {
+                    break;
+                }
+
+                var chunkOffset = (int)(_position % file.ChunkSize);
+                var take = Math.Min(count, _cachedChunk.Length - chunkOffset);
+                if (take <= 0)
+                {
+                    break;
+                }
+
+                Buffer.BlockCopy(_cachedChunk, chunkOffset, buffer, offset, take);
+                offset += take;
+                count -= take;
+                _position += take;
+                total += take;
+            }
+
+            return total;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => Position = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => _position + offset,
+            SeekOrigin.End => file.Size + offset,
+            _ => _position,
+        };
+
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class CachedTagAbstraction(string name, Stream stream) : TagLib.File.IFileAbstraction
+    {
+        public string Name { get; } = name;
+        public Stream ReadStream => stream;
+        public Stream WriteStream => throw new NotSupportedException();
+        public void CloseStream(Stream toClose) { }
     }
 }

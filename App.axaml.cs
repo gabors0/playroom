@@ -18,7 +18,12 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var mainViewModel = new MainWindowViewModel(() => desktop.Shutdown(), new LibVlcMediaPlayer());
+            var mainViewModel = new MainWindowViewModel(
+                () => desktop.Shutdown(),
+                new LibVlcMediaPlayer(),
+                new JsonSettingsService(),
+                OsMediaFactory.CreateBackend(),
+                OsMediaFactory.CreateInhibitor());
             desktop.Exit += (_, _) => mainViewModel.Dispose();
 
             desktop.MainWindow = new MainWindow

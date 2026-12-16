@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- The XAML compiler otherwise embeds the absolute path of the portable PDB. -->
@@ -46,6 +47,7 @@
     <PackageReference Include="LibVLCSharp" Version="3.10.2" />
     <PackageReference Include="Semi.Avalonia" Version="12.1.0.2" />
     <PackageReference Include="TagLibSharp" Version="2.3.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24"
                       Condition="('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))) or $(RuntimeIdentifier.StartsWith('win-'))" />
   </ItemGroup>

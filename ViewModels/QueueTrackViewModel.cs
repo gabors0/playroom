@@ -13,6 +13,7 @@ public sealed class QueueTrackViewModel : ViewModelBase
         Guid id = default, Guid fileId = default)
     {
         Id = id;
+        MediaTrackId = id == Guid.Empty ? Guid.NewGuid() : id;
         FileId = fileId;
         Source = source;
         Title = metadata.Title;
@@ -26,6 +27,8 @@ public sealed class QueueTrackViewModel : ViewModelBase
     }
 
     public Guid Id { get; }
+    // unique per queue entry even in solo mode so OS media controls can identify tracks
+    internal Guid MediaTrackId { get; }
     public Guid FileId { get; }
 
     private readonly Dictionary<Guid, bool> _buffers = new();

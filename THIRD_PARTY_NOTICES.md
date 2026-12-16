@@ -18,6 +18,7 @@ playroom uses the following third-party open-source projects and themes.
 | **CommunityToolkit.Mvvm** | MIT | https://github.com/CommunityToolkit/dotnet |
 | **LibVLCSharp** / **VideoLAN LibVLC** | LGPL-2.1-or-later | https://code.videolan.org/videolan/LibVLCSharp |
 | **TagLibSharp** | LGPL-2.1 | https://github.com/mono/taglib-sharp |
+| **Tmds.DBus.Protocol** | MIT | https://github.com/tmds/Tmds.DBus |
 | **DataChannelDotnet** / **libdatachannel** | MPL-2.0 | https://github.com/paullouisageneau/libdatachannel |
 
 ## MIT License Notice

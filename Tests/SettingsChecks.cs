@@ -21,20 +21,28 @@ internal static class SettingsChecks
         var settings = new JsonSettingsService(path);
         Check(settings.Load() == new AppSettings(), "first launch without a settings file");
         File.WriteAllText(path, """{"UserName":"Listener","Theme":2}""");
-        Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light, VideoQuality: 1080, ShowCharacter: true },
+        Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light, Preset: "Default",
+                VideoQuality: 1080, ShowCharacter: true, AccentMode: AccentSource.Default, CustomAccent: "#0064FA" },
             "existing settings retain their values and pick up new defaults");
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings(), "truncated preferences recover without crashing");
         File.WriteAllText(path, """
-            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1}
+            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color"}
             """);
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.UserName == "Guest" && vm.ThemePreference == ThemePreference.System && vm.IsLocalMode &&
-                  !vm.HasSignalingService && vm.Preset == vm.Presets[0] && vm.VideoQuality == "1080p",
+                  !vm.HasSignalingService && vm.Preset == vm.Presets[0] && vm.Preset.Name == "Default" &&
+                  vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#0064FA",
                 "bad fields fall back independently while local mode survives");
             Check(!vm.Player.IsEngineAvailable && vm.Player.EngineWarning.Length != 0, "missing engine has an explanation");
         }
+
+        // Black (AMOLED) theme and custom/system accent persistence
+        settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48"));
+        var loadedAmoled = settings.Load();
+        Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48" },
+            "AMOLED black theme and custom hex accent normalize and persist");
 
         settings.Save(new AppSettings("Writer"));
         Parallel.For(0, 12, i =>

@@ -89,7 +89,14 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainWindowViewModel.Preset)) ApplyPalette();
+        if (e.PropertyName is nameof(MainWindowViewModel.Preset)
+            or nameof(MainWindowViewModel.ThemePreference)
+            or nameof(MainWindowViewModel.ShowPortrait)
+            or nameof(MainWindowViewModel.AccentMode)
+            or nameof(MainWindowViewModel.CustomAccent))
+        {
+            ApplyPalette();
+        }
         if (e.PropertyName == nameof(MainWindowViewModel.IsLocalMode))
         {
             ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);

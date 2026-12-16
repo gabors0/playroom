@@ -19,31 +19,53 @@ internal static class ExperienceChecks
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length, "unique saved theme names");
+            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.CanCustomizeAccent && !vm.ShowPortrait,
+                "first launch uses the Default classic theme without background artwork");
+
+            // test Black (AMOLED) + custom & system accent controls on Default theme
+            vm.ThemePreference = ThemePreference.Black;
+            Check(vm.IsAmoledBlack, "Black (AMOLED) theme flag active");
+            vm.CustomAccentDraft = "bad";
+            vm.SaveCustomAccentCommand.Execute(null);
+            Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default, "invalid custom accent hex rejected");
+            vm.SelectAccentSwatchCommand.Execute("#E11D48");
+            Check(vm.AccentMode == AccentSource.Custom && vm.CustomAccent == "#E11D48" && vm.IsCustomAccentMode,
+                "accent swatch switches to custom accent");
+            vm.AccentMode = AccentSource.System;
+            Check(vm.AccentMode == AccentSource.System && !vm.IsCustomAccentMode, "system accent mode selectable");
+
             vm.ThemesOpen = true;
             if (vm.HasCharacterThemes)
             {
+                vm.ColorGallery = false;
                 Check(vm.GalleryItems.Length == 48 && vm.GalleryItems.GroupBy(p => p.Atlas)
                     .All(g => g.Select(p => p.Cell).Order().SequenceEqual(Enumerable.Range(0, 12))),
                     "every portrait has its own slot");
+                vm.Preset = vm.GalleryItems.Single(p => p.Name == "Rem");
+                Check(!vm.CanCustomizeAccent && vm.ShowPortrait, "character theme enables background portrait");
                 vm.ThemeFilter = "doki doki";
                 Check(vm.GalleryItems.Length == 4 && vm.Preset.Name == "Rem", "series search preserves selection");
                 vm.ThemeFilter = "ubel";
                 Check(vm.GalleryItems is [{ Name: "Übel" }], "accent-insensitive theme search");
             }
-            else Check(vm.ColorGallery && vm.Preset.Name == "Iris" && !vm.ShowPortrait,
-                "build without character assets opens on a regular theme");
+            else Check(vm.ColorGallery && vm.Preset.Name == "Default" && !vm.ShowPortrait,
+                "build without character assets opens on the Default theme");
             vm.ColorGallery = true;
-            Check(vm.ThemeFilter == "" && vm.GalleryItems.Length == 16 && vm.GalleryItems.All(p => p.Portrait == null),
-                "switching to regular colors resets search");
+            Check(vm.ThemeFilter == "" && vm.GalleryItems.Length == 17 && vm.GalleryItems.All(p => p.Portrait == null),
+                "switching to regular colors resets search and includes Default + 16 colors");
             vm.ColorGallery = false;
             vm.Preset = vm.GalleryItems.Single(p => p.Name == (vm.HasCharacterThemes ? "Miku" : "Aurora"));
             vm.ShowCharacter = false;
-            vm.ThemePreference = ThemePreference.Dark;
+            vm.ThemePreference = ThemePreference.Black;
         }
         using var restored = new MainWindowViewModel(() => { }, null, settings);
         Check(restored.Preset.Name == (restored.HasCharacterThemes ? "Miku" : "Aurora") &&
             !restored.ShowPortrait && !restored.ShowCharacter &&
-            restored.ThemePreference == ThemePreference.Dark, "theme and disabled artwork survive restart");
+            restored.ThemePreference == ThemePreference.Black &&
+            restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48",
+            "theme, AMOLED black, accent settings and disabled artwork survive restart");
+        restored.UseDefaultThemeCommand.Execute(null);
+        Check(restored.IsDefaultPreset && restored.CanCustomizeAccent, "UseDefaultThemeCommand restores Default preset");
         restored.ThemePreference = ThemePreference.System;
     }
 
@@ -63,9 +85,16 @@ internal static class ExperienceChecks
                 "all portraits loaded at high resolution");
         vm.ThemePreference = ThemePreference.Light;
         await SaveAsync("home");
-        vm.ThemePreference = ThemePreference.Dark;
+        vm.ThemePreference = ThemePreference.Black;
+        vm.SelectAccentSwatchCommand.Execute("#E11D48");
+        var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+        wideTabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+        await SaveAsync("amoled-settings");
+        wideTabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
         var roomTheme = vm.Presets.Single(p => p.Name == (vm.HasCharacterThemes ? "Yuri" : "Iris"));
         vm.Preset = roomTheme;
+        await SaveAsync("amoled-character-bg");
+        vm.ThemePreference = ThemePreference.Dark;
         vm.ThemesOpen = true;
         await SaveAsync("gallery");
         var list = window.FindControl<ListBox>("ThemeList")!;

@@ -76,7 +76,9 @@ internal static class ThemeResourceApplier
 
             // Semi.Avalonia 12 control-specific accent tokens
             SetBrush("SliderTrackForeground", accent);
+            SetBrush("SliderTrackDisabledForeground", disabled);
             SetBrush("SliderThumbBorderBrush", accent);
+            SetBrush("SliderThumbDisabledBorderBrush", disabled);
             SetBrush("SliderThumbPointeroverBorderBrush", hover);
             SetBrush("SliderThumbPressedBorderBrush", active);
 
@@ -120,7 +122,6 @@ internal static class ThemeResourceApplier
         }
 
         ApplyPlayroomSurfaces(input, playroomAccent);
-        ApplyStudioAliases(window, input, playroomAccent, playroomOnAccent);
     }
 
     private static void ApplyBlackSurfaces()
@@ -166,53 +167,21 @@ internal static class ThemeResourceApplier
 
         if (input.HasBackgroundArtwork)
         {
-            var surfaceAlpha = input.IsBlack ? (byte)0xC4 : input.IsDark ? (byte)0xCA : (byte)0xCE;
-            SetBrush("PlayroomSurfaceBackground", WithAlpha(baseWindowColor, surfaceAlpha));
-            SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, 0xE2));
+            // keep main content surfaces transparent so the background portrait renders once without double-attenuation
+            SetBrush("PlayroomSurfaceBackground", Colors.Transparent);
+            SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, 0xDC));
             SetBrush("PlayroomCardBackground", WithAlpha(cardBaseColor, 0xE6));
-            ManagedResources["PlayroomBgArtOpacity"] = input.IsBlack ? 0.30 : input.IsDark ? 0.32 : 0.28;
+            SetBrush("PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
+            ManagedResources["PlayroomBgArtOpacity"] = input.IsBlack ? 0.26 : input.IsDark ? 0.25 : 0.20;
         }
         else
         {
             SetBrush("PlayroomSurfaceBackground", baseWindowColor);
             SetBrush("PlayroomToolbarBackground", toolbarBaseColor);
             SetBrush("PlayroomCardBackground", cardBaseColor);
+            SetBrush("PlayroomModalBackground", cardBaseColor);
             ManagedResources["PlayroomBgArtOpacity"] = 0.0;
         }
-    }
-
-    // keeps existing MainWindow.axaml Studio* bindings working alongside Playroom* tokens
-    private static void ApplyStudioAliases(Window window, ThemePaletteInput input, Color accent, Color onAccent)
-    {
-        void SetWindowBrush(string key, Color value) => window.Resources[key] = new SolidColorBrush(value);
-
-        SetWindowBrush("StudioBase", input.IsBlack
-            ? Colors.Black
-            : Mix(Color.Parse(input.IsDark ? "#101017" : "#F6F7FB"), accent, input.IsDark ? 0.035 : 0.044));
-        SetWindowBrush("StudioPanel", input.IsBlack
-            ? Color.Parse("#0C0C0C")
-            : Mix(Color.Parse(input.IsDark ? "#1A1A23" : "#FFFFFF"), accent, input.IsDark ? 0.024 : 0.0));
-        SetWindowBrush("StudioLine", input.IsBlack
-            ? Color.Parse("#242424")
-            : Mix(Color.Parse(input.IsDark ? "#30303B" : "#ECEEF5"), accent, 0.055));
-        SetWindowBrush("StudioTint", input.IsBlack
-            ? Mix(Color.Parse("#0A0A0A"), accent, 0.15)
-            : Mix(Color.Parse(input.IsDark ? "#1C1C29" : "#FFFFFF"), accent, input.IsDark ? 0.15 : 0.095));
-        SetWindowBrush("StudioAccent", accent);
-        SetWindowBrush("StudioOnAccent", onAccent);
-        SetWindowBrush("StudioGlow", input.IsDefaultPreset ? accent : input.PresetBright);
-
-        window.Resources["StudioStage"] = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0.1, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 0.9, RelativeUnit.Relative),
-            GradientStops = new GradientStops
-            {
-                new(Mix(Color.Parse("#0C1026"), input.PresetInk, 0.72), 0),
-                new(input.PresetInk, 0.42),
-                new(input.PresetGlow, 1),
-            },
-        };
     }
 
     private static void SetBrush(string key, Color color) => ManagedResources[key] = new SolidColorBrush(color);

@@ -12,6 +12,9 @@ using playroom.Services;
 
 namespace playroom.ViewModels;
 
+/// <summary>A selectable quick accent swatch for Settings.</summary>
+public sealed record AccentSwatch(string Hex, IBrush Brush);
+
 /// <summary>A palette and an optional still portrait in the bundled fan illustration.</summary>
 public sealed record StudioPreset(string Name, string Series, string Accent, string Bright,
     string Ink, string Glow, int Cell = -1, string Atlas = "ListeningClub")
@@ -153,6 +156,7 @@ public partial class MainWindowViewModel
             OnPropertyChanged(nameof(CanCustomizeAccent));
             OnPropertyChanged(nameof(IsCustomAccentMode));
             OnPropertyChanged(nameof(AccentHint));
+            OnPropertyChanged(nameof(HasAccentHint));
             OnPropertyChanged(nameof(EffectiveAccentHex));
         }
     }
@@ -167,8 +171,11 @@ public partial class MainWindowViewModel
     public bool CanCustomizeAccent => IsDefaultPreset;
     public IReadOnlyList<AccentSource> AccentModes { get; } = Enum.GetValues<AccentSource>();
     public string[] QuickAccentSwatches => ThemeAccentResolver.QuickSwatches;
+    public AccentSwatch[] AccentSwatches { get; } = ThemeAccentResolver.QuickSwatches
+        .Select(hex => new AccentSwatch(hex, new SolidColorBrush(Color.Parse(hex)))).ToArray();
     public bool IsCustomAccentMode => CanCustomizeAccent && AccentMode == AccentSource.Custom;
     public bool IsSystemAccentAvailable => ThemeAccentResolver.GetSystemAccentColor() is not null;
+    public bool HasAccentHint => AccentHint.Length > 0;
 
     public string AccentHint => !CanCustomizeAccent
         ? "Switch to the Default theme to use a system or custom accent color."
@@ -200,6 +207,7 @@ public partial class MainWindowViewModel
             SaveSettings(_settings with { AccentMode = value });
             OnPropertyChanged(nameof(IsCustomAccentMode));
             OnPropertyChanged(nameof(AccentHint));
+            OnPropertyChanged(nameof(HasAccentHint));
             OnPropertyChanged(nameof(EffectiveAccentHex));
         }
     }

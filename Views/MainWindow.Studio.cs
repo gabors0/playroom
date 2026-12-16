@@ -67,14 +67,24 @@ public partial class MainWindow
     {
         if (_viewModel == null) return;
         var preset = _viewModel.Preset;
-        var dark = ActualThemeVariant == ThemeVariant.Dark;
-        // once W1 merges, pass IsBlack, IsDefaultPreset and AccentOverride from _viewModel here
+        var dark = ActualThemeVariant == ThemeVariant.Dark || _viewModel.IsAmoledBlack;
+        Color? accentOverride = null;
+        if (_viewModel.IsDefaultPreset)
+        {
+            accentOverride = _viewModel.AccentMode switch
+            {
+                AccentSource.System => ThemeAccentResolver.GetSystemAccentColor(),
+                AccentSource.Custom when ThemeAccentResolver.TryParseHexColor(_viewModel.CustomAccent, out var custom) => custom,
+                _ => null,
+            };
+        }
+
         var input = new ThemePaletteInput(
             IsDark: dark,
-            IsBlack: false,
-            IsDefaultPreset: false,
+            IsBlack: _viewModel.IsAmoledBlack,
+            IsDefaultPreset: _viewModel.IsDefaultPreset,
             HasBackgroundArtwork: _viewModel.ShowPortrait,
-            AccentOverride: null,
+            AccentOverride: accentOverride,
             PresetAccent: Color.Parse(preset.Accent),
             PresetBright: Color.Parse(preset.Bright),
             PresetInk: Color.Parse(preset.Ink),

@@ -40,6 +40,8 @@ public partial class MainWindow : Window
 
         SeekBarContainer.AddHandler(PointerWheelChangedEvent, OnSeekPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
         VolumeBarContainer.AddHandler(PointerWheelChangedEvent, OnVolumePointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenSeekBarContainer.AddHandler(PointerWheelChangedEvent, OnSeekPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
+        FullscreenVolumeBarContainer.AddHandler(PointerWheelChangedEvent, OnVolumePointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         SeekSlider.AddHandler(PointerPressedEvent, OnSeekPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         SeekSlider.AddHandler(PointerReleasedEvent, OnSeekPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -341,6 +343,7 @@ public partial class MainWindow : Window
     {
         // dismiss any open hover label so it cannot linger over the slider while scrolling
         ToolTip.SetIsOpen(SeekSlider, false);
+        ToolTip.SetIsOpen(FullscreenSeekSlider, false);
 
         if (_viewModel is null || !_viewModel.CanSeek || e.Delta.Y == 0)
         {
@@ -355,6 +358,7 @@ public partial class MainWindow : Window
     {
         // dismiss any open hover label so it cannot linger over the slider while scrolling
         ToolTip.SetIsOpen(VolumeSlider, false);
+        ToolTip.SetIsOpen(FullscreenVolumeSlider, false);
 
         if (_viewModel is null || e.Delta.Y == 0)
         {

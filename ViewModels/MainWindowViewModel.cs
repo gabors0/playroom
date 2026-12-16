@@ -488,6 +488,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _statusErrorTimer.Stop();
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
+        _cacheFeedbackTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
         DisposeMatchItems();

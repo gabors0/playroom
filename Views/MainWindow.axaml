@@ -1839,6 +1839,8 @@
                                             Padding="7"
                                             Foreground="White"
                                             ToolTip.Tip="Previous (P)"
+                                            ToolTip.Placement="Top"
+                                            ToolTip.VerticalOffset="-10"
                                             Command="{Binding Player.PreviousCommand}">
                                         <PathIcon Width="16" Height="16" Data="{StaticResource PrevRegular}" />
                                     </Button>
@@ -1847,6 +1849,8 @@
                                             Padding="7"
                                             Foreground="White"
                                             ToolTip.Tip="Play / Pause (Space)"
+                                            ToolTip.Placement="Top"
+                                            ToolTip.VerticalOffset="-10"
                                             Command="{Binding Player.PlayPauseCommand}">
                                         <Panel>
                                             <PathIcon Width="16" Height="16"
@@ -1862,6 +1866,8 @@
                                             Padding="7"
                                             Foreground="White"
                                             ToolTip.Tip="Next (N)"
+                                            ToolTip.Placement="Top"
+                                            ToolTip.VerticalOffset="-10"
                                             Command="{Binding Player.NextCommand}">
                                         <PathIcon Width="16" Height="16" Data="{StaticResource NextRegular}" />
                                     </Button>
@@ -1876,9 +1882,9 @@
                                            TextAlignment="Center"
                                            VerticalAlignment="Center" />
 
-                                <Border Grid.Column="2"
-                                        Background="Transparent"
-                                        PointerWheelChanged="OnSeekPointerWheelChanged">
+                                <Border x:Name="FullscreenSeekBarContainer"
+                                        Grid.Column="2"
+                                        Background="Transparent">
                                     <Slider x:Name="FullscreenSeekSlider"
                                             Orientation="Horizontal"
                                             VerticalAlignment="Center"
@@ -1894,9 +1900,9 @@
                                             ToolTip.VerticalOffset="-10" />
                                 </Border>
 
-                                <Border Grid.Column="3"
-                                        Background="Transparent"
-                                        PointerWheelChanged="OnVolumePointerWheelChanged">
+                                <Border x:Name="FullscreenVolumeBarContainer"
+                                        Grid.Column="3"
+                                        Background="Transparent">
                                     <StackPanel Orientation="Horizontal"
                                                 VerticalAlignment="Center"
                                                 Spacing="4">
@@ -1907,7 +1913,9 @@
                                                 MinWidth="0"
                                                 Foreground="White"
                                                 Command="{Binding Player.ToggleMuteCommand}"
-                                                ToolTip.Tip="{Binding Player.MuteTooltip}">
+                                                ToolTip.Tip="{Binding Player.MuteTooltip}"
+                                                ToolTip.Placement="Top"
+                                                ToolTip.VerticalOffset="-10">
                                             <Panel>
                                                 <PathIcon Width="15" Height="15"
                                                           Data="{StaticResource SpeakerMuteRegular}"
@@ -1920,7 +1928,8 @@
                                                           IsVisible="{Binding Player.IsVolumeHigh}" />
                                             </Panel>
                                         </Button>
-                                        <Slider Width="84"
+                                        <Slider x:Name="FullscreenVolumeSlider"
+                                                Width="84"
                                                 Minimum="0"
                                                 Maximum="100"
                                                 SmallChange="5"

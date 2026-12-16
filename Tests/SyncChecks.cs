@@ -102,6 +102,14 @@ internal static class SyncChecks
             await CheckDriftAsync(engine, playing, owner.Clock, 4000);
             Check(changes == beforeDrift && host.Player.IsPlaying && host.Player.Position > 8,
                 "drift corrections stay local and leave the host playing");
+
+            // a late playing command on an already-loaded track must not stay paused after pause-seek-resume
+            var late = playing with { PositionMs = 10_000, AtMs = session.Sync.NowMs - 200 };
+            client.Player.ApplyPlayback(late);
+            await Task.Delay(350);
+            var afterResume = engine.Position;
+            await Until(() => engine.IsPlaying && engine.Position > afterResume + TimeSpan.FromMilliseconds(250),
+                "late playing command keeps playback running");
         }
         finally
         {

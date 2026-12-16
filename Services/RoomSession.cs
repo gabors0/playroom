@@ -28,6 +28,7 @@ internal sealed class RoomSession : IDisposable
     private readonly MediaPeer? _server;
     private readonly RoomUpdate _initial;
     private readonly string? _fingerprint;
+    private readonly InternetInvite? _invite;
     private readonly CancellationTokenSource _stopProbes = new();
     private long? _probeSent;
     private bool _disposed;
@@ -39,8 +40,8 @@ internal sealed class RoomSession : IDisposable
     public RoomClock Clock { get; }
     public PlaybackSync Sync { get; }
     public Welcome Welcome => _initial.Welcome!;
-    public IPEndPoint Endpoint { get; }
-    public int Port => Endpoint.Port;
+    public IPEndPoint? Endpoint { get; }
+    public int Port => Endpoint?.Port ?? 0;
     public RoomConnectionKind Kind { get; }
 
     private RoomSession(HostedRoom host, IRoomListener listener, IPAddress address)
@@ -55,8 +56,8 @@ internal sealed class RoomSession : IDisposable
         Kind = RoomAddress.IsLan(address) ? RoomConnectionKind.HostingOnLan : RoomConnectionKind.Hosting;
     }
 
-    private RoomSession(IRoomTransport server, RoomUpdate initial, IPEndPoint endpoint, RoomConnectionKind kind,
-        string? fingerprint, RoomClock clock)
+    private RoomSession(IRoomTransport server, RoomUpdate initial, IPEndPoint? endpoint, RoomConnectionKind kind,
+        string? fingerprint, RoomClock clock, InternetInvite? invite)
     {
         _initial = initial;
         Media = new RoomMedia(Welcome.MemberId, hosting: false);
@@ -72,6 +73,7 @@ internal sealed class RoomSession : IDisposable
         };
         Endpoint = endpoint;
         _fingerprint = fingerprint;
+        _invite = invite;
         Kind = kind;
     }
 
@@ -104,12 +106,35 @@ internal sealed class RoomSession : IDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(JoinTimeout);
         var server = await TcpRoomTransport.ConnectAsync(endpoint, fingerprint, timeout.Token);
+        var kind = RoomAddress.IsLan(endpoint.Address) ? RoomConnectionKind.JoinedOnLan :
+            code is null ? RoomConnectionKind.JoinedOnLocalhost : RoomConnectionKind.JoinedWithCode;
+        return await AdmitAsync(server, new JoinRequest(name, password, code, Protocol, reconnectToken),
+            kind, timeout.Token, endpoint, server.RemoteFingerprint);
+    }
+
+    /// <summary>In-memory return route for a dropped internet connection.</summary>
+    private sealed record InternetInvite(string Service, string Code);
+
+    public static async Task<RoomSession> JoinInternetAsync(string name, string password, string service,
+        string code, CancellationToken cancellation, Guid? reconnectToken = null)
+    {
+        await using var signal = await SignalingClient.OpenAsync(service, code, cancellation);
+        var server = await WebRtcSetup.JoinAsync(signal, cancellation);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(JoinTimeout);
+        return await AdmitAsync(server, new JoinRequest(name, password, null, Protocol, reconnectToken),
+            RoomConnectionKind.JoinedOverWebRtc, timeout.Token, invite: new InternetInvite(service, signal.Code));
+    }
+
+    private static async Task<RoomSession> AdmitAsync(IRoomTransport server, JoinRequest request,
+        RoomConnectionKind kind, CancellationToken cancellation, IPEndPoint? endpoint = null,
+        string? fingerprint = null, InternetInvite? invite = null)
+    {
         try
         {
             var sent = Environment.TickCount64;
-            await server.SendAsync(new JoinRequest(name, password, code, Protocol, reconnectToken))
-                .WaitAsync(timeout.Token);
-            var initial = await server.ReceiveAsync<RoomUpdate>(timeout.Token);
+            await server.SendAsync(request).WaitAsync(cancellation);
+            var initial = await server.ReceiveAsync<RoomUpdate>(cancellation);
             var received = Environment.TickCount64;
             if (initial.Error is not null)
             {
@@ -126,16 +151,13 @@ internal sealed class RoomSession : IDisposable
 
             ValidateUpdate(initial, clock.NowMs);
             if (initial.Queue.Any(t => t.UploaderId == welcome.MemberId) ||
-                code is not null && welcome.Code != code ||
+                request.Code is not null && welcome.Code != request.Code ||
                 initial.Members?.Any(member => member.Id == welcome.MemberId) != true)
             {
                 throw new InvalidDataException("Incomplete room information.");
             }
 
-            var kind = RoomAddress.IsLan(endpoint.Address) ? RoomConnectionKind.JoinedOnLan :
-                code is null ? RoomConnectionKind.JoinedOnLocalhost : RoomConnectionKind.JoinedWithCode;
-
-            return new RoomSession(server, initial, endpoint, kind, server.RemoteFingerprint, clock);
+            return new RoomSession(server, initial, endpoint, kind, fingerprint, clock, invite);
         }
         catch
         {
@@ -153,7 +175,13 @@ internal sealed class RoomSession : IDisposable
             try
             {
                 await Task.Delay(delay, limit.Token);
-                return await JoinAsync(name, "", Welcome.Code, Endpoint, limit.Token, _fingerprint,
+                if (_invite is { } invite)
+                {
+                    return await JoinInternetAsync(name, "", invite.Service, invite.Code, limit.Token,
+                        Welcome.ReconnectToken);
+                }
+
+                return await JoinAsync(name, "", Welcome.Code, Endpoint!, limit.Token, _fingerprint,
                     Welcome.ReconnectToken);
             }
             catch (HostIdentityChangedException)
@@ -161,7 +189,7 @@ internal sealed class RoomSession : IDisposable
                 // the address belongs to a different room
                 break;
             }
-            catch (Exception ex) when (IsConnectionError(ex))
+            catch (Exception ex) when (SignalingClient.IsConnectionError(ex))
             {
                 // the old connection may still be timing out at the host
             }
@@ -281,21 +309,25 @@ internal sealed class RoomSession : IDisposable
         {
             while (!_disposed)
             {
-                var peer = await _listener!.AcceptAsync();
-                if (_disposed || _joining.Count + _members.Count >= 16)
-                {
-                    peer.Dispose();
-                    continue;
-                }
-
-                _joining.Add(peer);
-                _ = HandleMemberAsync(peer);
+                AcceptPeer(await _listener!.AcceptAsync());
             }
         }
         catch (Exception ex) when (IsConnectionError(ex))
         {
             Disconnect("The local room stopped accepting connections.");
         }
+    }
+
+    public void AcceptPeer(IRoomTransport peer)
+    {
+        if (_disposed || _host is null || _joining.Count + _members.Count >= 16)
+        {
+            peer.Dispose();
+            return;
+        }
+
+        _joining.Add(peer);
+        _ = HandleMemberAsync(peer);
     }
 
     private async Task HandleMemberAsync(IRoomTransport peer)

@@ -21,6 +21,7 @@ public enum RoomConnectionKind
     JoinedOnLocalhost,
     HostingOnLan,
     JoinedOnLan,
+    JoinedOverWebRtc,
     Local,
 }
 

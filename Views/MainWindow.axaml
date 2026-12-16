@@ -245,7 +245,6 @@
 
                     <WrapPanel Grid.Row="1" HorizontalAlignment="Center">
                         <StackPanel Width="252" Margin="10 8"
-                                    IsEnabled="{Binding !IsConnecting}"
                                     VerticalAlignment="Top"
                                     Spacing="8">
                             <TextBlock Text="Join a room"
@@ -254,12 +253,14 @@
                                        HorizontalAlignment="Left" />
 
                             <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
+                                     IsEnabled="{Binding !IsConnecting}"
                                      PlaceholderText="Password (if required)"
                                      PasswordChar="•"
                                      MaxLength="128"
                                      Classes="revealPasswordButton"
                                      MinHeight="34" />
                             <TextBox Text="{Binding JoinCodeDraft, Mode=TwoWay}"
+                                     IsEnabled="{Binding !IsConnecting}"
                                      PlaceholderText="Local code · J7K2-MP9"
                                      MaxLength="24"
                                      MinHeight="34">
@@ -269,6 +270,7 @@
                                 </TextBox.KeyBindings>
                             </TextBox>
                             <Button Content="Join on this computer"
+                                    IsEnabled="{Binding !IsConnecting}"
                                     Command="{Binding JoinWithCodeCommand}"
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Center"
@@ -279,6 +281,7 @@
                                     Margin="0 6" />
 
                             <TextBox Text="{Binding LanAddressDraft, Mode=TwoWay}"
+                                     IsEnabled="{Binding !IsConnecting}"
                                      PlaceholderText="IP address · 192.168.1.24:48392"
                                      MaxLength="64"
                                      MinHeight="34">
@@ -288,30 +291,32 @@
                                 </TextBox.KeyBindings>
                             </TextBox>
                             <Button Content="Join by address"
+                                    IsEnabled="{Binding !IsConnecting}"
                                     Command="{Binding JoinLocalCommand}"
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Center"
                                     MinHeight="34" />
                             <Border Height="1" Background="{DynamicResource SemiColorBorder}" Margin="0 6" />
-                            <TextBlock Text="Internet setup" FontWeight="SemiBold" />
+                            <TextBlock Text="Join over the internet" FontWeight="SemiBold" />
                             <TextBlock IsVisible="{Binding !HasSignalingService}" Classes="muted" FontSize="12"
                                        TextWrapping="Wrap" Text="Add a signaling service in Settings to use internet codes." />
                             <StackPanel IsVisible="{Binding HasSignalingService}" Spacing="6">
-                                <TextBlock Text="Setup only. Internet audio requires Phase 8."
+                                <TextBlock Text="Enter the room password above if required. Direct connections share your IP address with the host."
                                            TextWrapping="Wrap" FontSize="12" Classes="muted" />
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding !IsSignaling}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding !IsSignaling}"
+                                      IsEnabled="{Binding !IsConnecting}">
                                     <TextBox Text="{Binding InternetJoinDraft, Mode=TwoWay}" MaxLength="24"
                                              PlaceholderText="Internet code">
                                         <TextBox.KeyBindings>
                                             <KeyBinding Gesture="Enter" Command="{Binding StartSignalingCommand}" />
                                         </TextBox.KeyBindings>
                                     </TextBox>
-                                    <Button Grid.Column="1" Content="Connect" Command="{Binding StartSignalingCommand}" />
+                                    <Button Grid.Column="1" Content="Join" Command="{Binding StartSignalingCommand}" />
                                 </Grid>
                                 <TextBlock IsVisible="{Binding IsSignaling}" Text="{Binding SignalingStatus}"
                                            TextWrapping="Wrap" FontSize="12" />
                                 <Button IsVisible="{Binding IsSignaling}" Command="{Binding StopSignalingCommand}"
-                                        Content="Disconnect setup" />
+                                        Content="Cancel" />
                             </StackPanel>
                         </StackPanel>
 
@@ -527,7 +532,7 @@
                             </Grid>
                             <TextBlock Text="{Binding SignalingStatus}" IsVisible="{Binding IsSignaling}"
                                        FontSize="12" TextWrapping="Wrap" />
-                            <TextBlock Text="Internet setup only. Audio requires Phase 8."
+                            <TextBlock Text="Direct connections share your IP address with invitees. Stopping the code keeps current listeners connected."
                                        TextWrapping="Wrap" FontSize="12" Classes="muted" />
                         </StackPanel>
                     </Grid>

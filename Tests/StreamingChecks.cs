@@ -161,11 +161,14 @@ internal static class StreamingChecks
         await reader.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
-    public static async Task CheckRelayAsync(Guid fileId, string code)
+    public static async Task CheckRelayAsync(Guid fileId, string code, string? service = null)
     {
         string? path;
-        using (var receiver = await RoomSession.JoinAsync("Relay listener", "sample", code,
-                   RoomAddress.DefaultPort, CancellationToken.None))
+        using (var receiver = service == null
+                   ? await RoomSession.JoinAsync("Relay listener", "sample", code,
+                       RoomAddress.DefaultPort, CancellationToken.None)
+                   : await RoomSession.JoinInternetAsync("Relay listener", "sample", service, code,
+                       CancellationToken.None))
         {
             receiver.Start();
             var source = receiver.Media.Source(fileId);

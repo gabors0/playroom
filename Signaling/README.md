@@ -1,6 +1,6 @@
 # Playroom signaling
 
-The Worker assigns a private code to each temporary signaling room. A host and up to 16 pending peers can exchange WebRTC setup messages over WebSockets. The desktop app currently connects the peers for setup and displays a waiting count. Room membership, playback and file transfers over WebRTC belong to Phase 8.
+The Worker assigns a private code to each temporary signaling room. A host and up to 16 pending peers can exchange WebRTC setup messages over WebSockets. The desktop app negotiates a direct connection for each guest and asks to join the room over that connection. The guest releases its signaling socket after admission. The host can keep the code open to accept more guests.
 
 ## Local development
 
@@ -11,9 +11,9 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm dev
 ```
 
-Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Internet codes** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then an internet code. In the second copy, enter that code under **Internet setup**. The first copy should display one waiting guest. Disconnecting the guest returns the count to zero.
+Open two copies of playroom. Save `http://127.0.0.1:8787` under **Settings → Internet codes** in both copies, adjusting the port if Wrangler picked another one. The first copy can create a room and then an internet code. In the second copy, enter the password if required and use the code under **Join over the internet**. Confirm that the room shows two people and the guest sees **WebRTC**. Add a track on the host. Retiring the code should leave the guest connected and playback working.
 
-Only loopback addresses can use HTTP. For a service on another computer use an HTTPS origin without a path, query string or credentials. The app saves the service address, keeps claim tokens in memory and contacts the service only when the user requests setup.
+Only loopback addresses can use HTTP. For a service on another computer use an HTTPS origin without a path, query string or credentials. The app saves the service address and keeps claim tokens in memory. New connections and automatic reconnects use signaling. Loopback tests skip external STUN discovery.
 
 ## Checks
 
@@ -24,7 +24,7 @@ pnpm run check
 ```
 
 - The Worker tests start isolated local Miniflare runtimes. They exercise the HTTP API, simultaneous host claims, pending guests, routing and room isolation, invalid messages, capacity, alarms and disconnects.
-- The desktop test starts a temporary local Worker and runs the .NET integration project. It needs the .NET 10 SDK, LibVLC and port 48392 free for a local room. It checks the HTTP and WebSocket client as well as the app's code controls, settings, waiting count and teardown.
+- The desktop test starts a temporary local Worker and runs the .NET integration project. It needs the .NET 10 SDK, LibVLC, the [WebRTC runtime dependencies](../README.md#requirements) and port 48392 free for a local room. It covers the signaling protocol, password checks, mixed local and remote membership, large queue updates, role changes, playback across two processes, upload relay, forced reconnect and teardown.
 - The last command builds a Wrangler deployment bundle in the ignored `dist/` directory using `--dry-run`. All three checks run without Cloudflare account credentials.
 
 ## Deployment

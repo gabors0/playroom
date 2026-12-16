@@ -65,7 +65,8 @@ internal static class LanChecks
         client.LeaveRoomCommand.Execute(null);
     }
 
-    public static async Task CheckRoomAsync(MainWindowViewModel host, DirectoryInfo directory, string path, bool lan)
+    public static async Task CheckRoomAsync(MainWindowViewModel host, DirectoryInfo directory, string path,
+        bool lan, string? service = null)
     {
         host.UserName = "Owner";
         host.NewRoomNameDraft = "Room checks";
@@ -99,14 +100,31 @@ internal static class LanChecks
         using var client = new MainWindowViewModel(() => { }, engine,
             new JsonSettingsService(Path.Combine(directory.FullName, "listener.json")));
         client.UserName = "Guest";
+        if (service != null)
+        {
+            client.SignalingUrlDraft = service;
+            client.SaveSignalingUrlCommand.Execute(null);
+            await ((IAsyncRelayCommand)host.StartSignalingCommand).ExecuteAsync(null);
+            Check(host.HasInternetCode, "room also accepts WebRTC guests");
+        }
 
         async Task JoinAsync()
         {
-            client.LanAddressDraft = room.LanAddress;
             client.JoinPasswordDraft = password;
-            await ((IAsyncRelayCommand)client.JoinLocalCommand).ExecuteAsync(null);
+            if (service != null)
+            {
+                client.InternetJoinDraft = host.InternetCode;
+                await ((IAsyncRelayCommand)client.StartSignalingCommand).ExecuteAsync(null);
+                Check(client.CurrentRoom?.ConnectionKind == RoomConnectionKind.JoinedOverWebRtc,
+                    "joined over WebRTC");
+            }
+            else
+            {
+                client.LanAddressDraft = room.LanAddress;
+                await ((IAsyncRelayCommand)client.JoinLocalCommand).ExecuteAsync(null);
+            }
             Check(client.CurrentRoom?.LocalMember?.Role == RoomRole.Guest && room.Members.Count == 2,
-                "fresh address join as guest");
+                "fresh join as guest");
         }
 
         await JoinAsync();
@@ -205,7 +223,8 @@ internal static class LanChecks
         host.LeaveRoomCommand.Execute(null);
         await Until(() => client.CurrentRoom is null && client.StatusError.Contains("host") && !client.IsConnecting,
             "room closure ends reconnect attempts");
-        Console.WriteLine(lan ? "PASS: encrypted LAN room" : "PASS: localhost room recovery");
+        Console.WriteLine(service != null ? "PASS: WebRTC room recovery" :
+            lan ? "PASS: encrypted LAN room" : "PASS: localhost room recovery");
     }
 
     private static void DropConnection(MainWindowViewModel client)

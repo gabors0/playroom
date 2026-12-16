@@ -7,7 +7,6 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -105,14 +104,6 @@ internal sealed class TcpRoomListener : IRoomListener
 /// <summary>Length-prefixed JSON over loopback TCP or a verified LAN TLS stream.</summary>
 internal sealed class TcpRoomTransport : IRoomTransport
 {
-    private const int MaxFrameBytes = 4 * 1024 * 1024;
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        IgnoreReadOnlyProperties = true,
-        RespectNullableAnnotations = true,
-        RespectRequiredConstructorParameters = true,
-    };
-
     private readonly TcpClient _client;
     private Stream _stream;
     private X509Certificate2? _serverCertificate;
@@ -213,11 +204,7 @@ internal sealed class TcpRoomTransport : IRoomTransport
         try
         {
             await previous.ConfigureAwait(false);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(message, JsonOptions);
-            if (bytes.Length > MaxFrameBytes)
-            {
-                throw new InvalidDataException("Room message too large.");
-            }
+            var bytes = RoomWire.Encode(message);
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var header = new byte[4];
@@ -252,15 +239,14 @@ internal sealed class TcpRoomTransport : IRoomTransport
         var header = new byte[4];
         await _stream.ReadExactlyAsync(header, cancellation).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadInt32BigEndian(header);
-        if (length is <= 0 or > MaxFrameBytes)
+        if (length is <= 0 or > RoomWire.MaxFrameBytes)
         {
             throw new InvalidDataException("Invalid room message length.");
         }
 
         var bytes = new byte[length];
         await _stream.ReadExactlyAsync(bytes, cancellation).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<T>(bytes, JsonOptions)
-            ?? throw new InvalidDataException("Empty room message.");
+        return RoomWire.Decode<T>(bytes);
     }
 
     public void Dispose()

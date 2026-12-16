@@ -61,6 +61,7 @@ public sealed class RoomViewModel : ViewModelBase
         RoomConnectionKind.Local => "Local playback only",
         RoomConnectionKind.HostingOnLan => "Hosting on LAN · Share the address below",
         RoomConnectionKind.JoinedOnLan => "Connected over LAN · Encrypted",
+        RoomConnectionKind.JoinedOverWebRtc => "Connected directly to the host · WebRTC",
         RoomConnectionKind.Hosting => "Hosting on this computer · Assign roles below",
         RoomConnectionKind.JoinedWithCode => "Connected by code on this computer",
         _ => "Connected on this computer",
@@ -74,6 +75,7 @@ public sealed class RoomViewModel : ViewModelBase
         RoomConnectionKind.Local => "Local mode",
         RoomConnectionKind.HostingOnLan => $"Hosting {Name} · {LanAddress}",
         RoomConnectionKind.JoinedOnLan => $"Connected to {Name} · LAN",
+        RoomConnectionKind.JoinedOverWebRtc => $"Connected to {Name} · WebRTC",
         RoomConnectionKind.Hosting => $"Hosting {Name} · {JoinCode}",
         _ => $"Connected to {Name}",
     };

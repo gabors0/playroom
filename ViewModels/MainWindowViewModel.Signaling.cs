@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,11 +7,12 @@ using playroom.Services;
 
 namespace playroom.ViewModels;
 
-/// <summary>Optional internet setup, independent of room membership and local playback.</summary>
+/// <summary>Hosts temporary invites and joins internet rooms over direct WebRTC channels.</summary>
 public partial class MainWindowViewModel
 {
     private CancellationTokenSource? _openingSignal;
     private SignalingClient? _signal;
+    private WebRtcInvites? _invites;
     private string _signalingUrlDraft;
     private string _internetJoinDraft = "";
     private string _signalingStatus = "";
@@ -106,12 +106,28 @@ public partial class MainWindowViewModel
         using var opening = new CancellationTokenSource();
         _openingSignal = opening;
         ClearStatusError();
-        SignalingStatus = CanOfferInternetCode ? "Creating internet code…" : "Looking up internet code…";
+        SignalingStatus = CanOfferInternetCode ? "Creating internet code…" : "Connecting directly to the host…";
         NotifySignalingState();
         try
         {
-            var connection = await SignalingClient.OpenAsync(_settings.SignalingUrl,
-                CanOfferInternetCode ? null : InternetJoinDraft, opening.Token);
+            if (!CanOfferInternetCode)
+            {
+                SetJoining(opening);
+                var room = await RoomSession.JoinInternetAsync(UserName, JoinPasswordDraft, _settings.SignalingUrl,
+                    InternetJoinDraft, opening.Token);
+                if (opening.IsCancellationRequested)
+                {
+                    room.Dispose();
+                    return;
+                }
+
+                SetJoining(null);
+                _openingSignal = null;
+                EnterRoom(room);
+                return;
+            }
+
+            var connection = await SignalingClient.OpenAsync(_settings.SignalingUrl, null, opening.Token);
             if (opening.IsCancellationRequested)
             {
                 await connection.DisposeAsync();
@@ -119,7 +135,6 @@ public partial class MainWindowViewModel
             }
 
             _signal = connection;
-            InternetJoinDraft = "";
             _ = MonitorSignalingAsync(connection);
         }
         catch (Exception ex) when (SignalingClient.IsConnectionError(ex))
@@ -133,6 +148,7 @@ public partial class MainWindowViewModel
         }
         finally
         {
+            if (_joining == opening) SetJoining(null);
             if (_openingSignal == opening)
             {
                 _openingSignal = null;
@@ -143,28 +159,17 @@ public partial class MainWindowViewModel
 
     private async Task MonitorSignalingAsync(SignalingClient connection)
     {
-        var peers = new HashSet<Guid>();
         var expires = connection.ExpiresAt.LocalDateTime.ToShortTimeString();
-        SignalingStatus = connection.IsHost ? $"Expires at {expires} · Waiting for joiners" :
-            "Waiting for the host to connect…";
-        var ended = connection.IsHost ? "The internet code expired." : "The internet code closed or expired.";
+        SignalingStatus = $"Accepting guests · Expires at {expires}";
+        var ended = "The internet code expired. Create another to invite more people.";
+        _invites = new WebRtcInvites(connection, _session!);
         try
         {
-            while (await connection.ReceiveAsync(CancellationToken.None) is { } message &&
-                   ReferenceEquals(connection, _signal))
+            await _invites.ListenAsync(count =>
             {
-                // signaling peers are not admitted room members
-                if (connection.IsHost && Guid.TryParseExact(message.PeerId, "D", out var id))
-                {
-                    if (message.Type == "peerJoined") peers.Add(id);
-                    if (message.Type == "peerLeft") peers.Remove(id);
-                    SignalingStatus = $"Expires at {expires} · {peers.Count} waiting";
-                }
-                else if (!connection.IsHost && message.Type == "hostReady")
-                {
-                    SignalingStatus = $"Connected to host for setup · Expires at {expires}";
-                }
-            }
+                SignalingStatus = count == 0 ? $"Accepting guests · Expires at {expires}" :
+                    $"{count} connecting · Expires at {expires}";
+            }, ShowStatusError);
         }
         catch (Exception ex) when (SignalingClient.IsConnectionError(ex))
         {
@@ -186,6 +191,8 @@ public partial class MainWindowViewModel
         var connection = _signal;
         _openingSignal = null;
         _signal = null;
+        _invites?.Stop();
+        _invites = null;
         opening?.Cancel();
         if (connection is not null)
         {

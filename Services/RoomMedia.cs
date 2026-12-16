@@ -35,6 +35,23 @@ internal sealed class RoomMedia : IDisposable
     internal string? CachePath => _cache.FilePath;
     public long CachedBytes => _cache.OccupiedBytes;
 
+    // paths currently referenced by the room's active cache, queued tracks or pending uploads
+    internal IEnumerable<string> ActiveLocalPaths()
+    {
+        if (CachePath is { } cachePath) yield return cachePath;
+        foreach (var entry in _files.Values)
+        {
+            if (entry.Local is not { } local) continue;
+            yield return local.Path;
+            if (local.Import is { } import) yield return import.FullName;
+        }
+        foreach (var offered in _offered.Values)
+        {
+            yield return offered.Path;
+            if (offered.Import is { } import) yield return import.FullName;
+        }
+    }
+
     public void ClearIdleCache()
     {
         var current = Array.Find(_queue, t => t.Id == _playing)?.File.FileId ?? Guid.Empty;

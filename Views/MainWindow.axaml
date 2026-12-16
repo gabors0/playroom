@@ -1234,17 +1234,29 @@
                         <TextBlock FontSize="12" Text="{Binding ServiceFeedback}" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <!-- room cache -->
+                    <!-- cache & downloads -->
                     <StackPanel Spacing="6">
-                        <TextBlock Text="Room cache" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <TextBlock Text="Cache &amp; downloads" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
                         <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
                         <TextBlock Text="{Binding CacheDetails}" FontFeatures="tnum" FontSize="13" />
+                        <TextBlock Classes="muted" FontSize="11"
+                                   Text="{Binding CacheFolderPath}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding CacheFolderPath}" />
                         <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                                   Text="Clearing keeps the current track and complete uploads whose owners left. Playback can fetch missing pieces again." />
-                        <Button Content="Clear idle cache"
-                                IsEnabled="{Binding IsInNetworkedRoom}"
-                                Command="{Binding ClearCacheCommand}"
-                                HorizontalAlignment="Left" />
+                                   Text="Clearing removes idle room cache and unused downloaded files while keeping tracks in the current queue." />
+                        <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
+                            <Button Content="Open cache folder"
+                                    Command="{Binding OpenCacheFolderCommand}" />
+                            <Button Content="Open downloads folder"
+                                    Command="{Binding OpenDownloadsFolderCommand}" />
+                            <Button Content="Clear cache &amp; downloads"
+                                    Command="{Binding ClearCacheCommand}" />
+                        </WrapPanel>
+                        <TextBlock Classes="muted" FontSize="12"
+                                   Text="{Binding CacheFeedback}"
+                                   IsVisible="{Binding HasCacheFeedback}"
+                                   TextWrapping="Wrap" />
                     </StackPanel>
 
                     <!-- keyboard shortcuts -->

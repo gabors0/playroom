@@ -19,6 +19,7 @@ internal static class MediaImportChecks
         CheckVideoChanges();
         CheckSources();
         CheckCacheTrim();
+        CheckCacheStorage();
     }
 
     private static void CheckDownloadArguments()
@@ -279,5 +280,92 @@ internal static class MediaImportChecks
               cache.Read(pinned, 0)?.SequenceEqual(first) == true, "stopping releases the playing track but keeps the pin");
         cache.Remove(pinned.FileId);
         Check(cache.OccupiedBytes == 0 && cache.FilePath == null, "removing the final pin closes the cache");
+    }
+
+    private static void CheckCacheStorage()
+    {
+        var cacheRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.Cache));
+        var downloadsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.Downloads));
+        Check(downloadsRoot.StartsWith(cacheRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+              Path.GetFileName(downloadsRoot) == "downloads",
+            "AppPaths.Downloads is a subdirectory of AppPaths.Cache");
+
+        var root = Directory.CreateTempSubdirectory("playroom-cache-checks-");
+        try
+        {
+            var cacheDir = Path.Combine(root.FullName, "cache");
+            var downloadsDir = Path.Combine(cacheDir, "downloads");
+            var legacyDir = Path.Combine(root.FullName, "legacy-temp");
+            Directory.CreateDirectory(cacheDir);
+            Directory.CreateDirectory(downloadsDir);
+            Directory.CreateDirectory(legacyDir);
+
+            // missing directories return zero usage without throwing
+            var empty = CacheStorage.GetUsage(Path.Combine(root.FullName, "missing-c"),
+                Path.Combine(root.FullName, "missing-d"), activeChunkBytes: 0);
+            Check(empty.TotalBytes == 0 && empty.DownloadItemCount == 0, "missing directories report zero usage");
+
+            // active + stale .chunks files
+            var activeChunks = Path.Combine(cacheDir, "active.chunks");
+            var staleChunks = Path.Combine(cacheDir, "stale.chunks");
+            File.WriteAllBytes(activeChunks, new byte[1024]);
+            File.WriteAllBytes(staleChunks, new byte[2048]);
+
+            // active + orphaned downloads inside downloadsDir
+            var activeDownloadDir = Directory.CreateDirectory(Path.Combine(downloadsDir, "playroom-link-active"));
+            var activeDownloadFile = Path.Combine(activeDownloadDir.FullName, "media.mp4");
+            File.WriteAllBytes(activeDownloadFile, new byte[4096]);
+
+            var orphanDownloadDir = Directory.CreateDirectory(Path.Combine(downloadsDir, "playroom-link-orphan"));
+            File.WriteAllBytes(Path.Combine(orphanDownloadDir.FullName, "media.mp4"), new byte[3072]);
+
+            var strayFile = Path.Combine(downloadsDir, "stray.part");
+            File.WriteAllBytes(strayFile, new byte[512]);
+
+            // orphaned + protected legacy temp directories
+            var legacyOrphanDir = Directory.CreateDirectory(Path.Combine(legacyDir, "playroom-link-old"));
+            File.WriteAllBytes(Path.Combine(legacyOrphanDir.FullName, "clip.mkv"), new byte[1536]);
+
+            var legacyProtectedDir = Directory.CreateDirectory(Path.Combine(legacyDir, "playroom-link-keep"));
+            File.WriteAllBytes(Path.Combine(legacyProtectedDir.FullName, "clip.mkv"), new byte[256]);
+
+            // unrelated directory in legacy temp must never be touched
+            var unrelatedTempDir = Directory.CreateDirectory(Path.Combine(legacyDir, "other-app-temp"));
+            File.WriteAllBytes(Path.Combine(unrelatedTempDir.FullName, "data.bin"), new byte[128]);
+
+            var usage = CacheStorage.GetUsage(cacheDir, downloadsDir, activeChunkBytes: 1024, activeChunkPath: activeChunks);
+            Check(usage.ActiveChunkBytes == 1024 &&
+                  usage.StaleCacheBytes == 2048 &&
+                  usage.DownloadsBytes == 4096 + 3072 + 512 &&
+                  usage.DownloadItemCount == 3 &&
+                  usage.TotalBytes == 1024 + 2048 + 4096 + 3072 + 512,
+                "GetUsage accurately sums active chunks, stale chunks and downloads without double-counting");
+
+            var protectedPaths = new HashSet<string>
+            {
+                activeChunks,
+                activeDownloadFile,
+                legacyProtectedDir.FullName
+            };
+            var result = CacheStorage.ClearUnused(cacheDir, downloadsDir, protectedPaths, legacyDir);
+            Check(result.BytesFreed == 2048 + 3072 + 512 + 1536 &&
+                  result.ItemsRemoved == 4 &&
+                  result.SkippedLocked == 0,
+                "ClearUnused frees orphaned cache, downloads and legacy temp folders");
+
+            Check(File.Exists(activeChunks) && !File.Exists(staleChunks),
+                "ClearUnused keeps active .chunks and deletes stale .chunks");
+            Check(Directory.Exists(activeDownloadDir.FullName) && File.Exists(activeDownloadFile) &&
+                  !Directory.Exists(orphanDownloadDir.FullName) && !File.Exists(strayFile),
+                "ClearUnused preserves protected download folders and deletes orphaned downloads");
+            Check(!Directory.Exists(legacyOrphanDir.FullName) &&
+                  Directory.Exists(legacyProtectedDir.FullName) &&
+                  Directory.Exists(unrelatedTempDir.FullName),
+                "ClearUnused cleans only unprotected playroom-link-* folders in legacy temp");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 }

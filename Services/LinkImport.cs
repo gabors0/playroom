@@ -219,7 +219,8 @@ internal static partial class LinkImport
         var ffmpeg = Find("ffmpeg") ?? throw new InvalidDataException("Set up FFmpeg to add HD video.");
         var runtime = Runtime ?? throw new InvalidDataException("Set up Deno to add links.");
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
-        var temp = Directory.CreateTempSubdirectory("playroom-link-");
+        Directory.CreateDirectory(AppPaths.Downloads);
+        var temp = Directory.CreateDirectory(Path.Combine(AppPaths.Downloads, $"playroom-link-{Guid.NewGuid():N}"));
         try
         {
             var start = new ProcessStartInfo(tool)

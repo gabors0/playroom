@@ -1,5 +1,6 @@
 using playroom.Models;
 using playroom.Services;
+using playroom.ViewModels;
 using static playroom.Tests.Program;
 
 namespace playroom.Tests;
@@ -10,11 +11,97 @@ internal static class MediaImportChecks
     public static void Run()
     {
         CheckLinks();
+        CheckDownloadArguments();
+        CheckDiscoveryFormatting();
+        CheckSmartQueueBar();
         CheckToolInstall();
         CheckSpotify();
         CheckVideoChanges();
         CheckSources();
         CheckCacheTrim();
+    }
+
+    private static void CheckDownloadArguments()
+    {
+        var youtube = MediaLink.Parse("https://youtu.be/aqz-KE_bpKQ");
+        var videoArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+        var audioArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: true, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+        var soundcloud = MediaLink.Parse("https://soundcloud.com/artist/song-1");
+        var scArgs = LinkImport.BuildDownloadArguments(soundcloud, 1080, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+
+        Check(videoArgs.Contains("--merge-output-format") &&
+              videoArgs.Contains("bv*[filesize<?950M]+ba/b[filesize<?1G]") &&
+              videoArgs.Any(a => a.StartsWith("res:720,", StringComparison.Ordinal)),
+            "video mode includes merge-output-format, video+audio format selector, and resolution sort");
+        Check(!audioArgs.Contains("--merge-output-format") &&
+              audioArgs.Contains("ba[filesize<?1G]/ba") &&
+              audioArgs.Contains("proto:https,acodec:aac,ext:m4a:opus:webm,abr") &&
+              !audioArgs.Any(a => a.StartsWith("res:", StringComparison.Ordinal)),
+            "audio-only mode omits video merge and selects audio-only stream");
+        Check(!scArgs.Contains("--merge-output-format") &&
+              scArgs.Contains("ba[filesize<?1G]/b[filesize<?1G]"),
+            "SoundCloud always uses audio-only arguments");
+    }
+
+    private static void CheckDiscoveryFormatting()
+    {
+        Check(LinkImport.FormatDuration(0) == "" &&
+              LinkImport.FormatDuration(-5) == "" &&
+              LinkImport.FormatDuration(65) == "1:05" &&
+              LinkImport.FormatDuration(3661) == "1:01:01",
+            "duration formatting handles zero, minutes, and hours");
+        Check(LinkImport.FormatViews(0) == "" &&
+              LinkImport.FormatViews(920) == "920 views" &&
+              LinkImport.FormatViews(84_000) == "84K views" &&
+              LinkImport.FormatViews(1_250_000) == "1.3M views" &&
+              LinkImport.FormatViews(2_500_000_000) == "2.5B views",
+            "view count formatting scales cleanly");
+        var subtitle = LinkImport.BuildMatchSubtitle("Blender", "1.2M views", "10:34");
+        Check(subtitle == "Blender  ·  1.2M views  ·  10:34" &&
+              LinkImport.BuildMatchSubtitle("Blender", "", "10:34") == "Blender  ·  10:34",
+            "match subtitle omits empty parts");
+        var match = new VideoMatch("https://www.youtube.com/watch?v=aqz-KE_bpKQ", "Big Buck Bunny", subtitle,
+            "Blender", "10:34", "1.2M views", "https://i.ytimg.com/vi/aqz-KE_bpKQ/mqdefault.jpg");
+        using var row = new VideoMatchViewModel(match);
+        Check(row.HasDuration && row.HasViews && row.MetaLine == "Blender  ·  1.2M views" && row.IsIdle,
+            "VideoMatchViewModel exposes duration, views, and meta line");
+    }
+
+    private static void CheckSmartQueueBar()
+    {
+        var temp = Directory.CreateTempSubdirectory("playroom-discovery-");
+        try
+        {
+            var settings = new JsonSettingsService(Path.Combine(temp.FullName, "settings.json"));
+            using var vm = new MainWindowViewModel(() => { }, null, settings);
+            Check(!vm.IsSearchQueryDraft && !vm.SpotifyDraft && vm.ShowAudioOnlyToggle && vm.ShowVideoQualityPicker,
+                "empty link draft is not a search query");
+
+            vm.LinkDraft = "daft punk instant crush";
+            Check(vm.IsSearchQueryDraft && !vm.SpotifyDraft && vm.ImportLabel == "Search" &&
+                  !vm.ShowVideoQualityPicker && !vm.ShowAudioOnlyToggle,
+                "plain text in queue bar switches to Search mode");
+
+            vm.LinkDraft = "https://youtu.be/aqz-KE_bpKQ";
+            Check(!vm.IsSearchQueryDraft && !vm.SpotifyDraft && vm.ShowAudioOnlyToggle && vm.ShowVideoQualityPicker,
+                "YouTube URL in queue bar enables media options");
+            vm.AudioOnly = true;
+            Check(!vm.ShowVideoQualityPicker && (vm.NeedsTool ? vm.ImportLabel == "Set up links" : vm.ImportLabel == "Add audio"),
+                "AudioOnly hides video quality picker and updates import label");
+
+            vm.LinkDraft = "https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy";
+            Check(vm.SpotifyDraft && !vm.IsSearchQueryDraft && vm.ImportLabel == "Share Spotify" &&
+                  !vm.ShowVideoQualityPicker && !vm.ShowAudioOnlyToggle,
+                "Spotify URL in queue bar switches to Share Spotify mode");
+
+            // SpotifyLinkDraft stays independent from LinkDraft
+            Check(vm.SpotifyLinkDraft == "" && !vm.HasValidSpotifyDraft,
+                "Spotify tab draft is independent from queue bar LinkDraft");
+            vm.SpotifyLinkDraft = "spotify:album:4aawyAB9vmqN3uQ7FjRGTy";
+            Check(vm.HasValidSpotifyDraft && vm.LinkDraft == "https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy",
+                "updating SpotifyLinkDraft validates independently without altering LinkDraft");
+        }
+        finally { temp.Delete(recursive: true); }
     }
 
     private static void CheckToolInstall()

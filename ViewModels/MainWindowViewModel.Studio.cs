@@ -195,9 +195,42 @@ public partial class MainWindowViewModel
         {
             if (!SetProperty(ref _linkDraft, value)) return;
             OnPropertyChanged(nameof(SpotifyDraft));
+            OnPropertyChanged(nameof(IsSearchQueryDraft));
+            OnPropertyChanged(nameof(ShowVideoQualityPicker));
+            OnPropertyChanged(nameof(ShowAudioOnlyToggle));
             OnPropertyChanged(nameof(ImportLabel));
         }
     }
+
+    public static bool IsSearchQuery(string? text)
+    {
+        var trimmed = text?.Trim();
+        return !string.IsNullOrEmpty(trimmed) &&
+            !trimmed.Contains("://", StringComparison.Ordinal) &&
+            !trimmed.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool IsSearchQueryDraft => IsSearchQuery(LinkDraft);
+
+    public bool AudioOnly
+    {
+        get => _settings.AudioOnly;
+        set
+        {
+            if (_settings.AudioOnly == value) return;
+            SaveSettings(_settings with { AudioOnly = value });
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ImportLabel));
+            OnPropertyChanged(nameof(ShowVideoQualityPicker));
+            OnPropertyChanged(nameof(AddMatchButtonLabel));
+            OnPropertyChanged(nameof(QuickAltMatchButtonLabel));
+        }
+    }
+
+    public bool ShowAudioOnlyToggle => !SpotifyDraft && !IsSearchQueryDraft;
+    public bool ShowVideoQualityPicker => !SpotifyDraft && !AudioOnly && !IsSearchQueryDraft;
+    public string AddMatchButtonLabel => AudioOnly ? "+ Audio" : "+ Video";
+    public string QuickAltMatchButtonLabel => AudioOnly ? "Video" : "Audio";
 
     public string LinkStatus
     {
@@ -225,8 +258,12 @@ public partial class MainWindowViewModel
         OriginalLink(track) != null;
     private bool? _needsTool;
     public bool NeedsTool => _needsTool ??= LinkImport.NeedsSetup;
-    public string ImportLabel => SpotifyDraft ? IsLocalMode ? "Save link" : "Share link" :
-        NeedsTool ? "Set up links" : "Add link";
+    public string ImportLabel => SpotifyDraft
+        ? (IsLocalMode ? "Save Spotify" : "Share Spotify")
+        : IsSearchQueryDraft ? "Search"
+        : NeedsTool ? "Set up links"
+        : AudioOnly ? "Add audio"
+        : "Add link";
 
     private void ClearSoloImports()
     {
@@ -236,35 +273,48 @@ public partial class MainWindowViewModel
 
     private void CancelImport() => _import?.Cancel();
 
-    private async Task ImportAsync(QueueTrackViewModel? replace = null)
+    private async Task<bool> ImportAsync(QueueTrackViewModel? replace = null, string? urlOverride = null,
+        bool? audioOnlyOverride = null)
     {
-        if (IsImporting || !CanAddMedia || CurrentRoom == null) return;
+        if (IsImporting || !CanAddMedia || CurrentRoom == null) return false;
+        if (replace == null && urlOverride == null && IsSearchQueryDraft)
+        {
+            var query = LinkDraft.Trim();
+            LinkDraft = "";
+            SearchText = query;
+            SpotifyTab = false;
+            DiscoverOpen = true;
+            await SearchAsync();
+            return false;
+        }
         var room = CurrentRoom;
         using var import = new CancellationTokenSource();
         _import = import;
         OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(IsDownloading));
         ClearStatusError();
         LocalTrack? track = null;
         try
         {
             var link = replace != null ? OriginalLink(replace) : null;
-            var draft = LinkDraft;
+            var draft = urlOverride ?? LinkDraft;
             if (replace == null && SpotifyShare.Parse(draft) is { } spotify)
             {
-                await ShareSpotifyAsync(spotify, import.Token);
-                return;
+                await ShareSpotifyAsync(spotify, import.Token, clearLinkDraft: urlOverride == null);
+                return false;
             }
             var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
             if (replace == null && !string.IsNullOrWhiteSpace(draft)) link = MediaLink.Parse(draft);
             if (NeedsTool) await SetupAsync(import.Token);
-            if (link == null) return;
-            LinkStatus = $"Preparing {link.Provider}…";
+            if (link == null) return false;
+            var useAudioOnly = replace == null && (audioOnlyOverride ?? AudioOnly);
+            LinkStatus = useAudioOnly ? $"Preparing {link.Provider} audio…" : $"Preparing {link.Provider}…";
             track = await LinkImport.PrepareAsync(link, quality, new Progress<string>(message =>
             {
                 if (_import == import) LinkStatus = message;
-            }), import.Token);
-            if (import.IsCancellationRequested || !ReferenceEquals(CurrentRoom, room) || !CanAddMedia) return;
-            if (replace != null && (!CanChangeQuality || !ReferenceEquals(replace, Player.CurrentTrack))) return;
+            }), import.Token, audioOnly: useAudioOnly);
+            if (import.IsCancellationRequested || !ReferenceEquals(CurrentRoom, room) || !CanAddMedia) return false;
+            if (replace != null && (!CanChangeQuality || !ReferenceEquals(replace, Player.CurrentTrack))) return false;
 
             if (_session is { } session)
             {
@@ -283,7 +333,8 @@ public partial class MainWindowViewModel
                 }
             }
             track = null;
-            if (replace == null && LinkDraft == draft) LinkDraft = "";
+            if (replace == null && urlOverride == null && LinkDraft == draft) LinkDraft = "";
+            return true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or
             UnauthorizedAccessException or OperationCanceledException or JsonException or Win32Exception)
@@ -292,6 +343,7 @@ public partial class MainWindowViewModel
             if (!import.IsCancellationRequested)
                 ShowStatusError(ex is InvalidDataException ? ex.Message :
                     "Could not prepare this link. Check your connection, yt-dlp installation and available disk space.");
+            return false;
         }
         finally
         {
@@ -299,6 +351,7 @@ public partial class MainWindowViewModel
             _import = null;
             LinkStatus = "";
             OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(IsDownloading));
         }
     }
 }

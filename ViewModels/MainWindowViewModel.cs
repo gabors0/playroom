@@ -63,6 +63,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
                 OnPropertyChanged(nameof(IsReconnectingInRoom));
+                OnPropertyChanged(nameof(ImportLabel));
+                OnPropertyChanged(nameof(SpotifyActionLabel));
                 _sendChatMessageCommand.NotifyCanExecuteChanged();
             }
         }
@@ -482,6 +484,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _userNameSavedTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
+        DisposeMatchItems();
         DisposeDoki();
         _cover?.Dispose();
         _cover = null;

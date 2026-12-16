@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +15,14 @@ using playroom.Models;
 namespace playroom.Services;
 
 /// <summary>One unqueued YouTube search result. Only the chosen public URL is imported.</summary>
-public sealed record VideoMatch(string Url, string Title, string Subtitle);
+public sealed record VideoMatch(
+    string Url,
+    string Title,
+    string Subtitle,
+    string Channel = "",
+    string DurationText = "",
+    string ViewsText = "",
+    string ThumbnailUrl = "");
 
 /// <summary>Public link previews and independent searches requested by the local user.</summary>
 internal static partial class LinkImport
@@ -22,6 +31,12 @@ internal static partial class LinkImport
     {
         Timeout = TimeSpan.FromSeconds(5),
         MaxResponseContentBufferSize = 128 * 1024
+    };
+
+    private static readonly HttpClient ThumbnailClient = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(5),
+        MaxResponseContentBufferSize = 512 * 1024
     };
 
     public static async Task<string> SpotifyTitleAsync(string url, CancellationToken token)
@@ -47,6 +62,49 @@ internal static partial class LinkImport
         return SpotifyShare.FallbackTitle(url);
     }
 
+    public static async Task<byte[]?> LoadThumbnailBytesAsync(string url, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Scheme != "https" || !uri.IsDefaultPort ||
+            !uri.IdnHost.Equals("i.ytimg.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        try
+        {
+            return await ThumbnailClient.GetByteArrayAsync(uri, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    internal static string FormatDuration(int seconds)
+    {
+        if (seconds <= 0) return "";
+        if (seconds >= 3600)
+            return $"{seconds / 3600}:{seconds % 3600 / 60:00}:{seconds % 60:00}";
+        return $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    internal static string FormatViews(long views)
+    {
+        if (views <= 0) return "";
+        if (views >= 1_000_000_000)
+            return string.Create(CultureInfo.InvariantCulture, $"{views / 1_000_000_000d:0.#}B views");
+        if (views >= 1_000_000)
+            return string.Create(CultureInfo.InvariantCulture, $"{views / 1_000_000d:0.#}M views");
+        if (views >= 1_000)
+            return string.Create(CultureInfo.InvariantCulture, $"{views / 1_000d:0.#}K views");
+        return string.Create(CultureInfo.InvariantCulture, $"{views} views");
+    }
+
+    internal static string BuildMatchSubtitle(string channel, string viewsText, string durationText) =>
+        string.Join("  ·  ", new[] { channel, viewsText, durationText }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
     private static string Clean(string? field)
     {
         var text = Regex.Replace(field ?? "", @"[\s\p{C}]+", " ").Trim();
@@ -67,8 +125,8 @@ internal static partial class LinkImport
         {
             "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-cache-dir",
             "--encoding", "utf-8", "--socket-timeout", "12", "--extractor-retries", "1",
-            "--flat-playlist", "--skip-download", "--playlist-end", "6",
-            "--print", "%(.{title,channel,uploader,duration,id,live_status})j", "--", "ytsearch6:" + Clean(query)
+            "--flat-playlist", "--skip-download", "--playlist-end", "10",
+            "--print", "%(.{title,channel,uploader,duration,view_count,id,live_status})j", "--", "ytsearch10:" + Clean(query)
         }) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new IOException("Cannot start yt-dlp.");
         process.StandardInput.Close();
@@ -95,9 +153,14 @@ internal static partial class LinkImport
             var id = Field("id");
             if (!Regex.IsMatch(id, @"^[A-Za-z0-9_-]{11}$") || Field("live_status") is "is_live" or "is_upcoming") continue;
             var channel = Field("channel") is { Length: > 0 } name ? name : Field("uploader");
-            var time = item.TryGetProperty("duration", out var duration) && duration.ValueKind == JsonValueKind.Number &&
-                duration.TryGetInt32(out var seconds) && seconds > 0 ? $"  ·  {seconds / 60}:{seconds % 60:00}" : "";
-            matches.Add(new VideoMatch("https://www.youtube.com/watch?v=" + id, Field("title"), channel + time));
+            var durationText = item.TryGetProperty("duration", out var duration) && duration.ValueKind == JsonValueKind.Number &&
+                duration.TryGetDouble(out var seconds) && seconds > 0 ? FormatDuration((int)Math.Round(seconds)) : "";
+            var viewsText = item.TryGetProperty("view_count", out var views) && views.ValueKind == JsonValueKind.Number &&
+                views.TryGetInt64(out var count) && count > 0 ? FormatViews(count) : "";
+            var subtitle = BuildMatchSubtitle(channel, viewsText, durationText);
+            var thumbnailUrl = $"https://i.ytimg.com/vi/{id}/mqdefault.jpg";
+            matches.Add(new VideoMatch("https://www.youtube.com/watch?v=" + id, Field("title"), subtitle,
+                channel, durationText, viewsText, thumbnailUrl));
         }
         return matches.ToArray();
     }

@@ -103,6 +103,15 @@ public partial class MainWindow : Window
         {
             ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
         }
+        if (e.PropertyName is nameof(MainWindowViewModel.DiscoverOpen) or nameof(MainWindowViewModel.SpotifyTab) &&
+            _viewModel is { DiscoverOpen: true, SpotifyTab: false })
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                DiscoverySearchBox.Focus();
+                DiscoverySearchBox.SelectAll();
+            }, DispatcherPriority.Input);
+        }
     }
 
     private void OnWindowSizeChanged(object? sender, SizeChangedEventArgs e)

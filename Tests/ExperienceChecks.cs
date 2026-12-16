@@ -19,8 +19,8 @@ internal static class ExperienceChecks
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length, "unique saved theme names");
-            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.CanCustomizeAccent && !vm.ShowPortrait,
-                "first launch uses the Default classic theme without background artwork");
+            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.CanCustomizeAccent,
+                "first launch uses the Default classic theme");
 
             // test Black (AMOLED) + custom & system accent controls on Default theme
             vm.ThemePreference = ThemePreference.Black;
@@ -35,35 +35,21 @@ internal static class ExperienceChecks
             Check(vm.AccentMode == AccentSource.System && !vm.IsCustomAccentMode, "system accent mode selectable");
 
             vm.ThemesOpen = true;
-            if (vm.HasCharacterThemes)
-            {
-                vm.ColorGallery = false;
-                Check(vm.GalleryItems.Length == 48 && vm.GalleryItems.GroupBy(p => p.Atlas)
-                    .All(g => g.Select(p => p.Cell).Order().SequenceEqual(Enumerable.Range(0, 12))),
-                    "every portrait has its own slot");
-                vm.Preset = vm.GalleryItems.Single(p => p.Name == "Rem");
-                Check(!vm.CanCustomizeAccent && vm.ShowPortrait, "character theme enables background portrait");
-                vm.ThemeFilter = "doki doki";
-                Check(vm.GalleryItems.Length == 4 && vm.Preset.Name == "Rem", "series search preserves selection");
-                vm.ThemeFilter = "ubel";
-                Check(vm.GalleryItems is [{ Name: "Übel" }], "accent-insensitive theme search");
-            }
-            else Check(vm.ColorGallery && vm.Preset.Name == "Default" && !vm.ShowPortrait,
-                "build without character assets opens on the Default theme");
-            vm.ColorGallery = true;
-            Check(vm.ThemeFilter == "" && vm.GalleryItems.Length == 17 && vm.GalleryItems.All(p => p.Portrait == null),
-                "switching to regular colors resets search and includes Default + 16 colors");
-            vm.ColorGallery = false;
-            vm.Preset = vm.GalleryItems.Single(p => p.Name == (vm.HasCharacterThemes ? "Miku" : "Aurora"));
-            vm.ShowCharacter = false;
+            Check(vm.ThemeFilter == "" && vm.GalleryItems.Length == 17,
+                "theme gallery lists Default + 16 color palettes");
+            vm.ThemeFilter = "ocean";
+            Check(vm.GalleryItems is [{ Name: "Lagoon" }] && vm.Preset.Name == "Default",
+                "series search filters themes and preserves active selection");
+            vm.ThemeFilter = "";
+            vm.Preset = vm.GalleryItems.Single(p => p.Name == "Aurora");
+            Check(!vm.CanCustomizeAccent, "color palette uses its own accent");
             vm.ThemePreference = ThemePreference.Black;
         }
         using var restored = new MainWindowViewModel(() => { }, null, settings);
-        Check(restored.Preset.Name == (restored.HasCharacterThemes ? "Miku" : "Aurora") &&
-            !restored.ShowPortrait && !restored.ShowCharacter &&
+        Check(restored.Preset.Name == "Aurora" &&
             restored.ThemePreference == ThemePreference.Black &&
             restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48",
-            "theme, AMOLED black, accent settings and disabled artwork survive restart");
+            "theme, AMOLED black, and accent settings survive restart");
         restored.UseDefaultThemeCommand.Execute(null);
         Check(restored.IsDefaultPreset && restored.CanCustomizeAccent, "UseDefaultThemeCommand restores Default preset");
         restored.ThemePreference = ThemePreference.System;
@@ -80,9 +66,6 @@ internal static class ExperienceChecks
             frame.Save(Path.Combine(folder, name + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
         }
 
-        if (vm.HasCharacterThemes)
-            Check(vm.Presets.Where(p => p.Cell >= 0).All(p => p.Portrait?.Size is { Width: >= 600, Height: >= 600 }),
-                "all portraits loaded at high resolution");
         vm.ThemePreference = ThemePreference.Light;
         await SaveAsync("home");
         vm.ThemePreference = ThemePreference.Black;
@@ -91,9 +74,8 @@ internal static class ExperienceChecks
         wideTabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
         await SaveAsync("amoled-settings");
         wideTabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
-        var roomTheme = vm.Presets.Single(p => p.Name == (vm.HasCharacterThemes ? "Yuri" : "Iris"));
+        var roomTheme = vm.Presets.Single(p => p.Name == "Iris");
         vm.Preset = roomTheme;
-        await SaveAsync("amoled-character-bg");
         vm.ThemePreference = ThemePreference.Dark;
         vm.ThemesOpen = true;
         await SaveAsync("gallery");
@@ -103,22 +85,9 @@ internal static class ExperienceChecks
         Check(list.SelectedItem == null && vm.Preset == roomTheme, "empty search preserves the active palette");
         vm.ThemeFilter = "";
         Check(ReferenceEquals(list.SelectedItem, roomTheme), "clearing search restores the active selection");
-        if (vm.HasCharacterThemes)
-        {
-            vm.Preset = vm.Presets.Single(p => p.Name == "Kaoruko");
-            await SaveAsync("encore");
-            vm.Preset = vm.Presets.Single(p => p.Name == "Miku");
-            await SaveAsync("finale");
-            vm.Preset = vm.Presets.Single(p => p.Name == "Übel");
-            await SaveAsync("reprise");
-            vm.ThemeFilter = "doki doki";
-            await SaveAsync("search");
-        }
-        vm.ColorGallery = true;
         vm.Preset = vm.Presets.Single(p => p.Name == "Aurora");
         await SaveAsync("colors");
-        Check(vm.ColorGallery && vm.Preset.Name == "Aurora" && !vm.ShowPortrait, "color theme selection");
-        vm.ColorGallery = false;
+        Check(vm.Preset.Name == "Aurora", "color theme selection");
         vm.Preset = roomTheme;
         vm.ThemesOpen = false;
         vm.NewRoomNameDraft = "Late night radio";
@@ -146,7 +115,6 @@ internal static class ExperienceChecks
         }
         vm.LeaveRoomCommand.Execute(null);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
-        vm.ShowCharacter = false;
         vm.JoinForm = true;
         window.Width = 560;
         window.Height = 650;

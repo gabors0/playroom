@@ -22,7 +22,7 @@ internal static class SettingsChecks
         Check(settings.Load() == new AppSettings(), "first launch without a settings file");
         File.WriteAllText(path, """{"UserName":"Listener","Theme":2}""");
         Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light, Preset: "Default",
-                VideoQuality: 1080, ShowCharacter: true, AccentMode: AccentSource.Default, CustomAccent: "#0064FA" },
+                VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#0064FA" },
             "existing settings retain their values and pick up new defaults");
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings(), "truncated preferences recover without crashing");

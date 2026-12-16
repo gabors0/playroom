@@ -81,7 +81,6 @@ public partial class MainWindowViewModel
         InitializeDiscovery();
         Frames = (player as LibVlcMediaPlayer)?.Frames;
         _preset = Presets.FirstOrDefault(p => p.Name == _settings.Preset) ?? Presets[0];
-        _showCharacter = _settings.ShowCharacter;
         ImportCommand = new AsyncRelayCommand(() => ImportAsync());
         ChangeQualityCommand = new AsyncRelayCommand(() => CanChangeQuality
             ? ImportAsync(Player.CurrentTrack) : Task.CompletedTask);

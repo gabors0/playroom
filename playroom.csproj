@@ -5,8 +5,6 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <IncludeCharacterThemes Condition="'$(IncludeCharacterThemes)' == ''">true</IncludeCharacterThemes>
-    <DefineConstants Condition="'$(IncludeCharacterThemes)' == 'true'">$(DefineConstants);CHARACTER_THEMES</DefineConstants>
     <!-- The XAML compiler otherwise embeds the absolute path of the portable PDB. -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DefaultItemExcludes>$(DefaultItemExcludes);Signaling/node_modules/**;Signaling/.wrangler/**</DefaultItemExcludes>
@@ -33,16 +31,6 @@
           Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb' or '%(ResolvedFileToPublish.Extension)' == '.lib'" />
     </ItemGroup>
   </Target>
-
-  <ItemGroup Condition="'$(IncludeCharacterThemes)' == 'true'">
-    <PortraitSet Include="ListeningClub;ListeningClubEncore;ListeningClubFinale;ListeningClubReprise" />
-    <AvaloniaResource Include="@(PortraitSet->'Assets/%(Identity)1.png')" />
-    <AvaloniaResource Include="@(PortraitSet->'Assets/%(Identity)2.png')" />
-    <AvaloniaResource Include="@(PortraitSet->'Assets/%(Identity)3.png')" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(IncludeCharacterThemes)' != 'true'">
-    <Compile Remove="ViewModels/EncorePresets.cs;ViewModels/FinalePresets.cs;ViewModels/ReprisePresets.cs" />
-  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.6" />

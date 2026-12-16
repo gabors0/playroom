@@ -83,7 +83,6 @@ public partial class MainWindow
             IsDark: dark,
             IsBlack: _viewModel.IsAmoledBlack,
             IsDefaultPreset: _viewModel.IsDefaultPreset,
-            HasBackgroundArtwork: _viewModel.ShowPortrait,
             AccentOverride: accentOverride,
             PresetAccent: Color.Parse(preset.Accent),
             PresetBright: Color.Parse(preset.Bright),
@@ -137,11 +136,6 @@ public partial class MainWindow
                 _copiedLinkButtons.Remove(button);
             }
         }
-    }
-
-    private void OnThemeGroupClick(object? sender, RoutedEventArgs e)
-    {
-        if (_viewModel != null) _viewModel.ColorGallery = sender is Button { Tag: "colors" };
     }
 
     private void OnDismissError(object? sender, RoutedEventArgs e) => _viewModel?.ClearStatusError();

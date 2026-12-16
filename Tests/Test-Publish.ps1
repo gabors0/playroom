@@ -4,7 +4,6 @@
 param(
     [ValidateSet('win-x64', 'linux-x64')]
     [string[]] $RuntimeIdentifier = @('win-x64', 'linux-x64'),
-    [switch] $IncludeCharacterThemes,
     [switch] $SmokeTest,
     [string] $SampleVideo
 )
@@ -62,9 +61,8 @@ function Test-LocalPlayback([string] $Folder) {
     # Keep both the original output and the test runner build separate from the copy under test.
     $runner = Join-Path $work 'runner'
     $copy = Join-Path $work 'playroom smoke'
-    $art = $IncludeCharacterThemes.IsPresent
     dotnet publish (Join-Path $PSScriptRoot 'Playroom.Integration.csproj') -c Release -r $localRid `
-        --self-contained true -o $runner "-p:IncludeCharacterThemes=$art" --disable-build-servers -warnaserror -v:q
+        --self-contained true -o $runner --disable-build-servers -warnaserror -v:q
     if ($LASTEXITCODE) { throw 'Test runner build failed' }
     New-Item -Path $copy -ItemType Directory | Out-Null
     Get-ChildItem -LiteralPath $Folder -Force | Where-Object { $_.Name -ne 'datachannel.dll' } |
@@ -97,9 +95,8 @@ function Test-LocalPlayback([string] $Folder) {
 foreach ($rid in $RuntimeIdentifier) {
     $folder = Join-Path $work $rid
     $windows = $rid -eq 'win-x64'
-    $art = $IncludeCharacterThemes.IsPresent
     dotnet publish (Join-Path $project 'playroom.csproj') -c Release -r $rid --self-contained true -o $folder `
-        "-p:IncludeCharacterThemes=$art" --disable-build-servers -warnaserror -v:q
+        --disable-build-servers -warnaserror -v:q
     if ($LASTEXITCODE) { throw "$rid publish failed" }
 
     $launcher = if ($windows) { 'playroom.exe' } else { 'playroom' }
@@ -155,10 +152,8 @@ foreach ($rid in $RuntimeIdentifier) {
             }
         }
     }
-    $sheets = [regex]::Matches($assembly, 'ListeningClub\w*[123]\.png').Value | Sort-Object -Unique
-    if (($art -and $sheets.Count -ne 12) -or (!$art -and $sheets.Count)) { throw "Unexpected artwork in $rid" }
     $size = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB, 1)
-    Write-Output "PASS $rid  $($files.Count) files  $size MiB  $($sheets.Count) portrait sheets"
+    Write-Output "PASS $rid  $($files.Count) files  $size MiB"
 }
 
 if ($SmokeTest) { Test-LocalPlayback (Join-Path $work $localRid) }

@@ -5,12 +5,11 @@ using Avalonia.Media;
 
 namespace playroom.Views;
 
-/// <summary>Inputs needed to compute and apply runtime theme, AMOLED black, accent and background-art resources.</summary>
+/// <summary>Inputs needed to compute and apply runtime theme, AMOLED black and accent resources.</summary>
 internal readonly record struct ThemePaletteInput(
     bool IsDark,
     bool IsBlack,
     bool IsDefaultPreset,
-    bool HasBackgroundArtwork,
     Color? AccentOverride,
     Color PresetAccent,
     Color PresetBright,
@@ -164,24 +163,10 @@ internal static class ThemeResourceApplier
                 : Colors.White;
 
         SetBrush("PlayroomWindowBackground", baseWindowColor);
-
-        if (input.HasBackgroundArtwork)
-        {
-            // keep main content surfaces transparent so the background portrait renders once without double-attenuation
-            SetBrush("PlayroomSurfaceBackground", Colors.Transparent);
-            SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, 0xDC));
-            SetBrush("PlayroomCardBackground", WithAlpha(cardBaseColor, 0xE6));
-            SetBrush("PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
-            ManagedResources["PlayroomBgArtOpacity"] = input.IsBlack ? 0.26 : input.IsDark ? 0.25 : 0.20;
-        }
-        else
-        {
-            SetBrush("PlayroomSurfaceBackground", baseWindowColor);
-            SetBrush("PlayroomToolbarBackground", toolbarBaseColor);
-            SetBrush("PlayroomCardBackground", cardBaseColor);
-            SetBrush("PlayroomModalBackground", cardBaseColor);
-            ManagedResources["PlayroomBgArtOpacity"] = 0.0;
-        }
+        SetBrush("PlayroomSurfaceBackground", baseWindowColor);
+        SetBrush("PlayroomToolbarBackground", toolbarBaseColor);
+        SetBrush("PlayroomCardBackground", cardBaseColor);
+        SetBrush("PlayroomModalBackground", cardBaseColor);
     }
 
     private static void SetBrush(string key, Color color) => ManagedResources[key] = new SolidColorBrush(color);

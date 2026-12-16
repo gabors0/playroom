@@ -10,7 +10,6 @@ public sealed record AppSettings(
     bool LocalMode = false,
     string SignalingUrl = "",
     string Preset = "Default",
-    bool ShowCharacter = true,
     int VideoQuality = 1080,
     AccentSource AccentMode = AccentSource.Default,
     string CustomAccent = "#0064FA");

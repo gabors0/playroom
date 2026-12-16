@@ -19,7 +19,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Synchronized playback** schedules starts and seeks on the host's clock. Late listeners catch up after buffering. Large timing differences trigger a local correction.
 - **Progressive playback** starts while the rest of the track downloads. Seek to request a different part of a file. A thin line under a remote track shows progress until it finishes caching. Hover over the status icon for details.
 - **Local mode** plays files offline. Importing a public link still requires internet access.
-- **Appearance** in **Settings** supports **System**, **Light**, **Dark**, and **Black (AMOLED)** themes. Under the **Default** theme (including Black/AMOLED), use the default blue accent, follow the **System** accent color, or pick a **Custom** hex accent color. Open the **Themes** gallery from **Settings → Appearance** to browse **Colors** (Default + 16 color palettes) or **Characters** (48 optional character palettes); when a character theme is selected and **Show character artwork** is enabled, the portrait renders subtly in the background of the main window.
+- **Appearance** in **Settings** supports **System**, **Light**, **Dark**, and **Black (AMOLED)** themes. Under the **Default** theme (including Black/AMOLED), use the default blue accent, follow the **System** accent color, or pick a **Custom** hex accent color. Open the **Themes** gallery from **Settings → Appearance** to browse Default plus 16 color palettes.
 - **Settings** save your appearance, display name, local mode and optional signaling service address on your device.
 
 ## Getting started
@@ -140,8 +140,6 @@ pwsh -File Tests/Test-Publish.ps1
 
 This creates fresh self-contained Release folders for Windows and Linux x64 under the printed temporary path. It checks the file list against the dependency manifest, verifies Windows VLC files against the restored package, checks the native binaries' architecture and rejects local build paths in the app assembly. It leaves the folders for inspection. It does not create installers, sign files, upload anything or change Git.
 
-The check defaults to the 16 regular themes. Add `-IncludeCharacterThemes` for a private preview with all 48 portraits. Normal builds retain the portraits by default. To omit the artwork in a separate build, pass `-p:IncludeCharacterThemes=false` and use a fresh output directory.
-
 On each target OS, close any room on port 48392 and run its own playback check.
 
 ```sh
@@ -150,10 +148,6 @@ pwsh -File Tests/Test-Publish.ps1 -RuntimeIdentifier linux-x64 -SmokeTest
 ```
 
 This runs the headless test harness on a separate copy of the checked files. It renders the UI, starts the native WebRTC library without signaling, and exercises two-process playback, cache and reconnect behavior. Append `-SampleVideo "<local-file>"` to exercise video. Cross-building on Windows cannot verify Linux audio output, graphics, library loading or executable permissions. Check a real desktop, speakers and a second device on each target before release.
-
-### Character artwork
-
-The portraits are unofficial AI-generated fan illustrations for personal preview. Playroom is unaffiliated with the original creators. Character selections draw on [Anime Corner's spring 2026 poll](https://animecorner.me/best-female-character-ranking-spring-2026-anime-season/), [summer rankings](https://animecorner.me/polls/vote/aots-summer2026-female-character/results) and [annual rankings](https://animecorner.me/best-female-character-of-the-year-ranking-2025-anime-awards/). Review permissions before distributing any character art, including [Team Salvato's DDLC guidelines](https://teamsalvato.com/ip-guidelines).
 
 ### Settings location
 
@@ -198,7 +192,7 @@ ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)
   MainWindowViewModel.Signaling.cs  Signaling settings, code controls and waiting status
   MainWindowViewModel.Studio.cs     Invites, links, album art and cache controls
   MainWindowViewModel.Discovery.cs  Spotify shares and YouTube result selection
-  StudioPreset.cs            Personal theme selections and portrait gallery
+  StudioPreset.cs            Local theme palettes and accent controls
   RoomViewModel.cs           Room info and members
   QueueTrackViewModel.cs     One queued track and its metadata/source
   PlayerViewModel.cs         Playback state and controls over the queue

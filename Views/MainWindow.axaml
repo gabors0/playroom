@@ -1047,26 +1047,6 @@
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
-
-                        <!-- appearance -> show character artwork -->
-                        <Grid ColumnDefinitions="100,*"
-                              ColumnSpacing="16"
-                              IsVisible="{Binding HasCharacterThemes}">
-                            <Label Grid.Column="0"
-                                   Content="Artwork"
-                                   Classes="muted"
-                                   Padding="0"
-                                   VerticalAlignment="Top"
-                                   Margin="0 4 0 0" />
-                            <StackPanel Grid.Column="1" Spacing="4">
-                                <CheckBox Content="Show character artwork"
-                                          IsChecked="{Binding ShowCharacter, Mode=TwoWay}" />
-                                <TextBlock Text="Displays the selected character subtly in the window background."
-                                           Classes="muted"
-                                           FontSize="12"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Grid>
                     </StackPanel>
 
                     <!-- internet codes -->
@@ -1270,21 +1250,8 @@
         </DataTemplate>
     </Window.Resources>
 
-    <!-- root shell with background character art layer -->
+    <!-- root shell -->
     <Panel Background="{DynamicResource PlayroomWindowBackground}">
-        <Panel IsHitTestVisible="False"
-               IsVisible="{Binding ShowPortrait}"
-               ClipToBounds="True">
-            <Image Source="{Binding Preset.Portrait}"
-                   Stretch="Uniform"
-                   HorizontalAlignment="Right"
-                   VerticalAlignment="Bottom"
-                   MaxHeight="480"
-                   Margin="0,16,8,74"
-                   Opacity="{DynamicResource PlayroomBgArtOpacity}"
-                   RenderOptions.BitmapInterpolationMode="HighQuality" />
-        </Panel>
-
         <!-- main grid: content, playback controls, status bar -->
         <Grid RowDefinitions="*,48,26">
             <!-- large window: queue + tabs -->
@@ -1795,7 +1762,7 @@
                         Padding="16"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center">
-                    <Grid RowDefinitions="Auto,Auto,*,Auto"
+                    <Grid RowDefinitions="Auto,Auto,*"
                           RowSpacing="10">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Spacing="2">
@@ -1813,37 +1780,16 @@
                                     VerticalAlignment="Center" />
                         </Grid>
 
-                        <Grid Grid.Row="1"
-                              RowDefinitions="Auto,Auto"
-                              ColumnDefinitions="*,*"
-                              ColumnSpacing="8"
-                              RowSpacing="8">
-                            <Button Content="Characters"
-                                    Click="OnThemeGroupClick"
-                                    HorizontalAlignment="Stretch"
-                                    IsVisible="{Binding HasCharacterThemes}"
-                                    HorizontalContentAlignment="Center"
-                                    Classes.Primary="{Binding !ColorGallery}" />
-                            <Button Grid.Column="1"
-                                    Content="Colors"
-                                    Tag="colors"
-                                    Click="OnThemeGroupClick"
-                                    HorizontalAlignment="Stretch"
-                                    IsVisible="{Binding HasCharacterThemes}"
-                                    HorizontalContentAlignment="Center"
-                                    Classes.Primary="{Binding ColorGallery}" />
-                            <TextBox Grid.Row="1"
-                                     Grid.ColumnSpan="2"
-                                     MaxLength="64"
-                                     Text="{Binding ThemeFilter, Mode=TwoWay}"
-                                     PlaceholderText="{Binding ThemeSearchHint}" />
-                        </Grid>
+                        <TextBox Grid.Row="1"
+                                 MaxLength="64"
+                                 Text="{Binding ThemeFilter, Mode=TwoWay}"
+                                 PlaceholderText="{Binding ThemeSearchHint}" />
 
                         <TextBlock Grid.Row="2"
                                    IsVisible="{Binding !GalleryItems.Length}"
                                    Classes="muted"
                                    Margin="4 12"
-                                   Text="No matching themes in this tab." />
+                                   Text="No matching themes." />
                         <ListBox Grid.Row="2"
                                  x:Name="ThemeList"
                                  ItemsSource="{Binding GalleryItems}"
@@ -1879,12 +1825,7 @@
                                                 Width="72"
                                                 Height="48"
                                                 ClipToBounds="True"
-                                                CornerRadius="6">
-                                            <Image Source="{Binding Portrait}"
-                                                   Stretch="Uniform"
-                                                   RenderOptions.BitmapInterpolationMode="HighQuality"
-                                                   IsVisible="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).ShowCharacter}" />
-                                        </Border>
+                                                CornerRadius="6" />
                                         <TextBlock Text="{Binding Name}"
                                                    FontSize="12"
                                                    FontWeight="SemiBold"
@@ -1893,17 +1834,6 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-
-                        <StackPanel Grid.Row="3"
-                                    Spacing="4"
-                                    IsVisible="{Binding !ColorGallery}">
-                            <CheckBox Content="Show character artwork"
-                                      IsChecked="{Binding ShowCharacter, Mode=TwoWay}" />
-                            <TextBlock Text="Unofficial fan illustrations for personal use."
-                                       TextWrapping="Wrap"
-                                       FontSize="11"
-                                       Classes="muted" />
-                        </StackPanel>
                     </Grid>
                 </Border>
             </Panel>

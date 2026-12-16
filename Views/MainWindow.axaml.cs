@@ -91,7 +91,6 @@ public partial class MainWindow : Window
     {
         if (e.PropertyName is nameof(MainWindowViewModel.Preset)
             or nameof(MainWindowViewModel.ThemePreference)
-            or nameof(MainWindowViewModel.ShowPortrait)
             or nameof(MainWindowViewModel.AccentMode)
             or nameof(MainWindowViewModel.CustomAccent))
         {

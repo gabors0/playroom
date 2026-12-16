@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Playroom
+Comment=Listen to music together in sync
+Exec=playroom
+Icon=playroom
+Categories=AudioVideo;Player;
+Terminal=false

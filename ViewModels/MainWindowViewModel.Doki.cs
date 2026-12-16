@@ -155,8 +155,30 @@ public partial class MainWindowViewModel
 
     public bool HasWindowBackgroundImage => _windowBackgroundImage != null;
 
-    // true when displaying a Doki character sticker rather than a full custom background image
-    public bool IsDokiStickerActive => HasWindowBackgroundImage && !HasCustomBackground;
+    private double _backgroundOpacity = 0.30;
+
+    public double BackgroundOpacity
+    {
+        get => _backgroundOpacity;
+        set
+        {
+            var clamped = Math.Clamp(value, 0.05, 1.0);
+            if (Math.Abs(_backgroundOpacity - clamped) < 0.001) return;
+            _backgroundOpacity = clamped;
+            SaveSettings(_settings with { BackgroundOpacity = clamped });
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(BackgroundOpacityPercent));
+            OnPropertyChanged(nameof(BackgroundOpacityText));
+        }
+    }
+
+    public double BackgroundOpacityPercent
+    {
+        get => Math.Round(_backgroundOpacity * 100d);
+        set => BackgroundOpacity = Math.Clamp(value, 5d, 100d) / 100d;
+    }
+
+    public string BackgroundOpacityText => $"{BackgroundOpacityPercent:0}%";
 
     public ICommand SelectDokiThemeCommand { get; private set; } = null!;
     public ICommand ClearDokiThemeCommand { get; private set; } = null!;
@@ -175,6 +197,9 @@ public partial class MainWindowViewModel
         _customBackgroundPath = DokiThemeService.IsValidLocalImage(_settings.CustomBackgroundPath)
             ? _settings.CustomBackgroundPath
             : "";
+        _backgroundOpacity = double.IsFinite(_settings.BackgroundOpacity)
+            ? Math.Clamp(_settings.BackgroundOpacity, 0.05, 1.0)
+            : 0.30;
 
         SelectDokiThemeCommand = new RelayCommand<DokiTheme?>(theme => SelectedDokiTheme = theme);
         ClearDokiThemeCommand = new RelayCommand(() => SelectedDokiTheme = null);
@@ -193,6 +218,9 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(CustomBackgroundPath));
         OnPropertyChanged(nameof(HasCustomBackground));
         OnPropertyChanged(nameof(CustomBackgroundName));
+        OnPropertyChanged(nameof(BackgroundOpacity));
+        OnPropertyChanged(nameof(BackgroundOpacityPercent));
+        OnPropertyChanged(nameof(BackgroundOpacityText));
         _ = RefreshBackgroundImageAsync();
     }
 
@@ -332,14 +360,12 @@ public partial class MainWindowViewModel
             return;
         }
 
-        var isSticker = !DokiThemeService.IsValidLocalImage(_customBackgroundPath);
         var decoded = await Task.Run(() =>
         {
             try
             {
                 using var stream = File.OpenRead(sourcePath);
-                // keep stickers at their crisp native resolution instead of upscaling to 1280px
-                return isSticker ? new Bitmap(stream) : Bitmap.DecodeToWidth(stream, 1280);
+                return Bitmap.DecodeToWidth(stream, 1280);
             }
             catch (Exception)
             {
@@ -366,7 +392,6 @@ public partial class MainWindowViewModel
         }
 
         WindowBackgroundImage = next;
-        OnPropertyChanged(nameof(IsDokiStickerActive));
         previous?.Dispose();
     }
 }

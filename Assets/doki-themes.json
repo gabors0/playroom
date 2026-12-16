@@ -13,7 +13,7 @@
     "foregroundColor": "#D7D7D7",
     "infoForeground": "#AD9E6E",
     "stickerPath": "stickers/vscode/azurLane/essex/dark/essex_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/essex_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/essex_dark.png"
   },
   {
     "id": "6106e529-efef-444d-9db0-a9b0b444cf1b",
@@ -29,7 +29,7 @@
     "foregroundColor": "#C9C9C9",
     "infoForeground": "#79B7C1",
     "stickerPath": "stickers/vscode/blendS/maika/dark/maika_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/maika_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/maika_dark.png"
   },
   {
     "id": "0527c6fc-316a-4f80-9459-d92ced0e6492",
@@ -45,7 +45,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#7CAB9C",
     "stickerPath": "stickers/vscode/bunnySenpai/mai/dark/mai_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/mai_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/mai_dark.png"
   },
   {
     "id": "98878c8e-9f91-4e25-930d-dd7d280d9e35",
@@ -61,7 +61,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#6564AC",
     "stickerPath": "stickers/vscode/bunnySenpai/mai/light/mai_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/mai_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/mai_light.png"
   },
   {
     "id": "4fb20370-1b89-4a0d-9f8f-84542ec147b2",
@@ -77,7 +77,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#608BCD",
     "stickerPath": "stickers/vscode/charlotte/nao/light/nao_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/nao_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/nao_light.png"
   },
   {
     "id": "5412c41d-f76b-4488-85a7-1ae1a63bbfcc",
@@ -93,7 +93,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#BD7E99",
     "stickerPath": "stickers/vscode/chuunibyou/rikka/dark/rikka_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rikka_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/rikka_dark.png"
   },
   {
     "id": "3462121b-b101-406f-8b31-ce04d09b2ef6",
@@ -109,7 +109,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#358969",
     "stickerPath": "stickers/vscode/codeGeass/cc/light/cc_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/cc_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/cc_light.png"
   },
   {
     "id": "5903b523-ea0a-4724-85d4-f0d0652c3010",
@@ -125,7 +125,7 @@
     "foregroundColor": "#EFEFEF",
     "infoForeground": "#B19E78",
     "stickerPath": "stickers/vscode/monsterGirls/miia/dark/miia_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/miia_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/miia_dark.png"
   },
   {
     "id": "420b0ed5-803c-4127-97e3-dae6aa1a5972",
@@ -141,7 +141,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#AB8D9F",
     "stickerPath": "stickers/vscode/danganronpa/ibuki/dark/ibuki_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ibuki_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/ibuki_dark.png"
   },
   {
     "id": "697e8564-0975-4907-a34c-51f65177ebf3",
@@ -157,7 +157,7 @@
     "foregroundColor": "#272426",
     "infoForeground": "#5CA4D4",
     "stickerPath": "stickers/vscode/danganronpa/ibuki/light/ibuki_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ibuki_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/ibuki_light.png"
   },
   {
     "id": "ceb8c11f-f736-420b-962b-fc0db26b3708",
@@ -173,7 +173,7 @@
     "foregroundColor": "#B0B0B0",
     "infoForeground": "#8AD0BF",
     "stickerPath": "stickers/vscode/franxx/hiro/dark/hiro_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/hiro_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/hiro_dark.png"
   },
   {
     "id": "1f9697bd-aec1-49ff-bdb4-c37ef8ace62b",
@@ -189,7 +189,7 @@
     "foregroundColor": "#B8B8B8",
     "infoForeground": "#5D89C2",
     "stickerPath": "stickers/vscode/franxx/hiroXZeroTwo/dark/hiro_x_zero_two.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/hiro_x_zero_two.png"
+    "wallpaperPath": "backgrounds/wallpapers/hiro_x_zero_two.png"
   },
   {
     "id": "13adffd9-acbe-47af-8101-fa71269a4c5c",
@@ -205,7 +205,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#5C9077",
     "stickerPath": "stickers/vscode/franxx/zeroTwo/obsidian/zero_two_obsidian.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/zero_two_obsidian.png"
+    "wallpaperPath": "backgrounds/wallpapers/zero_two_obsidian.png"
   },
   {
     "id": "8c99ec4b-fda0-4ab7-95ad-a6bf80c3924b",
@@ -221,7 +221,7 @@
     "foregroundColor": "#EFEFEF",
     "infoForeground": "#B19E78",
     "stickerPath": "stickers/vscode/franxx/zeroTwo/rose/zero_two_rose.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/zero_two_rose.png"
+    "wallpaperPath": "backgrounds/wallpapers/zero_two_rose.png"
   },
   {
     "id": "4fd5cb34-d36e-4a3c-8639-052b19b26ba1",
@@ -237,7 +237,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#5282A2",
     "stickerPath": "stickers/vscode/franxx/zeroTwo/lily/zero_two_lily.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/zero_two_lily.png"
+    "wallpaperPath": "backgrounds/wallpapers/zero_two_lily.png"
   },
   {
     "id": "2eedcc31-b5fa-4b30-b045-6a539e915581",
@@ -253,7 +253,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#42A373",
     "stickerPath": "stickers/vscode/franxx/zeroTwo/sakura/zero_two_sakura.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/zero_two_sakura.png"
+    "wallpaperPath": "backgrounds/wallpapers/zero_two_sakura.png"
   },
   {
     "id": "ca45f54a-57cb-4d8c-82a6-d4b31c850bd6",
@@ -269,7 +269,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#7E5B37",
     "stickerPath": "stickers/vscode/dontToyWithMeMiss/nagatoro/dark/nagatoro_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/nagatoro_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/nagatoro_dark.png"
   },
   {
     "id": "dc8e4142-c371-4107-a3c3-99dceefadac2",
@@ -285,7 +285,7 @@
     "foregroundColor": "#F3EDFF",
     "infoForeground": "#EAE99A",
     "stickerPath": "stickers/vscode/eromanga/sagiri/dark/sagiri_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/sagiri_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/sagiri_dark.png"
   },
   {
     "id": "8e8773ee-4bbb-4812-b311-005f04f6bb20",
@@ -301,7 +301,7 @@
     "foregroundColor": "#B5A3B0",
     "infoForeground": "#8C72A9",
     "stickerPath": "stickers/vscode/eva/misato/dark/misato_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/misato_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/misato_dark.png"
   },
   {
     "id": "c262185d-9682-413b-9143-85a2dda76b2f",
@@ -317,7 +317,7 @@
     "foregroundColor": "#D2D2D2",
     "infoForeground": "#7DA1C2",
     "stickerPath": "stickers/vscode/eva/rei/dark/rei_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rei_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/rei_dark.png"
   },
   {
     "id": "930c70c8-474e-4e2d-a223-d1e2b9da4fb1",
@@ -333,7 +333,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#957A4D",
     "stickerPath": "stickers/vscode/fate/astolfo/dark/astolfo_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/astolfo_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/astolfo_dark.png"
   },
   {
     "id": "62a4f26f-34b2-46f8-a10c-798e48c1ce9d",
@@ -349,7 +349,7 @@
     "foregroundColor": "#C2C2C2",
     "infoForeground": "#866E45",
     "stickerPath": "stickers/vscode/fate/ishtar/dark/ishtar_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ishtar_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/ishtar_dark.png"
   },
   {
     "id": "325c5d4d-5614-4c58-b296-18924f2f6928",
@@ -365,7 +365,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#5078A5",
     "stickerPath": "stickers/vscode/fate/ishtar/light/ishtar_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ishtar_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/ishtar_light.png"
   },
   {
     "id": "3546f7be-b84f-4b8e-8cad-effa3f4603af",
@@ -381,7 +381,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#86A4AB",
     "stickerPath": "stickers/vscode/fate/rin/dark/rin_dark_v2.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rin_dark_v2.png"
+    "wallpaperPath": "backgrounds/wallpapers/rin_dark_v2.png"
   },
   {
     "id": "5ec63d95-1e7d-4649-b3d0-0078af8f8740",
@@ -397,7 +397,7 @@
     "foregroundColor": "#C8C8C8",
     "infoForeground": "#AB5555",
     "stickerPath": "stickers/vscode/futureDiary/yuno/dark/yuno_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/yuno_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/yuno_dark.png"
   },
   {
     "id": "355d711c-2fa6-4df2-9504-dd44d8f5e350",
@@ -413,7 +413,7 @@
     "foregroundColor": "#C3C3C3",
     "infoForeground": "#843030",
     "stickerPath": "stickers/vscode/gate/rory/dark/rory_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rory_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/rory_dark.png"
   },
   {
     "id": "926c4bf5-eafb-463e-815a-b6a101fc1f4a",
@@ -429,7 +429,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#894935",
     "stickerPath": "stickers/vscode/guiltyCrown/inori/light/inori_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/inori_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/inori_light.png"
   },
   {
     "id": "44ed0d2d-cce8-4707-a0cf-5150e1b31c16",
@@ -445,7 +445,7 @@
     "foregroundColor": "#B0B0B0",
     "infoForeground": "#BA804B",
     "stickerPath": "stickers/vscode/haikyu/shoyo/dark/shoyo_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/shoyo_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/shoyo_dark.png"
   },
   {
     "id": "7bafa167-148d-472a-8a9b-6f4129ef2e1f",
@@ -461,7 +461,7 @@
     "foregroundColor": "#073642",
     "infoForeground": "#B87157",
     "stickerPath": "stickers/vscode/senkoSan/senko/light/senko_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/senko_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/senko_light.png"
   },
   {
     "id": "c5e92ad9-2fa0-491e-b92a-48ab92d13597",
@@ -477,7 +477,7 @@
     "foregroundColor": "#FAFAFA",
     "infoForeground": "#CDACAC",
     "stickerPath": "stickers/vscode/highSchoolDxD/rias/dark/rias_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rias_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/rias_dark.png"
   },
   {
     "id": "ea9a13f6-fa7f-46a4-ba6e-6cefe1f55160",
@@ -493,7 +493,7 @@
     "foregroundColor": "#D8D8D8",
     "infoForeground": "#6E2727",
     "stickerPath": "stickers/vscode/highSchoolDxD/rias/onyx/rias_onyx.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rias_onyx.png"
+    "wallpaperPath": "backgrounds/wallpapers/rias_onyx.png"
   },
   {
     "id": "a1da4f2f-e736-40e7-86d9-9167a247da93",
@@ -509,7 +509,7 @@
     "foregroundColor": "#DBDBDB",
     "infoForeground": "#7E2A2A",
     "stickerPath": "stickers/vscode/kakegurui/yumeko/dark/yumeko_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/yumeko_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/yumeko_dark.png"
   },
   {
     "id": "19b65ec8-133c-4655-a77b-13623d8e97d3",
@@ -525,7 +525,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#6E707A",
     "stickerPath": "stickers/vscode/killLaKill/ryuko/ryuko.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ryuko.png"
+    "wallpaperPath": "backgrounds/wallpapers/ryuko.png"
   },
   {
     "id": "3fbd90c3-859d-4618-8e31-90461ac7a556",
@@ -541,7 +541,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#1F79A1",
     "stickerPath": "stickers/vscode/killLaKill/ryuko/light/ryuko_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ryuko_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/ryuko_light.png"
   },
   {
     "id": "12a54623-1f0b-4769-9917-d5267092a605",
@@ -557,7 +557,7 @@
     "foregroundColor": "#D3D3D3",
     "infoForeground": "#AF543F",
     "stickerPath": "stickers/vscode/killLaKill/satsuki/dark/satsuki_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/satsuki_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/satsuki_dark.png"
   },
   {
     "id": "3a78b13e-dbf2-410f-bb20-12b57bff7735",
@@ -573,7 +573,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#1F45A1",
     "stickerPath": "stickers/vscode/killLaKill/satsuki/light/satsuki_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/satsuki_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/satsuki_light.png"
   },
   {
     "id": "15e51483-1ccd-46b7-90cf-885cccaaaf2c",
@@ -589,7 +589,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#7B8BAB",
     "stickerPath": "stickers/vscode/konoSuba/aqua/dark/aqua_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/aqua_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/aqua_dark.png"
   },
   {
     "id": "774ec7ad-d6a0-4d9c-b195-2f54d72ab664",
@@ -605,7 +605,7 @@
     "foregroundColor": "#C3C3C3",
     "infoForeground": "#7C7262",
     "stickerPath": "stickers/vscode/konoSuba/darkness/dark/darkness_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/darkness_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/darkness_dark.png"
   },
   {
     "id": "8474d98d-7bb1-462c-82b1-dd7c512142a6",
@@ -621,7 +621,7 @@
     "foregroundColor": "#000000",
     "infoForeground": "#AAAAAA",
     "stickerPath": "stickers/vscode/konoSuba/darkness/light/darkness_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/darkness_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/darkness_light.png"
   },
   {
     "id": "63fe4617-4cac-47a5-9b93-6794514c35ad",
@@ -637,7 +637,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#75595D",
     "stickerPath": "stickers/vscode/konoSuba/megumin.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/megumin.png"
+    "wallpaperPath": "backgrounds/wallpapers/megumin.png"
   },
   {
     "id": "dce48196-ff46-470c-b5f9-d1e23f4a79d3",
@@ -653,7 +653,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#3B753D",
     "stickerPath": "stickers/vscode/literature/monika/dark/just_monika_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/just_monika_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/just_monika_dark.png"
   },
   {
     "id": "9a310731-ab2d-40f5-b502-fa5419f799a2",
@@ -669,7 +669,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#3B753D",
     "stickerPath": "stickers/vscode/literature/monika/light/just_monika.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/just_monika.png"
+    "wallpaperPath": "backgrounds/wallpapers/just_monika.png"
   },
   {
     "id": "a7e0aa28-739a-4671-80ae-3980997e6b71",
@@ -685,7 +685,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#B74170",
     "stickerPath": "stickers/vscode/literature/natsuki/dark/natsuki_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/natsuki_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/natsuki_dark.png"
   },
   {
     "id": "91415015-8fe3-48eb-9951-70a5cd6cbb7f",
@@ -701,7 +701,7 @@
     "foregroundColor": "#000000",
     "infoForeground": "#DD87A1",
     "stickerPath": "stickers/vscode/literature/natsuki/light/natsuki.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/natsuki.png"
+    "wallpaperPath": "backgrounds/wallpapers/natsuki.png"
   },
   {
     "id": "b0340303-0a5a-4a20-9b9c-fc8ce9880078",
@@ -717,7 +717,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#3A9FB1",
     "stickerPath": "stickers/vscode/literature/sayori/dark/sayori_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/sayori_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/sayori_dark.png"
   },
   {
     "id": "cb8ef4b7-0844-4a04-b08b-754086598de4",
@@ -733,7 +733,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#64A6AC",
     "stickerPath": "stickers/vscode/literature/sayori/light/sayori.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/sayori.png"
+    "wallpaperPath": "backgrounds/wallpapers/sayori.png"
   },
   {
     "id": "a14733d6-8e15-4e75-b6b8-509f323e5b3b",
@@ -749,7 +749,7 @@
     "foregroundColor": "#DADADA",
     "infoForeground": "#9D52AB",
     "stickerPath": "stickers/vscode/literature/yuri/dark/yuri_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/yuri_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/yuri_dark.png"
   },
   {
     "id": "cecf3f92-76d4-4f14-9a9c-3d558b6b3b68",
@@ -765,7 +765,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#8864AC",
     "stickerPath": "stickers/vscode/literature/yuri/light/yuri.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/yuri.png"
+    "wallpaperPath": "backgrounds/wallpapers/yuri.png"
   },
   {
     "id": "2d1112ac-04ab-4f78-82c4-22e5e2c1754b",
@@ -781,7 +781,7 @@
     "foregroundColor": "#D0D0D0",
     "infoForeground": "#6878C2",
     "stickerPath": "stickers/vscode/loveLive/umi/dark/umi_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/umi_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/umi_dark.png"
   },
   {
     "id": "be058474-b967-4afb-b6d9-bda1948b33ec",
@@ -797,7 +797,7 @@
     "foregroundColor": "#F3EDFF",
     "infoForeground": "#ADDFA9",
     "stickerPath": "stickers/vscode/luckyStar/konata/dark/konata_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/konata_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/konata_dark.png"
   },
   {
     "id": "b93ab4ea-ff96-4459-8fa2-0caae5bc7116",
@@ -813,7 +813,7 @@
     "foregroundColor": "#D0D0D0",
     "infoForeground": "#9D79C2",
     "stickerPath": "stickers/vscode/dragonMaid/kanna/dark/kanna_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/kanna_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/kanna_dark.png"
   },
   {
     "id": "2d049451-6e89-4325-af38-6ce889991e5b",
@@ -829,7 +829,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#763530",
     "stickerPath": "stickers/vscode/dragonMaid/tohru/light/tohru_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/tohru_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/tohru_light.png"
   },
   {
     "id": "dfd05a73-c189-4622-87c7-573fbb3a46b9",
@@ -845,7 +845,7 @@
     "foregroundColor": "#C3C3C3",
     "infoForeground": "#988CCB",
     "stickerPath": "stickers/vscode/monogatari/hanekawa/dark/hanekawa_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/hanekawa_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/hanekawa_dark.png"
   },
   {
     "id": "83e94920-9ae2-4838-9b85-4c3fa22b67b8",
@@ -861,7 +861,7 @@
     "foregroundColor": "#BFBFBF",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/nekoPara/azuki/dark/azuki_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/azuki_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/azuki_dark.png"
   },
   {
     "id": "93035c21-9eb7-4b0e-92d0-35d66d16c8e0",
@@ -877,7 +877,7 @@
     "foregroundColor": "#D3D3D3",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/nekoPara/chocola/dark/chocola_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/chocola_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/chocola_dark.png"
   },
   {
     "id": "6428e1ff-202c-4a43-afb3-9999ebe3b2ca",
@@ -893,7 +893,7 @@
     "foregroundColor": "#D3D3D3",
     "infoForeground": "#56B36F",
     "stickerPath": "stickers/vscode/nekoPara/chocola/xmas/chocola_xmas.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/chocola_xmas.png"
+    "wallpaperPath": "backgrounds/wallpapers/chocola_xmas.png"
   },
   {
     "id": "84dc0d3c-1c83-4dde-87b9-e1ea27cd34b0",
@@ -909,7 +909,7 @@
     "foregroundColor": "#F3EDFF",
     "infoForeground": "#DFE19F",
     "stickerPath": "stickers/vscode/nekoPara/cinnamon/dark/cinnamon_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/cinnamon_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/cinnamon_dark.png"
   },
   {
     "id": "432fdab1-b8fa-412e-8cca-1844f18a1a43",
@@ -925,7 +925,7 @@
     "foregroundColor": "#D3D3D3",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/nekoPara/coconut/dark/coconut_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/coconut_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/coconut_dark.png"
   },
   {
     "id": "13407818-da66-432b-94e3-fd2192e98118",
@@ -941,7 +941,7 @@
     "foregroundColor": "#CCCCCC",
     "infoForeground": "#BFB38C",
     "stickerPath": "stickers/vscode/nekoPara/maple/dark/maple_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/maple_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/maple_dark.png"
   },
   {
     "id": "ea7a8b00-2d86-4e06-81a2-5c14a46264d5",
@@ -957,7 +957,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#763530",
     "stickerPath": "stickers/vscode/nekoPara/maple/light/maple_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/maple_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/maple_light.png"
   },
   {
     "id": "67278007-b7f8-46d4-88b7-e40cac3576a7",
@@ -973,7 +973,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#584484",
     "stickerPath": "stickers/vscode/nekoPara/shigure/light/shigure_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/shigure_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/shigure_light.png"
   },
   {
     "id": "31d5574d-f56b-408f-81dc-9d44feeb62c2",
@@ -989,7 +989,7 @@
     "foregroundColor": "#CDCDCD",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/nekoPara/vanilla/dark/vanilla_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/vanilla_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/vanilla_dark.png"
   },
   {
     "id": "22d0250f-a33b-409a-9cef-22f5eb69fc3d",
@@ -1005,7 +1005,7 @@
     "foregroundColor": "#DBDBDB",
     "infoForeground": "#AD9E6E",
     "stickerPath": "stickers/vscode/onePunch/genos/dark/genos_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/genos_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/genos_dark.png"
   },
   {
     "id": "06143cbe-2d51-4423-9a93-73a02c828119",
@@ -1021,7 +1021,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#456186",
     "stickerPath": "stickers/vscode/oreGairu/yukino/dark/yukino_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/yukino_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/yukino_dark.png"
   },
   {
     "id": "2f2dff01-7e0e-4ebc-ab1e-34be2486c66f",
@@ -1037,7 +1037,7 @@
     "foregroundColor": "#CBCBCB",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/oreimo/kirino/dark/kirino_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/kirino_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/kirino_dark.png"
   },
   {
     "id": "a8c6675e-7bdb-41f0-af80-4e9ebbf617d2",
@@ -1053,7 +1053,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#9160CD",
     "stickerPath": "stickers/vscode/quintuplets/ichika/light/ichika_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ichika_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/ichika_light.png"
   },
   {
     "id": "dd37f2e1-24bd-4cb2-b350-e2d1f4a0a50f",
@@ -1069,7 +1069,7 @@
     "foregroundColor": "#101010",
     "infoForeground": "#B1483D",
     "stickerPath": "stickers/vscode/quintuplets/itsuki/light/itsuki_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/itsuki_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/itsuki_light.png"
   },
   {
     "id": "d96c6599-ebf8-4359-ae26-19f79b69e919",
@@ -1085,7 +1085,7 @@
     "foregroundColor": "#F3EDFF",
     "infoForeground": "#ADDFA9",
     "stickerPath": "stickers/vscode/quintuplets/miku/dark/nakano_miku_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/nakano_miku_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/nakano_miku_dark.png"
   },
   {
     "id": "5e6a266f-c6d5-4891-a065-a2c2b857016a",
@@ -1101,7 +1101,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#AB8D9F",
     "stickerPath": "stickers/vscode/quintuplets/nino/dark/nino_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/nino_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/nino_dark.png"
   },
   {
     "id": "3b11c8f4-d030-4a7e-a46f-b22d3e430a1d",
@@ -1117,7 +1117,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#C08865",
     "stickerPath": "stickers/vscode/quintuplets/yotsuba/dark/yotsuba_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/yotsuba_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/yotsuba_dark.png"
   },
   {
     "id": "35422aa4-1396-4e76-8ec6-c5560884df22",
@@ -1133,7 +1133,7 @@
     "foregroundColor": "#000000",
     "infoForeground": "#DD87A1",
     "stickerPath": "stickers/vscode/reZero/beatrice/beatrice.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/beatrice.png"
+    "wallpaperPath": "backgrounds/wallpapers/beatrice.png"
   },
   {
     "id": "b4d08c16-a891-4186-884d-e469cba72e99",
@@ -1149,7 +1149,7 @@
     "foregroundColor": "#A8A8A8",
     "infoForeground": "#75AAAB",
     "stickerPath": "stickers/vscode/reZero/echidna/dark/echidna_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/echidna_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/echidna_dark.png"
   },
   {
     "id": "696de7c1-3a8e-4445-83ee-3eb7e9dca47f",
@@ -1165,7 +1165,7 @@
     "foregroundColor": "#DADADA",
     "infoForeground": "#A775AB",
     "stickerPath": "stickers/vscode/reZero/emilia/dark/emilia_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/emilia_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/emilia_dark.png"
   },
   {
     "id": "e828aaae-aa8c-4084-8993-d64697146930",
@@ -1181,7 +1181,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#8864AC",
     "stickerPath": "stickers/vscode/reZero/emilia/light/emilia_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/emilia_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/emilia_light.png"
   },
   {
     "id": "ecb74f1c-8c84-40c4-916f-601039ba2af0",
@@ -1197,7 +1197,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#AB7B9D",
     "stickerPath": "stickers/vscode/reZero/ram/ram.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/ram.png"
+    "wallpaperPath": "backgrounds/wallpapers/ram.png"
   },
   {
     "id": "f770dcfc-f41e-4b49-aa17-66e9ffc208fd",
@@ -1213,7 +1213,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#7B8BAB",
     "stickerPath": "stickers/vscode/reZero/rem/rem.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rem.png"
+    "wallpaperPath": "backgrounds/wallpapers/rem.png"
   },
   {
     "id": "fb25d871-4a7c-49f5-9426-1f7eb00c2699",
@@ -1229,7 +1229,7 @@
     "foregroundColor": "#DBDBDB",
     "infoForeground": "#6E89AD",
     "stickerPath": "stickers/vscode/shokugeki/soma/dark/soma_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/soma_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/soma_dark.png"
   },
   {
     "id": "d39df813-8701-463b-a964-b8cb7714d1cc",
@@ -1245,7 +1245,7 @@
     "foregroundColor": "#C3C3C3",
     "infoForeground": "#843030",
     "stickerPath": "stickers/vscode/steinsGate/kurisu/dark/kurisu_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/kurisu_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/kurisu_dark.png"
   },
   {
     "id": "bac375a4-abb3-44d5-9bef-8039eb83fec0",
@@ -1261,7 +1261,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#7A3F41",
     "stickerPath": "stickers/vscode/swordArtOnline/asuna/dark/asuna_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/asuna_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/asuna_dark.png"
   },
   {
     "id": "546e8fb8-6082-4ef5-a5e3-44790686f02f",
@@ -1277,7 +1277,7 @@
     "foregroundColor": "#252427",
     "infoForeground": "#A25252",
     "stickerPath": "stickers/vscode/swordArtOnline/asuna/light/asuna_light.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/asuna_light.png"
+    "wallpaperPath": "backgrounds/wallpapers/asuna_light.png"
   },
   {
     "id": "5ca2846d-31a9-40b3-8908-965dad3c127d",
@@ -1293,7 +1293,7 @@
     "foregroundColor": "#D3D3D3",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/slime/rimuru/dark/rimuru_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/rimuru_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/rimuru_dark.png"
   },
   {
     "id": "91d0931d-3e1d-4101-b923-278ce264f0f5",
@@ -1309,7 +1309,7 @@
     "foregroundColor": "#CBCBCB",
     "infoForeground": "#AD9E6E",
     "stickerPath": "stickers/vscode/jahySama/jahy/dark/jahy_dark_smol.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/jahy_dark_smol.png"
+    "wallpaperPath": "backgrounds/wallpapers/jahy_dark_smol.png"
   },
   {
     "id": "df23dabc-61eb-4559-a504-992786964602",
@@ -1325,7 +1325,7 @@
     "foregroundColor": "#CCCCCC",
     "infoForeground": "#BFB38C",
     "stickerPath": "stickers/vscode/shieldHero/raphtalia/dark/raphtalia_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/raphtalia_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/raphtalia_dark.png"
   },
   {
     "id": "01e61500-862c-41cd-b653-48d2ef7b1882",
@@ -1341,7 +1341,7 @@
     "foregroundColor": "#DBDBDB",
     "infoForeground": "#70BFBC",
     "stickerPath": "stickers/vscode/railgun/mikoto/dark/mikoto_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/mikoto_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/mikoto_dark.png"
   },
   {
     "id": "5de1c901-2a12-411f-b75b-64e43aaf2c9d",
@@ -1357,7 +1357,7 @@
     "foregroundColor": "#B0B0B0",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/typeMoon/gray/dark/gray_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/gray_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/gray_dark.png"
   },
   {
     "id": "bc12b380-1f2a-4a9d-89d8-388a07f1e15f",
@@ -1373,7 +1373,7 @@
     "foregroundColor": "#BBBBBB",
     "infoForeground": "#73999B",
     "stickerPath": "stickers/vscode/miscellaneous/miku/miku.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/miku.png"
+    "wallpaperPath": "backgrounds/wallpapers/miku.png"
   },
   {
     "id": "d587f5ab-9334-4b7b-a99e-58461719d87b",
@@ -1389,7 +1389,7 @@
     "foregroundColor": "#B0B0B0",
     "infoForeground": "#7EA5C1",
     "stickerPath": "stickers/vscode/yuruCamp/nadeshiko/dark/nadeshiko_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/nadeshiko_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/nadeshiko_dark.png"
   },
   {
     "id": "5fb9c0a4-e613-457c-97a5-6204f9076cef",
@@ -1405,6 +1405,6 @@
     "foregroundColor": "#B0B0B0",
     "infoForeground": "#B0A17F",
     "stickerPath": "stickers/vscode/yuruCamp/rin/dark/shima_rin_dark.png",
-    "wallpaperPath": "backgrounds/wallpapers/transparent/shima_rin_dark.png"
+    "wallpaperPath": "backgrounds/wallpapers/shima_rin_dark.png"
   }
 ]

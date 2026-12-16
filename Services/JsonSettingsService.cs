@@ -62,7 +62,10 @@ public sealed class JsonSettingsService
                 DokiThemeId = dokiThemeId is { Length: > 0 and <= 64 } && !dokiThemeId.Any(char.IsControl)
                     ? dokiThemeId : "",
                 CustomBackgroundPath = customBackgroundPath is { Length: > 0 and <= 1024 } && !customBackgroundPath.Any(char.IsControl)
-                    ? customBackgroundPath : ""
+                    ? customBackgroundPath : "",
+                BackgroundOpacity = double.IsFinite(stored.BackgroundOpacity) && stored.BackgroundOpacity > 0
+                    ? Math.Clamp(stored.BackgroundOpacity, 0.05, 1.0)
+                    : 0.30
             };
         }
         catch (IOException)

@@ -15,7 +15,8 @@ public sealed record AppSettings(
     string CustomAccent = "#0064FA",
     string DokiThemeId = "",
     bool ShowDokiArtwork = false,
-    string CustomBackgroundPath = "");
+    string CustomBackgroundPath = "",
+    double BackgroundOpacity = 0.30);
 
 /// <summary>
 /// Selects the base color scheme applied to the desktop window.

@@ -94,7 +94,8 @@ public partial class MainWindow : Window
             or nameof(MainWindowViewModel.AccentMode)
             or nameof(MainWindowViewModel.CustomAccent)
             or nameof(MainWindowViewModel.SelectedDokiTheme)
-            or nameof(MainWindowViewModel.HasWindowBackgroundImage))
+            or nameof(MainWindowViewModel.HasWindowBackgroundImage)
+            or nameof(MainWindowViewModel.BackgroundOpacity))
         {
             ApplyPalette();
         }

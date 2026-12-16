@@ -40,11 +40,13 @@ internal static class SettingsChecks
 
         // Black (AMOLED) theme, custom accent, and Doki / background image persistence
         settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48",
-            DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "bad\npath"));
+            DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "bad\npath",
+            BackgroundOpacity: 0.45));
         var loadedAmoled = settings.Load();
         Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48",
-                DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "" },
-            "AMOLED black theme, custom accent, and Doki fields normalize and persist");
+                DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "",
+                BackgroundOpacity: 0.45 },
+            "AMOLED black theme, custom accent, opacity, and Doki fields normalize and persist");
 
         // PNG magic-byte verification
         Check(DokiThemeService.IsPngBytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00]) &&

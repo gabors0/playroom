@@ -29,7 +29,7 @@ internal readonly record struct ThemePaletteInput(
     Color PresetGlow = default,
     bool HasBackgroundImage = false,
     DokiPaletteColors? DokiPalette = null,
-    bool IsSticker = false);
+    double BackgroundOpacity = 0.30);
 
 /// <summary>Applies runtime Semi.Avalonia accent, AMOLED black, Doki palette and Playroom surface resources.</summary>
 internal static class ThemeResourceApplier
@@ -238,9 +238,7 @@ internal static class ThemeResourceApplier
             SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, 0xDC));
             SetBrush("PlayroomCardBackground", WithAlpha(cardBaseColor, 0xE6));
             SetBrush("PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
-            ManagedResources["PlayroomBgArtOpacity"] = input.IsSticker
-                ? 0.85
-                : input.IsBlack ? 0.38 : (input.DokiPalette?.IsDark ?? input.IsDark) ? 0.36 : 0.30;
+            ManagedResources["PlayroomBgArtOpacity"] = Math.Clamp(input.BackgroundOpacity, 0.05, 1.0);
         }
         else
         {

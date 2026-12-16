@@ -4,7 +4,7 @@
 
 Build a **single cross-platform desktop app** where private groups of users can listen to music (and later watch videos) together in sync.
 
-The MVP focuses on local audio files and private rooms, while designing the playback, transfer, and sync architecture so it naturally extends to **video**, **direct media URLs**, and **`yt-dlp`-resolved links** without a rewrite.
+The MVP focuses on local audio files and private rooms, while designing the playback, transfer, and sync architecture so it naturally extends to **video**, **direct media URLs**, **Jellyfin links**, and **`yt-dlp`-resolved links** without a rewrite.
 
 The app should support:
 
@@ -51,7 +51,7 @@ The host should **not** do live real-time audio/video re-encoding (like an inter
 
 Instead, use a **unified timestamp-sync + progressive streaming model**:
 
-1. Every queue item is backed by a `MediaSource` (MVP: shared local file; later: direct HTTP URL or `yt-dlp`-resolved stream URL).
+1. Every queue item is backed by a `MediaSource` (MVP: shared local file; later: direct HTTP URL, Jellyfin item, or `yt-dlp`-resolved stream URL).
 2. For **shared local files**, clients request random-access byte chunks on demand and expose them to the local media player (`LibVLCSharp`) via a tiny **localhost HTTP Range proxy** (`HTTP 206 Partial Content`), caching chunks to disk as they arrive and prefetching ahead of the playhead.
 3. Playback starts as soon as a small initial buffer is ready—avoiding long wait times for large audio files or future video files—while still playing original, untouched media locally.
 4. For **direct URLs and `yt-dlp` links** (post-MVP), each client streams directly from the remote URL in `LibVLCSharp` without routing media bytes through the host.
@@ -439,6 +439,12 @@ Friends can install and use the app without development tools.
 Because playback uses `LibVLCSharp` + `MediaSource` + timestamp sync, these additions plug in without rewriting the core:
 
 * **Direct media URLs:** Paste a direct link to an audio or video file; every client streams it directly in `LibVLCSharp` and follows host sync commands.
+* **Jellyfin link integration (hybrid):** Paste a Jellyfin web link (track, album, or playlist) without building a full library browser.
+  * **Server profile:** Users can save a Jellyfin server profile in Settings (server URL + user login token or API key), keyed by Jellyfin's stable `serverId`.
+  * **Link resolution & sync:** The uploader's client parses the item `id` from the pasted Jellyfin URL, fetches track metadata (title, artist, album, duration, size, container) from the Jellyfin API, and queues direct static streams (`static=true`, no transcoding) so every client plays the exact same untouched audio file.
+  * **Hybrid delivery (no credential sharing):** The room shares only `{ serverId, itemId }` and metadata—tokens never leave a user's machine.
+    * Listeners with a saved Jellyfin profile matching `serverId` stream directly from Jellyfin using their own credentials (even when reaching the same server through different base URLs, e.g., LAN IP vs. public domain).
+    * Listeners without a matching Jellyfin profile automatically fall back to progressive chunked streaming from the uploader through the existing `RoomMedia` / `MediaPeer` / `ChunkCache` pipeline, so only one Jellyfin account is needed and private/LAN-only Jellyfin servers still work.
 * **`yt-dlp` integration:** Resolve supported video/audio links (optionally per-client so each user fetches directly from the origin rather than proxying through the host), then sync playback identically.
 * **Video playback UI:** Add an Avalonia `VideoView` surface for `LibVLCSharp` (plus subtitle/audio track selection) using the exact same chunked HTTP Range proxy for local videos.
 * **P2P chunk sharing:** Let connected peers serve cached chunks to each other (BitTorrent-style swarming) to take upload pressure off the host—especially helpful for higher-bitrate videos.

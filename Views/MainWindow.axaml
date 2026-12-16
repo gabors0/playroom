@@ -101,7 +101,7 @@
                                     <StackPanel Orientation="Horizontal"
                                                 Spacing="6"
                                                 IsVisible="{Binding !IsImporting}">
-                                        <ComboBox Width="84"
+                                        <ComboBox MinWidth="92"
                                                   ItemsSource="{Binding VideoQualities}"
                                                   SelectedItem="{Binding VideoQuality, Mode=TwoWay}" />
                                         <Button Content="Apply"
@@ -224,7 +224,7 @@
                                     </TextBox.KeyBindings>
                                 </TextBox>
                                 <ComboBox Grid.Column="1"
-                                          Width="78"
+                                          MinWidth="84"
                                           MinHeight="28"
                                           FontSize="12"
                                           ItemsSource="{Binding VideoQualities}"
@@ -629,7 +629,7 @@
                         BorderBrush="{DynamicResource SemiColorBorder}"
                         BorderThickness="1"
                         CornerRadius="6"
-                        Padding="12 8"
+                        Padding="12 10"
                         Background="{DynamicResource PlayroomCardBackground}">
                     <Grid ColumnDefinitions="Auto,*,Auto"
                           RowDefinitions="Auto,Auto,Auto,Auto"
@@ -639,7 +639,8 @@
                                Classes="muted"
                                IsVisible="{Binding CurrentRoom.HasJoinCode}"
                                VerticalAlignment="Center"
-                               Margin="0 0 0 4"
+                               MinHeight="28"
+                               VerticalContentAlignment="Center"
                                Padding="0" />
                         <SelectableTextBlock Grid.Row="0" Grid.Column="1"
                                              Text="{Binding CurrentRoom.JoinCodeText}"
@@ -647,14 +648,12 @@
                                              TextWrapping="Wrap" FontSize="12"
                                              FontFamily="monospace"
                                              FontWeight="SemiBold"
-                                             Margin="0 0 0 4"
                                              VerticalAlignment="Center" />
                         <Button Grid.Row="0" Grid.Column="2"
                                 Theme="{DynamicResource BorderlessButton}"
                                 Focusable="False"
                                 IsVisible="{Binding CurrentRoom.HasJoinCode}"
                                 Click="OnCopyJoinCodeClick"
-                                Margin="0 0 0 4"
                                 Padding="5"
                                 MinHeight="0"
                                 MinWidth="0"
@@ -675,20 +674,19 @@
                                Content="Address"
                                Classes="muted"
                                VerticalAlignment="Center"
-                               Margin="0 0 0 4"
+                               MinHeight="28"
+                               VerticalContentAlignment="Center"
                                Padding="0" />
                         <SelectableTextBlock Grid.Row="1" Grid.Column="1"
                                              Text="{Binding CurrentRoom.LanAddressText}"
                                              TextWrapping="Wrap" FontSize="12"
                                              FontFamily="monospace"
-                                             Margin="0 0 0 4"
                                              VerticalAlignment="Center" />
                         <Button Grid.Row="1" Grid.Column="2"
                                 Theme="{DynamicResource BorderlessButton}"
                                 Focusable="False"
                                 IsVisible="{Binding CurrentRoom.HasLanAddress}"
                                 Click="OnCopyLanAddressClick"
-                                Margin="0 0 0 4"
                                 Padding="5"
                                 MinHeight="0"
                                 MinWidth="0"
@@ -709,29 +707,39 @@
                                Content="Password"
                                Classes="muted"
                                VerticalAlignment="Center"
+                               MinHeight="28"
+                               VerticalContentAlignment="Center"
                                Padding="0" />
                         <TextBlock Grid.Row="2" Grid.Column="1"
                                    Grid.ColumnSpan="2"
                                    Text="{Binding CurrentRoom.PasswordText}"
                                    VerticalAlignment="Center" />
+                        <!-- online invite: explanation on the left, code and actions on the right -->
                         <StackPanel Grid.Row="3" Grid.ColumnSpan="3" IsVisible="{Binding CanOfferInternetCode}"
-                                    Spacing="5" Margin="0 4 0 0">
+                                    Spacing="10" Margin="0 8 0 0">
                             <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
-                            <Button Content="Create invite code" IsVisible="{Binding !IsSignaling}"
-                                    Command="{Binding StartSignalingCommand}" MinHeight="28" FontSize="12" />
-                            <Grid IsVisible="{Binding IsSignaling}" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
-                                <SelectableTextBlock Text="{Binding InternetCode}" FontFamily="monospace"
-                                                     FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" IsVisible="{Binding HasInternetCode}"
-                                        Content="{Binding CopyInternetCodeText}" Click="OnCopyInternetCodeClick"
-                                        MinHeight="26" Padding="6 2" FontSize="12" />
-                                <Button Grid.Column="2" Content="Stop" Command="{Binding StopSignalingCommand}"
-                                        MinHeight="26" Padding="6 2" FontSize="12" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding SignalingStatus}" IsVisible="{Binding IsSignaling}"
+                                               FontSize="12" TextWrapping="Wrap" />
+                                    <TextBlock Text="Direct connections share your IP address with invitees. Stopping the code keeps current listeners connected."
+                                               TextWrapping="Wrap" FontSize="12" Classes="muted" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Create invite code" IsVisible="{Binding !IsSignaling}"
+                                        Command="{Binding StartSignalingCommand}" VerticalAlignment="Center"
+                                        MinHeight="28" FontSize="12" />
+                                <StackPanel Grid.Column="1" IsVisible="{Binding IsSignaling}" Orientation="Horizontal"
+                                            Spacing="6" VerticalAlignment="Center">
+                                    <SelectableTextBlock Text="{Binding InternetCode}" FontFamily="monospace"
+                                                         IsVisible="{Binding HasInternetCode}" Margin="0 0 4 0"
+                                                         FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button IsVisible="{Binding HasInternetCode}"
+                                            Content="{Binding CopyInternetCodeText}" Click="OnCopyInternetCodeClick"
+                                            MinHeight="28" Padding="8 2" FontSize="12" />
+                                    <Button Content="Stop" Command="{Binding StopSignalingCommand}"
+                                            MinHeight="28" Padding="8 2" FontSize="12" />
+                                </StackPanel>
                             </Grid>
-                            <TextBlock Text="{Binding SignalingStatus}" IsVisible="{Binding IsSignaling}"
-                                       FontSize="12" TextWrapping="Wrap" />
-                            <TextBlock Text="Direct connections share your IP address with invitees. Stopping the code keeps current listeners connected."
-                                       TextWrapping="Wrap" FontSize="12" Classes="muted" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -1841,7 +1849,7 @@
                                     </TextBox.KeyBindings>
                                 </TextBox>
                                 <ComboBox Grid.Column="1"
-                                          Width="84"
+                                          MinWidth="92"
                                           ItemsSource="{Binding VideoQualities}"
                                           SelectedItem="{Binding VideoQuality, Mode=TwoWay}" />
                                 <Button Grid.Column="2"

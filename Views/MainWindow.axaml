@@ -60,9 +60,22 @@
         <Style Selector="TabControl /template/ DockPanel > Panel:nth-child(1)">
             <Setter Property="Background" Value="{DynamicResource PlayroomTabStripBackground}" />
         </Style>
+        <Style Selector="PathIcon.bufferingSpinner.spinning">
+            <Style.Animations>
+                <Animation Duration="0:0:0.9" IterationCount="INFINITE">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="RotateTransform.Angle" Value="0" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="RotateTransform.Angle" Value="360" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
     </Window.Styles>
 
     <Window.Resources>
+        <StreamGeometry x:Key="BufferingSpinnerArc">M12,2 A10,10 0 1,1 2,12 L4.5,12 A7.5,7.5 0 1,0 12,4.5 Z</StreamGeometry>
         <!-- queue view -->
         <DataTemplate x:Key="QueueView" x:DataType="vm:MainWindowViewModel">
             <Panel>
@@ -91,12 +104,37 @@
                         <Panel>
                             <TextBlock Text="Video paused"
                                        Foreground="#A8FFFFFF"
-                                       IsVisible="{Binding !Player.IsPlaying}"
+                                       IsVisible="{Binding ShowVideoPausedText}"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center" />
                             <views:VideoScreen Stretch="Uniform"
                                                IsVisible="{Binding ShowInlineVideo}"
                                                RenderOptions.BitmapInterpolationMode="HighQuality" />
+                            <Border x:Name="InlineBufferingOverlay"
+                                    IsVisible="{Binding ShowVideoBufferingOverlay}"
+                                    IsHitTestVisible="False"
+                                    Background="#CC0D1020"
+                                    CornerRadius="8"
+                                    Padding="12 7"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="8"
+                                            VerticalAlignment="Center">
+                                    <PathIcon Width="15"
+                                              Height="15"
+                                              Foreground="White"
+                                              Classes="bufferingSpinner"
+                                              Classes.spinning="{Binding ShowVideoBufferingOverlay}"
+                                              Data="{StaticResource BufferingSpinnerArc}"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding VideoBufferingOverlayText}"
+                                               Foreground="White"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
                             <Border IsVisible="{Binding CanChangeQuality}"
                                     Classes="videoControls"
                                     Classes.paused="{Binding !Player.IsPlaying}"
@@ -1830,11 +1868,36 @@
                 <views:VideoScreen Stretch="Uniform"
                                    IsVisible="{Binding ShowVideoLarge}"
                                    RenderOptions.BitmapInterpolationMode="HighQuality" />
+                <Border x:Name="FullscreenBufferingOverlay"
+                        IsVisible="{Binding ShowVideoBufferingOverlay}"
+                        IsHitTestVisible="False"
+                        Background="#CC0D1020"
+                        CornerRadius="10"
+                        Padding="16 10"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="10"
+                                VerticalAlignment="Center">
+                        <PathIcon Width="18"
+                                  Height="18"
+                                  Foreground="White"
+                                  Classes="bufferingSpinner"
+                                  Classes.spinning="{Binding ShowVideoBufferingOverlay}"
+                                  Data="{StaticResource BufferingSpinnerArc}"
+                                  VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding VideoBufferingOverlayText}"
+                                   Foreground="White"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
                 <ThemeVariantScope RequestedThemeVariant="Dark">
                     <Panel x:Name="FullscreenControls">
                         <TextBlock Text="Video paused"
                                    Foreground="#A8FFFFFF"
-                                   IsVisible="{Binding !Player.IsPlaying}"
+                                   IsVisible="{Binding ShowVideoPausedText}"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
 

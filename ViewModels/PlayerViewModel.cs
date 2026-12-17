@@ -43,6 +43,21 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private SyncCorrectionInfo? _lastSyncCorrection;
     private int _consecutiveDriftCorrections;
 
+    // debounce and watchdog timings for real stall detection (configurable in headless tests)
+    internal int PreparingDebounceMs { get; set; } = 450;
+    internal int EngineBufferingDebounceMs { get; set; } = 400;
+    internal int PositionStallMs { get; set; } = 1200;
+
+    private readonly DispatcherTimer _bufferingTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private bool _isBuffering;
+    private long _lastBufferingClearedMs;
+    private long _preparingSinceMs;
+    private bool _engineBuffering;
+    private long _engineBufferingSinceMs;
+    private long _lastProgressTickMs;
+    private TimeSpan _lastObservedEnginePosition;
+    private bool _hasObservedEnginePosition;
+
     internal RoomSession? Session
     {
         get => _session;
@@ -68,9 +83,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.PositionChanged += OnMediaPositionChanged;
         _mediaPlayer.DurationChanged += OnMediaDurationChanged;
         _mediaPlayer.PlaybackStateChanged += OnMediaPlaybackStateChanged;
+        _mediaPlayer.BufferingChanged += OnMediaBufferingChanged;
         _mediaPlayer.MediaEnded += OnMediaEnded;
         _mediaPlayer.PlaybackError += OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged += OnMediaExternalAudioChanged;
+
+        _bufferingTimer.Tick += (_, _) => EvaluateBuffering();
 
         _mediaPlayer.SetVolume((int)Math.Round(_volume));
         _mediaPlayer.SetMute(IsVolumeOff);
@@ -143,6 +161,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             {
                 _isUpdatingPositionFromPlayer = wasUpdating;
             }
+
+            ResetBufferingState();
         }
     }
 
@@ -156,7 +176,38 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     public bool IsPlaying
     {
         get => _isPlaying;
-        private set => SetProperty(ref _isPlaying, value);
+        private set
+        {
+            if (SetProperty(ref _isPlaying, value))
+            {
+                if (!value)
+                {
+                    ResetBufferingState();
+                }
+                else
+                {
+                    UpdateBufferingTimer();
+                }
+            }
+        }
+    }
+
+    // true when playback should be running but is stalled waiting for data or a slow start
+    public bool IsBuffering
+    {
+        get => _isBuffering;
+        private set
+        {
+            if (SetProperty(ref _isBuffering, value))
+            {
+                if (!value)
+                {
+                    _lastBufferingClearedMs = Environment.TickCount64;
+                }
+
+                OnPropertyChanged(nameof(NowPlayingText));
+            }
+        }
     }
 
     // playback position in seconds, two-way bound to the seek bar
@@ -194,8 +245,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         $"{QueueTrackViewModel.FormatTime(TimeSpan.FromSeconds(Math.Floor(Position)))} / " +
         $"{(CurrentTrack is null ? "0:00" : CurrentTrack.DurationText)}";
 
-    public string NowPlayingText => _pendingStart is not null
-        ? $"Preparing · {CurrentTrack?.DisplayTitle}" : CurrentTrack?.DisplayTitle ?? string.Empty;
+    public string NowPlayingText => IsBuffering && CurrentTrack is not null
+        ? $"Buffering · {CurrentTrack.DisplayTitle}"
+        : _pendingStart is not null
+            ? $"Preparing · {CurrentTrack?.DisplayTitle}"
+            : CurrentTrack?.DisplayTitle ?? string.Empty;
 
     // local volume, 0 to 100; not synced to the room
     private double _volume = DefaultVolume;
@@ -297,7 +351,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     }
 
     // pauses player writes to Position while the user is dragging the seek thumb
-    public void BeginSeek() => _isSeeking = true;
+    public void BeginSeek()
+    {
+        _isSeeking = true;
+        ResetBufferingState();
+    }
 
     public void EndSeek()
     {
@@ -312,6 +370,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         {
             CommitSeek(_position);
         }
+
+        UpdateBufferingTimer();
     }
 
     // starts a specific ready track from the queue, or toggles pause if it is already loaded
@@ -371,6 +431,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         CurrentTrack = track;
         IsPlaying = state.Playing;
+        ResetBufferingState();
         SetPositionFromPlayer(PlaybackSync.Position(state, session.Sync.NowMs, track.Duration) / 1000d);
         if (!state.Playing)
         {
@@ -397,6 +458,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         _pendingStart = new CancellationTokenSource();
+        _preparingSinceMs = state.Playing ? Environment.TickCount64 : 0;
+        UpdateBufferingTimer();
         OnPropertyChanged(nameof(NowPlayingText));
         _ = PreparePlaybackAsync(session, state, track, resume, _pendingStart);
     }
@@ -413,10 +476,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             }
 
             _pendingStart = null;
+            _preparingSinceMs = 0;
             OnPropertyChanged(nameof(NowPlayingText));
             if (!state.Playing)
             {
                 // a paused seek can warm its range without starting the decoder
+                ResetBufferingState();
                 return;
             }
 
@@ -445,13 +510,17 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             }
 
             SetPositionFromPlayer(target / 1000d);
+            ResetBufferingState();
             _mediaPlayer.Resume();
+            UpdateBufferingTimer();
         }
         catch (Exception ex) when (RoomMedia.IsTransferError(ex))
         {
             if (!pending.IsCancellationRequested)
             {
                 _pendingStart = null;
+                _preparingSinceMs = 0;
+                ResetBufferingState();
                 OnPropertyChanged(nameof(NowPlayingText));
                 if (!state.Playing)
                 {
@@ -477,9 +546,16 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     {
         var pending = _pendingStart;
         _pendingStart = null;
+        _preparingSinceMs = 0;
         pending?.Cancel();
         if (pending is not null)
         {
+            if (!_hasLoadedCurrentTrack)
+            {
+                IsBuffering = false;
+            }
+
+            UpdateBufferingTimer();
             OnPropertyChanged(nameof(NowPlayingText));
         }
     }
@@ -620,6 +696,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _hasLoadedCurrentTrack = false;
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
+        ResetBufferingState();
         _mediaPlayer.Stop();
         IsPlaying = false;
         CurrentTrack = null;
@@ -633,11 +710,13 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         _disposed = true;
+        _bufferingTimer.Stop();
         CancelStart();
 
         _mediaPlayer.PositionChanged -= OnMediaPositionChanged;
         _mediaPlayer.DurationChanged -= OnMediaDurationChanged;
         _mediaPlayer.PlaybackStateChanged -= OnMediaPlaybackStateChanged;
+        _mediaPlayer.BufferingChanged -= OnMediaBufferingChanged;
         _mediaPlayer.MediaEnded -= OnMediaEnded;
         _mediaPlayer.PlaybackError -= OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged -= OnMediaExternalAudioChanged;
@@ -655,6 +734,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void CommitSeek(double targetSeconds)
     {
+        ResetBufferingState();
         if (Session is not null)
         {
             Session.Request(new(RoomAction.Seek, CurrentTrack!.Id, PositionMs: (long)(targetSeconds * 1000)));
@@ -668,9 +748,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     {
         var clamped = Math.Max(0, targetSeconds);
         _seekGuardUntilMs = Environment.TickCount64 + SeekGuardMilliseconds;
+        ResetBufferingState();
         var position = TimeSpan.FromSeconds(clamped);
         _mediaPlayer.Seek(position);
         Seeked?.Invoke(position);
+        UpdateBufferingTimer();
     }
 
     private void NotifyVolumeDerivedProperties()
@@ -735,8 +817,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         if (_hasLoadedCurrentTrack)
         {
+            ResetBufferingState();
             _mediaPlayer.Resume();
             IsPlaying = true;
+            UpdateBufferingTimer();
         }
         else
         {
@@ -823,12 +907,15 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         if (!started)
         {
             _hasLoadedCurrentTrack = false;
+            ResetBufferingState();
             IsPlaying = false;
             return false;
         }
 
         _hasLoadedCurrentTrack = true;
+        ResetBufferingState();
         IsPlaying = true;
+        UpdateBufferingTimer();
         if (startPosition is { TotalMilliseconds: > 0 } startedAt)
         {
             Seeked?.Invoke(startedAt);
@@ -882,6 +969,27 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 return;
             }
 
+            if (!_hasObservedEnginePosition)
+            {
+                _lastObservedEnginePosition = position;
+                _hasObservedEnginePosition = true;
+            }
+            else if (Math.Abs((position - _lastObservedEnginePosition).TotalMilliseconds) >= 25)
+            {
+                _lastObservedEnginePosition = position;
+                _lastProgressTickMs = measured;
+                if (_engineBuffering)
+                {
+                    _engineBuffering = false;
+                    _engineBufferingSinceMs = 0;
+                }
+
+                if (IsBuffering)
+                {
+                    IsBuffering = false;
+                }
+            }
+
             // compare the engine at callback time, before any UI dispatcher delay
             if (Session is { } session && _roomPlayback is { Playing: true } state && measured >= _nextCorrectionMs)
             {
@@ -893,6 +1001,13 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 }
                 else if (PlaybackSync.NeedsCorrection(drift, onCommand: false))
                 {
+                    // avoid flushing the decoder while buffering or right after a stall clears
+                    if (IsBuffering || measured - _lastBufferingClearedMs < 2000)
+                    {
+                        SetPositionFromPlayer(position.TotalSeconds);
+                        return;
+                    }
+
                     var targetMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
                     // skip seeking into uncached remote data, which would flush the decoder and cause another stall
                     if (CurrentTrack.IsRemote && !session.Media.HasBufferedAhead(CurrentTrack.FileId,
@@ -968,6 +1083,84 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         });
     }
 
+    private void OnMediaBufferingChanged(bool buffering)
+    {
+        var version = _loadVersion;
+        _dispatchToUi(() =>
+        {
+            if (_disposed || version != _loadVersion || CurrentTrack is null || !IsPlaying || _isSeeking)
+            {
+                return;
+            }
+
+            if (buffering)
+            {
+                if (!_engineBuffering)
+                {
+                    _engineBuffering = true;
+                    _engineBufferingSinceMs = Environment.TickCount64;
+                }
+
+                UpdateBufferingTimer();
+            }
+            else
+            {
+                _engineBuffering = false;
+                _engineBufferingSinceMs = 0;
+                _lastProgressTickMs = Environment.TickCount64;
+                EvaluateBuffering();
+            }
+        });
+    }
+
+    internal void EvaluateBuffering()
+    {
+        if (_disposed || CurrentTrack is null || !IsPlaying || _isSeeking)
+        {
+            IsBuffering = false;
+            UpdateBufferingTimer();
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (_pendingStart is not null)
+        {
+            IsBuffering = _preparingSinceMs > 0 && now - _preparingSinceMs >= PreparingDebounceMs;
+            return;
+        }
+
+        var engineStalled = _engineBuffering && _engineBufferingSinceMs > 0 &&
+            now - _engineBufferingSinceMs >= EngineBufferingDebounceMs;
+        var positionStalled = _hasLoadedCurrentTrack && _lastProgressTickMs > 0 &&
+            now - _lastProgressTickMs >= PositionStallMs;
+        IsBuffering = engineStalled || positionStalled;
+    }
+
+    private void ResetBufferingState()
+    {
+        _engineBuffering = false;
+        _engineBufferingSinceMs = 0;
+        _hasObservedEnginePosition = false;
+        _lastObservedEnginePosition = TimeSpan.Zero;
+        _lastProgressTickMs = Environment.TickCount64;
+        IsBuffering = false;
+        UpdateBufferingTimer();
+    }
+
+    private void UpdateBufferingTimer()
+    {
+        var active = !_disposed && CurrentTrack is not null && IsPlaying && !_isSeeking &&
+            (_pendingStart is not null || _hasLoadedCurrentTrack);
+        if (active && !_bufferingTimer.IsEnabled)
+        {
+            _bufferingTimer.Start();
+        }
+        else if (!active && _bufferingTimer.IsEnabled)
+        {
+            _bufferingTimer.Stop();
+        }
+    }
+
     private void OnMediaEnded()
     {
         var version = _loadVersion;
@@ -979,6 +1172,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 return;
             }
 
+            ResetBufferingState();
             if (Session is not null)
             {
                 _hasLoadedCurrentTrack = false;
@@ -1099,6 +1293,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             }
 
             _hasLoadedCurrentTrack = false;
+            ResetBufferingState();
             IsPlaying = false;
             ErrorOccurred?.Invoke(message);
             if (Session?.IsHost == true && CurrentTrack is not null)

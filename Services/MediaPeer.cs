@@ -10,9 +10,14 @@ namespace playroom.Services;
 /// <summary>Routes chunk traffic without blocking the room's command reader.</summary>
 internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDisposable
 {
+    internal const int MaxOutbound = 8;
+    internal const int MaxPrefetchOutbound = 4;
+    internal const int MaxInbound = 16;
+
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<byte[]?>> _pending = new();
-    private readonly SemaphoreSlim _outbound = new(4);
-    private readonly SemaphoreSlim _inbound = new(8);
+    private readonly SemaphoreSlim _outbound = new(MaxOutbound);
+    private readonly SemaphoreSlim _prefetchOutbound = new(MaxPrefetchOutbound);
+    private readonly SemaphoreSlim _inbound = new(MaxInbound);
     private readonly CancellationTokenSource _closed = new();
     private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _sendLock = new();
@@ -53,20 +58,32 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
     }
 
     public async Task<byte[]> FetchAsync(MediaOffer file, int index, CancellationToken cancellation,
-        TransferStats? stats = null)
+        TransferStats? stats = null, bool prefetch = false)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, cancellation);
+        // cap background prefetch so outbound slots stay free for demand and relay reads
+        if (prefetch)
+        {
+            await _prefetchOutbound.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+
         try
         {
-            await _outbound.WaitAsync(timeout.Token).ConfigureAwait(false);
+            await _outbound.WaitAsync(linked.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!_closed.IsCancellationRequested && !cancellation.IsCancellationRequested)
+        catch
         {
-            stats?.RecordTimeout();
+            if (prefetch)
+            {
+                _prefetchOutbound.Release();
+            }
+
             throw;
         }
 
+        // start the per-chunk response timeout after acquiring an outbound slot
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var request = new ChunkRequest(Guid.NewGuid(), file.FileId, index);
         var reply = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[request.RequestId] = reply;
@@ -99,6 +116,10 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
         {
             _pending.TryRemove(request.RequestId, out _);
             _outbound.Release();
+            if (prefetch)
+            {
+                _prefetchOutbound.Release();
+            }
         }
     }
 

@@ -41,6 +41,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private long _nextCorrectionMs;
     private int _syncCorrectionCount;
     private SyncCorrectionInfo? _lastSyncCorrection;
+    private int _consecutiveDriftCorrections;
 
     internal RoomSession? Session
     {
@@ -351,6 +352,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _loadVersion++;
         _isSeeking = false;
         _nextCorrectionMs = 0;
+        _consecutiveDriftCorrections = 0;
         var wasPaused = _roomPlayback is { Playing: false } previous && previous.TrackId == state.TrackId;
         var resume = wasPaused && _roomPlayback?.PositionMs == state.PositionMs;
         _roomPlayback = state;
@@ -616,6 +618,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _loadVersion++;
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
+        _nextCorrectionMs = 0;
+        _consecutiveDriftCorrections = 0;
         _mediaPlayer.Stop();
         IsPlaying = false;
         CurrentTrack = null;
@@ -883,11 +887,32 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             {
                 var expected = PlaybackSync.Position(state, measured + session.Clock.OffsetMs, CurrentTrack.Duration);
                 var drift = (long)position.TotalMilliseconds - expected;
-                if (PlaybackSync.NeedsCorrection(drift, onCommand: false))
+                if (Math.Abs(drift) < 250)
                 {
-                    // a local correction never issues a seek to the other members
-                    _nextCorrectionMs = Environment.TickCount64 + 2000;
-                    var target = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration) / 1000d;
+                    _consecutiveDriftCorrections = 0;
+                }
+                else if (PlaybackSync.NeedsCorrection(drift, onCommand: false))
+                {
+                    var targetMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
+                    // skip seeking into uncached remote data, which would flush the decoder and cause another stall
+                    if (CurrentTrack.IsRemote && !session.Media.HasBufferedAhead(CurrentTrack.FileId,
+                            TimeSpan.FromMilliseconds(targetMs), CurrentTrack.Duration, requiredSeconds: 1.5))
+                    {
+                        SetPositionFromPlayer(position.TotalSeconds);
+                        return;
+                    }
+
+                    // a local correction never issues a seek to the other members; back off if repeated seeks don't settle
+                    var cooldownMs = _consecutiveDriftCorrections switch
+                    {
+                        0 => 2000L,
+                        1 => 4000L,
+                        2 => 8000L,
+                        _ => 15000L,
+                    };
+                    _consecutiveDriftCorrections++;
+                    _nextCorrectionMs = Environment.TickCount64 + cooldownMs;
+                    var target = targetMs / 1000d;
                     SeekEngine(target);
                     SetPositionFromPlayer(target);
                     RecordSyncCorrection(drift, manual: false);

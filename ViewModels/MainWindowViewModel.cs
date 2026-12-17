@@ -751,14 +751,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        if (track.IsRemote)
-        {
-            session.Media.SyncNow(track.FileId);
-        }
-
         if (ReferenceEquals(track, Player.CurrentTrack))
         {
             Player.SyncNow();
+        }
+
+        if (track.IsRemote)
+        {
+            session.Media.SyncNow(track.FileId);
         }
     }
 

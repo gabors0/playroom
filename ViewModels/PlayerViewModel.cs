@@ -70,6 +70,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _roomPlayback = null;
             _syncCorrectionCount = 0;
             _lastSyncCorrection = null;
+            _consecutiveDriftCorrections = 0;
             _session = value;
             RefreshBufferedPosition(force: true);
         }
@@ -626,6 +627,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
         var targetSeconds = expectedMs / 1000d;
+        _consecutiveDriftCorrections = 0;
+        if (CurrentTrack.IsRemote)
+        {
+            session.Media.SetPositionHint(CurrentTrack.FileId, TimeSpan.FromMilliseconds(expectedMs),
+                CurrentTrack.Duration);
+        }
 
         if (!state.Playing)
         {
@@ -644,6 +651,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
             IsPlaying = false;
             SetPositionFromPlayer(targetSeconds);
+            RefreshBufferedPosition(force: true);
             RecordSyncCorrection(pausedLocalMs - expectedMs, manual: true);
             return true;
         }

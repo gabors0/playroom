@@ -146,6 +146,7 @@ internal static class StreamingChecks
         await CheckExplicitSyncAsync(track, original);
         await CheckExplicitSyncConcurrencyAsync(track, original);
         await CheckLargePausedRecoveryAndParallelismAsync();
+        await CheckOutboundLimitsLatencyAndLargeSyncNowAsync();
     }
 
     private static async Task CheckExplicitSyncConcurrencyAsync(RoomTrack template, byte[] original)
@@ -334,6 +335,124 @@ internal static class StreamingChecks
                 "demand read completes immediately while prefetch is stalled");
 
             sender.ReleaseAll();
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    private static async Task CheckOutboundLimitsLatencyAndLargeSyncNowAsync()
+    {
+        const int block = MediaOffer.BlockSize;
+
+        // 1. Prefetch + Sync now share the 4-slot background limit, and total outbound (with demand) never exceeds 6
+        var trackA = new RoomTrack(Guid.NewGuid(),
+            new MediaOffer(Guid.NewGuid(), 40L * block, ".mp4",
+                new TrackMetadata("Active A", null, null, TimeSpan.FromSeconds(40), "a.mp4")),
+            Guid.NewGuid(), "sender");
+        var trackB = new RoomTrack(Guid.NewGuid(),
+            new MediaOffer(Guid.NewGuid(), 40L * block, ".mp4",
+                new TrackMetadata("Next B", null, null, TimeSpan.FromSeconds(40), "b.mp4")),
+            Guid.NewGuid(), "sender");
+        var trackC = new RoomTrack(Guid.NewGuid(),
+            new MediaOffer(Guid.NewGuid(), 40L * block, ".mp4",
+                new TrackMetadata("Explicit C", null, null, TimeSpan.FromSeconds(40), "c.mp4")),
+            Guid.NewGuid(), "sender");
+
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false))
+        {
+            var sender = new MultiOfferSender([trackA.File, trackB.File, trackC.File], replyDelayMs: 40);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            media.Apply(new(Queue: [trackA, trackB, trackC]), _ => peer);
+            Check(media.SyncNow(trackC.File.FileId), "Sync now started on third track alongside active prefetch");
+
+            // let background prefetch + Sync now overlap for a sustained window
+            await Until(() => sender.CompletedFor(trackA.File.FileId) >= 12 &&
+                              sender.CompletedFor(trackC.File.FileId) >= 6,
+                "prefetch and Sync now both made progress concurrently");
+            Check(sender.MaxInFlight <= MediaPeer.MaxBackgroundOutbound,
+                $"background prefetch + Sync now stayed within {MediaPeer.MaxBackgroundOutbound} slots (max={sender.MaxInFlight})");
+
+            // fire 4 simultaneous demand reads while background work is active -> total must stay <= 6
+            var urlA = media.Source(trackA.File.FileId).Location;
+            var demandTasks = new[] { 30, 31, 32, 33 }
+                .Select(i => GetRangeAsync(urlA, (long)i * block, (long)i * block + 15))
+                .ToArray();
+            var responses = await Task.WhenAll(demandTasks);
+            foreach (var resp in responses)
+            {
+                Check(resp.StatusCode == HttpStatusCode.PartialContent, "concurrent demand read succeeded");
+                resp.Dispose();
+            }
+
+            Check(sender.MaxInFlight <= MediaPeer.MaxOutbound,
+                $"total outbound with prefetch + Sync now + demand never exceeded {MediaPeer.MaxOutbound} (max={sender.MaxInFlight})");
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // 2. Latency measures the request itself, not waiting for a background slot
+        var holdOffer = new MediaOffer(Guid.NewGuid(), 20L * block, ".mp4",
+            new TrackMetadata("Held", null, null, TimeSpan.FromSeconds(20), "held.mp4"));
+        var waitOffer = new MediaOffer(Guid.NewGuid(), 4L * block, ".mp4",
+            new TrackMetadata("Queued", null, null, TimeSpan.FromSeconds(4), "queued.mp4"));
+        var holdTrack = new RoomTrack(Guid.NewGuid(), holdOffer, Guid.NewGuid(), "sender");
+        var waitTrack = new RoomTrack(Guid.NewGuid(), waitOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false))
+        {
+            var sender = new MultiOfferSender([holdOffer, waitOffer], replyDelayMs: 10);
+            sender.Hold(holdOffer.FileId, [2, 3, 4, 5]);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            // saturate all 4 background slots with held prefetch chunks on holdTrack
+            media.Apply(new(Queue: [holdTrack]), _ => peer);
+            await Until(() => sender.HeldCount == 4, "prefetch saturated all 4 background slots");
+
+            // add waitTrack without changing active track, and queue Sync now while slots are saturated
+            media.Apply(new(Queue: [holdTrack, waitTrack]), _ => peer);
+            Check(media.SyncNow(waitOffer.FileId), "Sync now queued while background slots are full");
+            await Task.Delay(250);
+            sender.ReleaseAll();
+            await Until(() => media.GetTransferSnapshot(waitOffer.FileId)?.CachedPercent == 100,
+                "queued Sync now completed after slots freed");
+            var snap = media.GetTransferSnapshot(waitOffer.FileId)!;
+            Check(snap.LastLatencyMs is <= 150 && snap.RecentLatencyMs is <= 150,
+                $"fetch latency excludes 250ms slot wait (recent={snap.RecentLatencyMs}ms, last={snap.LastLatencyMs}ms)");
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // 3. Sync now on playing large video stays anchored to playhead and never evicts active read-ahead
+        const int largeChunks = 100;
+        var largeOffer = new MediaOffer(Guid.NewGuid(), (long)largeChunks * block, ".mp4",
+            new TrackMetadata("Playing movie", null, null, TimeSpan.FromSeconds(100), "playing.mp4"));
+        var largeTrack = new RoomTrack(Guid.NewGuid(), largeOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false,
+            cacheCapacity: 64, largeFileThreshold: 32, readAheadChunks: 16))
+        {
+            var sender = new MultiOfferSender([largeOffer], replyDelayMs: 5);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            media.Apply(new(
+                Queue: [largeTrack],
+                Playback: new Playback(largeTrack.Id, true, 30_000, Environment.TickCount64)), _ => peer);
+            Check(media.SyncNow(largeOffer.FileId), "Sync now accepted on playing large video");
+            await Until(() => media.IsChunkCached(largeOffer.FileId, 46),
+                "read-ahead filled [30..46] for playing large video");
+            await Task.Delay(150);
+
+            var requested = sender.RequestedIndices(largeOffer.FileId);
+            Check(requested.All(i => i < 2 || (i >= 30 && i <= 46)),
+                $"Sync now on playing large video stayed inside header + [30..46] (min={requested.Min()}, max={requested.Max()})");
+            Check(media.IsChunkCached(largeOffer.FileId, 0) &&
+                  media.IsChunkCached(largeOffer.FileId, 1) &&
+                  Enumerable.Range(30, 17).All(i => media.IsChunkCached(largeOffer.FileId, i)),
+                "header and active read-ahead [30..46] were not evicted during Sync now");
+            Check(!media.CanSync(largeOffer.FileId),
+                "large video reports nothing more to sync once playhead window is cached");
+
             sender.Control();
             await reader.WaitAsync(TimeSpan.FromSeconds(3));
         }
@@ -603,6 +722,102 @@ internal static class StreamingChecks
             if (len > 0) bytes[0] = (byte)(request.Index & 0xFF);
             _completedIndices[request.Index] = 1;
             Interlocked.Increment(ref _completed);
+            _replies.Writer.TryWrite(new(Data: new ChunkData(request.RequestId, bytes)));
+        }
+
+        public void Control() => _replies.Writer.TryWrite(new(Update: new RoomUpdate()));
+
+        public async Task<T> ReceiveAsync<T>(CancellationToken cancellation = default) where T : class =>
+            (T)(object)await _replies.Reader.ReadAsync(cancellation);
+
+        public void Dispose() => _replies.Writer.TryComplete();
+    }
+
+    /// <summary>Multi-file synthetic sender tracking peak concurrency, per-file requests and optional holds.</summary>
+    private sealed class MultiOfferSender(MediaOffer[] offers, int replyDelayMs = 0) : IRoomTransport
+    {
+        private readonly Dictionary<Guid, MediaOffer> _offers = offers.ToDictionary(o => o.FileId);
+        private readonly Channel<RoomPacket> _replies = Channel.CreateUnbounded<RoomPacket>();
+        private readonly ConcurrentDictionary<Guid, ConcurrentBag<int>> _requested = new();
+        private readonly ConcurrentDictionary<Guid, int> _completedByFile = new();
+        private readonly ConcurrentDictionary<(Guid, int), byte> _holdSet = new();
+        private readonly ConcurrentBag<ChunkRequest> _held = new();
+        private int _inFlight;
+        private int _maxInFlight;
+
+        public int MaxInFlight => Volatile.Read(ref _maxInFlight);
+        public int HeldCount => _held.Count;
+
+        public void Hold(Guid fileId, IEnumerable<int> indices)
+        {
+            foreach (var index in indices)
+            {
+                _holdSet[(fileId, index)] = 1;
+            }
+        }
+
+        public int CompletedFor(Guid fileId) => _completedByFile.GetValueOrDefault(fileId);
+
+        public int[] RequestedIndices(Guid fileId) =>
+            _requested.TryGetValue(fileId, out var bag) ? bag.ToArray() : [];
+
+        public Task SendAsync<T>(T message)
+        {
+            if (message is not RoomPacket { Request: { } request })
+            {
+                return Task.CompletedTask;
+            }
+
+            _requested.GetOrAdd(request.FileId, _ => []).Add(request.Index);
+            var current = Interlocked.Increment(ref _inFlight);
+            while (true)
+            {
+                var seen = Volatile.Read(ref _maxInFlight);
+                if (current <= seen || Interlocked.CompareExchange(ref _maxInFlight, current, seen) == seen)
+                {
+                    break;
+                }
+            }
+
+            if (_holdSet.ContainsKey((request.FileId, request.Index)))
+            {
+                _held.Add(request);
+                return Task.CompletedTask;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                if (replyDelayMs > 0)
+                {
+                    await Task.Delay(replyDelayMs);
+                }
+
+                Reply(request);
+            });
+            return Task.CompletedTask;
+        }
+
+        public void ReleaseAll()
+        {
+            _holdSet.Clear();
+            while (_held.TryTake(out var held))
+            {
+                Reply(held);
+            }
+        }
+
+        private void Reply(ChunkRequest request)
+        {
+            Interlocked.Decrement(ref _inFlight);
+            var offer = _offers[request.FileId];
+            var len = offer.LengthOf(request.Index);
+            var bytes = new byte[len];
+            if (len > 0)
+            {
+                bytes[0] = (byte)(request.Index & 0xFF);
+            }
+
+            _completedByFile.AddOrUpdate(request.FileId, 1, (_, n) => n + 1);
             _replies.Writer.TryWrite(new(Data: new ChunkData(request.RequestId, bytes)));
         }
 

@@ -234,6 +234,37 @@ internal static class BufferingChecks
             }
 
             Check(notifications == 0, "RefreshBufferedPosition throttles rapid updates within interval");
+
+            // verify spinner and buffered seek bar across in-window (T) and fullscreen (F) video modes
+            var fsOverlay = window.FindControl<Border>("FullscreenBufferingOverlay");
+            var inlineOverlay = window.FindControl<Border>("InlineBufferingOverlay");
+            vm.Player.EngineBufferingDebounceMs = 50;
+            engine.EmitBuffering(true);
+            await Until(() => vm.Player.IsBuffering, "buffering activated for video mode check");
+            Dispatcher.UIThread.RunJobs();
+            Check(inlineOverlay is { IsVisible: true }, "buffering spinner visible in inline video mode");
+
+            vm.MaximizeVideoCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            var fsBufferedTrack = fsSeekSlider!.GetVisualDescendants().OfType<Border>()
+                .FirstOrDefault(b => b.Name == "PART_BufferedTrack");
+            Check(vm.VideoViewMode == VideoViewMode.Window &&
+                  fsOverlay is { IsVisible: true } &&
+                  fsBufferedTrack is { IsVisible: true } && fsBufferedTrack.Width > 20,
+                "buffering spinner and buffered seek bar work in in-window (T) video mode");
+
+            vm.TheaterCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.VideoViewMode == VideoViewMode.Fullscreen &&
+                  fsOverlay is { IsVisible: true } &&
+                  fsBufferedTrack is { IsVisible: true } && fsBufferedTrack.Width > 20,
+                "buffering spinner and buffered seek bar work in fullscreen (F) video mode");
+
+            vm.VideoViewMode = VideoViewMode.Inline;
+            engine.EmitBuffering(false);
+            Dispatcher.UIThread.RunJobs();
+            var syncBtn = window.FindControl<Button>("SyncDetailsButton");
+            Check(syncBtn is not null, "SyncDetailsButton is present in inline player bar");
         }
         finally
         {

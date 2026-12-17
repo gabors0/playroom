@@ -317,6 +317,19 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ICommand RemoveTrackCommand => _removeTrackCommand;
 
     public ICommand ClearQueueCommand => _clearQueueCommand;
+    public ICommand ConfirmClearQueueCommand { get; }
+    public ICommand CancelClearQueueCommand { get; }
+
+    private bool _isClearQueuePending;
+    public bool IsClearQueuePending
+    {
+        get => _isClearQueuePending;
+        private set => SetProperty(ref _isClearQueuePending, value);
+    }
+
+    public string ClearQueueMessage =>
+        $"Remove {(Queue.Count == 1 ? "1 track" : $"all {Queue.Count} tracks")}" +
+        (IsInNetworkedRoom ? " and stop playback for everyone?" : " and stop playback?");
 
     public MainWindowViewModel()
         : this(static () => { }, new NullMediaPlayer())
@@ -387,7 +400,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             () => IsInNetworkedRoom && !IsConnecting && !string.IsNullOrWhiteSpace(ChatDraft));
         _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
-        _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
+        _clearQueueCommand = new RelayCommand(() =>
+        {
+            if (!CanEditQueue || !HasQueueTracks) return;
+            OnPropertyChanged(nameof(ClearQueueMessage));
+            IsClearQueuePending = true;
+        }, () => CanEditQueue && HasQueueTracks);
+        ConfirmClearQueueCommand = new RelayCommand(ConfirmClearQueue);
+        CancelClearQueueCommand = new RelayCommand(() => IsClearQueuePending = false);
         CreateRoomCommand = new RelayCommand(CreateRoom);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
         JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
@@ -408,6 +428,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Queue.CollectionChanged += (_, _) =>
         {
+            // only clear the queue that the user reviewed
+            IsClearQueuePending = false;
             OnPropertyChanged(nameof(CacheDetails));
             OnPropertyChanged(nameof(HasQueueTracks));
             OnPropertyChanged(nameof(IsQueueEmptyInRoom));
@@ -701,8 +723,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import.Import);
     }
 
-    private void ClearQueue()
+    private void ConfirmClearQueue()
     {
+        if (!IsClearQueuePending) return;
+        IsClearQueuePending = false;
         if (!CanEditQueue || Queue.Count == 0)
         {
             return;

@@ -96,7 +96,7 @@ internal static class ExperienceChecks
             await Until(() => vm.Queue.Count == 1, "video added to room queue");
             vm.PlayTrackCommand.Execute(vm.Queue[0]);
 
-            var overlay = window.FindControl<Border>("FullscreenVideoOverlay")
+            var overlay = window.FindControl<Panel>("FullscreenVideoOverlay")
                 ?? throw new InvalidOperationException("FullscreenVideoOverlay not found");
             var wideTabs = window.FindControl<TabControl>("WideTabControl")
                 ?? throw new InvalidOperationException("WideTabControl not found");
@@ -126,6 +126,23 @@ internal static class ExperienceChecks
                   Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
                 $"fullscreen video container fills window instead of 220px bar ({overlay.Bounds.Width:0.#}x{overlay.Bounds.Height:0.#})");
 
+            var controls = window.FindControl<Panel>("FullscreenControls")!;
+            window.MouseMove(new Point(310, 260));
+            await Until(() => !controls.IsVisible,
+                "fullscreen hides both bars with the pointer still over the video");
+            window.MouseMove(new Point(320, 260));
+            await Until(() => controls.IsVisible, "motion restores fullscreen controls");
+            var volume = window.FindControl<Slider>("FullscreenVolumeSlider")!;
+            var thumb = volume.GetVisualDescendants().OfType<Thumb>().Single();
+            var center = thumb.TranslatePoint(new Point(thumb.Bounds.Width / 2, thumb.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(center);
+            window.MouseDown(center, MouseButton.Left);
+            await Task.Delay(2900);
+            Check(controls.IsVisible, "stationary drag keeps controls visible");
+            window.MouseUp(center, MouseButton.Left);
+            vm.Player.PlayPauseCommand.Execute(null);
+            await Until(() => !vm.Player.IsPlaying && !controls.IsVisible, "paused frames also hide the overlay");
+
             // exit fullscreen
             vm.TheaterCommand.Execute(null);
             await Until(() => !overlay.IsVisible &&
@@ -135,6 +152,12 @@ internal static class ExperienceChecks
             Check(!vm.ShowVideoLarge && vm.ShowInlineVideo && ReferenceEquals(restoredScreen, inlineScreen) &&
                   wideTabs.IsEffectivelyVisible,
                 "exiting fullscreen restores inline video and wide layout cleanly");
+
+            vm.ClearQueueCommand.Execute(null);
+            Check(vm.IsClearQueuePending && vm.ClearQueueMessage.Contains("everyone"), "room clear explains its scope");
+            await vm.AddLocalFilesAsync([sampleVideo]);
+            vm.ConfirmClearQueueCommand.Execute(null);
+            Check(!vm.IsClearQueuePending && vm.Queue.Count == 2, "queue changes invalidate a pending confirmation");
             vm.LeaveRoomCommand.Execute(null);
         }
         finally
@@ -196,6 +219,13 @@ internal static class ExperienceChecks
             await vm.AddLocalFilesAsync([wavPath]);
             vm.Player.PlayPauseCommand.Execute(null);
             Check(vm.Player.IsPlaying && vm.CanSeek, "local track loaded and playing for control checks");
+            vm.ClearQueueCommand.Execute(null);
+            var cancel = window.FindControl<Button>("CancelClearQueueButton")!;
+            await Until(() => cancel.IsFocused, "clear confirmation focuses cancel");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Check(!vm.IsClearQueuePending && vm.Queue.Count == 1 && vm.Player.IsPlaying,
+                "Escape cancels clearing without interrupting solo playback");
 
             var positionBefore = vm.Player.Position;
             ToolTip.SetIsOpen(seekSlider, true);
@@ -277,6 +307,11 @@ internal static class ExperienceChecks
             testTextBox.RaiseEvent(textDown);
             Check(!textDown.Handled && vm.Player.IsPlaying == playingBefore,
                 "Space is not intercepted for Play/Pause when TextBox is focused");
+
+            vm.ClearQueueCommand.Execute(null);
+            vm.ConfirmClearQueueCommand.Execute(null);
+            Check(!vm.IsClearQueuePending && vm.Queue.Count == 0 && !vm.Player.IsPlaying,
+                "confirmed solo clear stops playback and empties the queue");
 
             // test Space key when playback cannot be controlled still blocks Button activation
             vm.IsLocalMode = false;
@@ -499,6 +534,8 @@ internal static class ExperienceChecks
             await SaveAsync("video");
             vm.ShowVideoLarge = true;
             await SaveAsync("expanded");
+            await Until(() => !window.FindControl<Panel>("FullscreenControls")!.IsVisible, "fullscreen idle preview");
+            await SaveAsync("expanded-idle");
         }
         vm.LeaveRoomCommand.Execute(null);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
@@ -633,6 +670,7 @@ internal static class ExperienceChecks
         host.Player.PlayPauseCommand.Execute(null);
         await Until(() => remoteEngine.IsPlaying && remoteEngine.Position.TotalSeconds > 3, "playback resumed at seek");
         host.ClearQueueCommand.Execute(null);
+        host.ConfirmClearQueueCommand.Execute(null);
         await Until(() => !File.Exists(path) && remote.Queue.Count == 0, "clearing releases the temporary source");
         host.LeaveRoomCommand.Execute(null);
         Console.WriteLine($"PASS: shared {MediaLink.Parse(url).Provider} playback");

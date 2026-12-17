@@ -225,6 +225,8 @@ internal static class Program
         await Until(() => Received("clear"), "client followed auto-advance");
         Check(_vm.StatusError.Length == 0 && _engine.IsPlaying, "host stayed playing on shorter track");
         _vm.ClearQueueCommand.Execute(null);
+        Check(_vm.IsClearQueuePending && _vm.Queue.Count == 2, "clear requires confirmation in a room");
+        _vm.ConfirmClearQueueCommand.Execute(null);
         await Until(() => Received("cleared"), "clear confirmed");
         await _vm.AddLocalFilesAsync([path]);
         Player.NextCommand.Execute(null);

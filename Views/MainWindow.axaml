@@ -733,10 +733,17 @@
                 </Border>
 
                 <!-- members -->
-                <TextBlock Grid.Row="3"
-                           Text="{Binding CurrentRoom.MemberCountText}"
-                           FontWeight="SemiBold"
-                           Margin="0 10 0 2" />
+                <StackPanel Grid.Row="3"
+                            Spacing="2"
+                            Margin="0 10 0 4">
+                    <TextBlock Text="{Binding CurrentRoom.MemberCountText}"
+                               FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding CurrentRoom.LocalRoleSummary}"
+                               IsVisible="{Binding CurrentRoom.HasLocalMember}"
+                               Classes="muted"
+                               FontSize="12"
+                               TextWrapping="Wrap" />
+                </StackPanel>
                 <ListBox Grid.Row="4"
                          ItemsSource="{Binding CurrentRoom.Members}"
                          Background="{DynamicResource PlayroomListBackground}"
@@ -764,13 +771,36 @@
                                            Text="{Binding RoleText}"
                                            Classes="muted"
                                            FontSize="12"
-                                           VerticalAlignment="Center" />
+                                           VerticalAlignment="Center"
+                                           ToolTip.Tip="{Binding RolePermissions}" />
                                 <ComboBox Grid.Column="1"
                                           IsVisible="{Binding CanChangeRole}"
                                           ItemsSource="{Binding AvailableRoles}"
                                           SelectedItem="{Binding SelectedRole, Mode=TwoWay}"
                                           MinWidth="110" MinHeight="28" FontSize="12"
-                                          ToolTip.Tip="Change this member's permissions" />
+                                          ToolTip.Tip="{Binding RoleTooltip}">
+                                    <ComboBox.SelectionBoxItemTemplate>
+                                        <DataTemplate x:DataType="models:RoomRole">
+                                            <TextBlock Text="{Binding}"
+                                                       VerticalAlignment="Center" />
+                                        </DataTemplate>
+                                    </ComboBox.SelectionBoxItemTemplate>
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="models:RoomRole">
+                                            <StackPanel Spacing="1"
+                                                        MaxWidth="240"
+                                                        Margin="0 2">
+                                                <TextBlock Text="{Binding}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="12" />
+                                                <TextBlock Text="{Binding ., Converter={x:Static views:RoomRoleConverters.PermissionsSummary}}"
+                                                           Classes="muted"
+                                                           FontSize="11"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
                                 <Button Grid.Column="2" Content="Remove" FontSize="12"
                                         IsVisible="{Binding CanChangeRole}" MinWidth="0" MinHeight="28"
                                         Padding="6 2" Command="{Binding RemoveCommand}"

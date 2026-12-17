@@ -243,13 +243,17 @@ internal sealed class RoomMedia : IDisposable
 
     private async Task<bool> SyncEntryAsync(Entry entry, CancellationToken stop)
     {
+        const int maxConcurrent = 2;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, entry.Stop.Token);
         var token = linked.Token;
         var fileId = entry.File.FileId;
         var startVersion = Volatile.Read(ref entry.CacheVersion);
         var count = entry.File.ChunkCount;
         var budget = Math.Min(count, _cache.Capacity);
-        var fetched = 0;
+        var launched = 0;
+        var inFlight = new List<Task<byte[]>>(maxConcurrent);
+        var preempted = false;
+        Exception? transferError = null;
 
         bool IsPreempted()
         {
@@ -259,75 +263,154 @@ internal sealed class RoomMedia : IDisposable
             }
         }
 
-        async Task<(bool Continue, bool Preempted)> FetchChunkAsync(int index)
+        IEnumerable<int> ChunkOrder()
         {
-            token.ThrowIfCancellationRequested();
-            if (Volatile.Read(ref entry.CacheVersion) != startVersion)
+            var headerCount = Math.Min(2, count);
+            for (var i = 0; i < headerCount; i++)
             {
-                return (false, false);
-            }
-
-            while (Volatile.Read(ref _activeDemandReads) > 0)
-            {
-                if (IsPreempted())
-                {
-                    return (false, true);
-                }
-
-                await Task.Delay(25, token);
-            }
-
-            if (IsPreempted())
-            {
-                return (false, true);
-            }
-
-            if (_cache.Contains(fileId, index))
-            {
-                return (true, false);
-            }
-
-            await ReadAsync(entry, index, token);
-            fetched++;
-            return (true, false);
-        }
-
-        try
-        {
-            for (var i = 0; i < Math.Min(2, count); i++)
-            {
-                var (keepGoing, preempted) = await FetchChunkAsync(i);
-                if (preempted) return true;
-                if (!keepGoing) return false;
+                yield return i;
             }
 
             if (count <= 2)
             {
-                return false;
+                yield break;
             }
 
             var bodyCount = count - 2;
             var start = Math.Clamp(Volatile.Read(ref entry.Cursor), 2, count - 1);
-            for (var step = 0; step < bodyCount && fetched < budget && _cache.Count(fileId) < count; step++)
+            for (var step = 0; step < bodyCount; step++)
             {
-                var chunk = 2 + ((start - 2 + step) % bodyCount);
-                var (keepGoing, preempted) = await FetchChunkAsync(chunk);
-                if (preempted) return true;
-                if (!keepGoing) return false;
+                yield return 2 + ((start - 2 + step) % bodyCount);
+            }
+        }
+
+        async Task DrainOneAsync()
+        {
+            var finished = await Task.WhenAny(inFlight);
+            inFlight.Remove(finished);
+            await finished;
+        }
+
+        try
+        {
+            foreach (var chunk in ChunkOrder())
+            {
+                token.ThrowIfCancellationRequested();
+                if (Volatile.Read(ref entry.CacheVersion) != startVersion)
+                {
+                    linked.Cancel();
+                    break;
+                }
+
+                if (IsPreempted())
+                {
+                    preempted = true;
+                    break;
+                }
+
+                if (launched >= budget || _cache.Count(fileId) >= count)
+                {
+                    break;
+                }
+
+                if (_cache.Contains(fileId, chunk))
+                {
+                    continue;
+                }
+
+                while (true)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (Volatile.Read(ref entry.CacheVersion) != startVersion)
+                    {
+                        linked.Cancel();
+                        goto Finish;
+                    }
+
+                    if (IsPreempted())
+                    {
+                        preempted = true;
+                        goto Finish;
+                    }
+
+                    if (Volatile.Read(ref _activeDemandReads) > 0)
+                    {
+                        if (inFlight.Count > 0)
+                        {
+                            var delay = Task.Delay(25, token);
+                            var done = await Task.WhenAny([.. inFlight, delay]);
+                            if (done is Task<byte[]> completed)
+                            {
+                                inFlight.Remove(completed);
+                                await completed;
+                            }
+                            else
+                            {
+                                await delay;
+                            }
+                        }
+                        else
+                        {
+                            await Task.Delay(25, token);
+                        }
+
+                        continue;
+                    }
+
+                    if (inFlight.Count < maxConcurrent)
+                    {
+                        break;
+                    }
+
+                    await DrainOneAsync();
+                }
+
+                if (_cache.Contains(fileId, chunk))
+                {
+                    continue;
+                }
+
+                inFlight.Add(ReadAsync(entry, chunk, token));
+                launched++;
+            }
+
+        Finish:
+            while (inFlight.Count > 0)
+            {
+                await DrainOneAsync();
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
+            preempted = false;
         }
         catch (Exception ex) when (IsTransferError(ex))
         {
-            if (!token.IsCancellationRequested)
+            preempted = false;
+            transferError = ex;
+            linked.Cancel();
+        }
+        finally
+        {
+            // observe every started task so cancellation or errors never leave unobserved task exceptions
+            foreach (var pending in inFlight)
             {
-                Post(() => Error?.Invoke("Unable to download this item right now. Check the uploader."));
+                try
+                {
+                    await pending;
+                }
+                catch (Exception)
+                {
+                }
             }
         }
 
-        return false;
+        if (transferError is not null && !stop.IsCancellationRequested && !entry.Stop.IsCancellationRequested)
+        {
+            Post(() => Error?.Invoke("Unable to download this item right now. Check the uploader."));
+        }
+
+        return preempted && !stop.IsCancellationRequested && !entry.Stop.IsCancellationRequested;
     }
 
     // reads live cache, transfer speed, latency and error counters for one queued room file

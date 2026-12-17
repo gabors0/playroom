@@ -27,6 +27,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // local audio playback over the queue
     public PlayerViewModel Player { get; }
 
+    // live sync and transfer diagnostics shown on request
+    public SyncDetailsViewModel SyncDetails { get; }
+
     // OS media transport controls and sleep inhibition
     private readonly OsMediaController _osMedia;
 
@@ -314,6 +317,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ICommand PlayTrackCommand { get; }
 
+    public ICommand ToggleSyncDetailsCommand { get; }
+
     public ICommand RemoveTrackCommand => _removeTrackCommand;
 
     public ICommand ClearQueueCommand => _clearQueueCommand;
@@ -395,6 +400,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             osMediaBackend ?? new NullOsMediaBackend(),
             sleepInhibitor ?? new NullSleepInhibitor());
 
+        SyncDetails = new SyncDetailsViewModel(
+            () => _session,
+            () => CurrentRoom,
+            Player,
+            Queue,
+            CanSyncTrack,
+            SyncTrackNow);
+
         ExitCommand = new RelayCommand(exitApp);
         _sendChatMessageCommand = new RelayCommand(SendChatMessage,
             () => IsInNetworkedRoom && !IsConnecting && !string.IsNullOrWhiteSpace(ChatDraft));
@@ -418,6 +431,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
+        ToggleSyncDetailsCommand = new RelayCommand(() => SyncDetails.Toggle());
         SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
         SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
         UseDefaultThemeCommand = new RelayCommand(() =>
@@ -532,6 +546,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        SyncDetails.Dispose();
         Player.Stop();
         _osMedia.Dispose();
         CloseConnection();
@@ -736,6 +751,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public void OpenSyncDetails(QueueTrackViewModel? track) => SyncDetails.Open(track);
+
     private void RemoveTrack(QueueTrackViewModel? track)
     {
         if (track is null || !CanEditQueue)
@@ -804,6 +821,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void LeaveRoom()
     {
+        SyncDetails.Close();
         Player.Stop();
         CloseConnection();
         ClearDiscovery();

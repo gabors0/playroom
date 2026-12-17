@@ -134,6 +134,7 @@ public partial class MainWindow : Window
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.ChatMessages.CollectionChanged -= OnChatMessagesChanged;
         _viewModel.Player.PropertyChanged -= OnPlayerPropertyChanged;
+        _viewModel.SyncDetails.Close();
         _viewModel.Player.Stop();
         _viewModel = null;
     }
@@ -525,6 +526,10 @@ public partial class MainWindow : Window
                         menuItem.IsVisible = showSyncNow;
                         menuItem.IsEnabled = canSyncNow;
                         break;
+                    case "SyncDetails":
+                        menuItem.IsVisible = showSyncNow;
+                        menuItem.IsEnabled = showSyncNow;
+                        break;
                 }
 
                 if (menuItem.IsVisible)
@@ -578,6 +583,22 @@ public partial class MainWindow : Window
         if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
         {
             _viewModel.SyncTrackNow(track);
+        }
+    }
+
+    private void OnQueueItemSyncDetailsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel.OpenSyncDetails(track);
+        }
+    }
+
+    private async void OnCopySyncDetailsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && await TryCopyTextAsync(_viewModel.SyncDetails.BuildReportText()))
+        {
+            _viewModel.SyncDetails.NotifyCopied();
         }
     }
 
@@ -805,10 +826,16 @@ public partial class MainWindow : Window
         var hasAlt = (e.KeyModifiers & KeyModifiers.Alt) != 0;
         var hasShift = (e.KeyModifiers & KeyModifiers.Shift) != 0;
 
-        // escape clears focus from text boxes and dismisses status errors
+        // escape clears focus from text boxes, closes sync details and dismisses status errors
         if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
         {
             var handled = false;
+
+            if (_viewModel.SyncDetails.IsOpen)
+            {
+                _viewModel.SyncDetails.Close();
+                handled = true;
+            }
 
             if (_viewModel.HasStatusError)
             {

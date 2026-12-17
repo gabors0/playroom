@@ -122,18 +122,30 @@
                                             IsVisible="{Binding IsImporting}" />
                                 </Panel>
                             </Border>
-                            <Button HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    Margin="8"
-                                    Padding="6"
-                                    MinHeight="0"
-                                    MinWidth="0"
-                                    Command="{Binding TheaterCommand}"
-                                    ToolTip.Tip="Enter fullscreen (F)"
-                                    Background="#990D1020"
-                                    Foreground="White">
-                                <PathIcon Data="{StaticResource Expand}" Width="14" Height="14" />
-                            </Button>
+                            <StackPanel HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Margin="8"
+                                        Orientation="Horizontal"
+                                        Spacing="6">
+                                <Button Padding="6"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        Command="{Binding MaximizeVideoCommand}"
+                                        ToolTip.Tip="Maximize in window (T)"
+                                        Background="#990D1020"
+                                        Foreground="White">
+                                    <PathIcon Data="{StaticResource WindowMaximizeVideo}" Width="14" Height="14" />
+                                </Button>
+                                <Button Padding="6"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        Command="{Binding TheaterCommand}"
+                                        ToolTip.Tip="Enter fullscreen (F)"
+                                        Background="#990D1020"
+                                        Foreground="White">
+                                    <PathIcon Data="{StaticResource Expand}" Width="14" Height="14" />
+                                </Button>
+                            </StackPanel>
                         </Panel>
                     </Border>
 
@@ -1280,7 +1292,7 @@
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
                     <Grid ColumnDefinitions="Auto,*"
-                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                           ColumnSpacing="16"
                           RowSpacing="8">
                         <Border Grid.Row="0" Grid.Column="0" Classes="kbd">
@@ -1309,50 +1321,55 @@
                         <TextBlock Grid.Row="4" Grid.Column="1" Text="Toggle video fullscreen" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="5" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+↑ / Ctrl+↓" Classes="kbd" />
+                            <TextBlock Text="T" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Increase or decrease volume" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Maximize video in window" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="6" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+O" Classes="kbd" />
+                            <TextBlock Text="Ctrl+↑ / Ctrl+↓" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Add music or video files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Increase or decrease volume" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="7" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Delete" Classes="kbd" />
+                            <TextBlock Text="Ctrl+O" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Remove selected track from queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Add music or video files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="8" Grid.Column="0" Classes="kbd">
+                            <TextBlock Text="Delete" Classes="kbd" />
+                        </Border>
+                        <TextBlock Grid.Row="8" Grid.Column="1" Text="Remove selected track from queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+
+                        <Border Grid.Row="9" Grid.Column="0" Classes="kbd">
                             <Panel>
                                 <TextBlock Text="Ctrl+1–4" Classes="kbd" IsVisible="{Binding !IsLocalMode}" />
                                 <TextBlock Text="Ctrl+1" Classes="kbd" IsVisible="{Binding IsLocalMode}" />
                             </Panel>
                         </Border>
-                        <Panel Grid.Row="8" Grid.Column="1" VerticalAlignment="Center">
+                        <Panel Grid.Row="9" Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="Switch between Queue, Room, Chat, Settings" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                             <TextBlock Text="Focus queue" IsVisible="{Binding IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                         </Panel>
 
-                        <Border Grid.Row="9" Grid.Column="0" Classes="kbd">
+                        <Border Grid.Row="10" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Ctrl+Tab" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="9" Grid.Column="1" Text="Cycle through tabs" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
-
-                        <Border Grid.Row="10" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+," Classes="kbd" />
-                        </Border>
-                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Open Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Cycle through tabs" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="11" Grid.Column="0" Classes="kbd">
+                            <TextBlock Text="Ctrl+," Classes="kbd" />
+                        </Border>
+                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Open Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+
+                        <Border Grid.Row="12" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Esc" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Leave text field, close overlay or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="12" Grid.Column="1" Text="Leave text field, close overlay or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
-                        <Border Grid.Row="12" Grid.Column="0" Classes="kbd" IsVisible="{Binding !IsLocalMode}">
+                        <Border Grid.Row="13" Grid.Column="0" Classes="kbd" IsVisible="{Binding !IsLocalMode}">
                             <TextBlock Text="/" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="12" Grid.Column="1" Text="Focus chat input" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="13" Grid.Column="1" Text="Focus chat input" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                     </Grid>
                 </StackPanel>
             </ScrollViewer>
@@ -1820,15 +1837,41 @@
                                                 Command="{Binding CancelImportCommand}"
                                                 IsVisible="{Binding IsImporting}" />
                                     </Panel>
-                                    <Button Theme="{DynamicResource BorderlessButton}"
+                                    <Button x:Name="OverlayWindowVideoButton"
+                                            Theme="{DynamicResource BorderlessButton}"
+                                            Focusable="False"
+                                            Padding="6"
+                                            MinHeight="0"
+                                            MinWidth="0"
+                                            Command="{Binding MaximizeVideoCommand}"
+                                            ToolTip.Tip="{Binding MaximizeVideoTooltip}"
+                                            Foreground="White">
+                                        <Panel>
+                                            <PathIcon Data="{StaticResource WindowMaximizeVideo}"
+                                                      Width="14" Height="14"
+                                                      IsVisible="{Binding !IsVideoWindowMaximized}" />
+                                            <PathIcon Data="{StaticResource WindowRestoreVideo}"
+                                                      Width="14" Height="14"
+                                                      IsVisible="{Binding IsVideoWindowMaximized}" />
+                                        </Panel>
+                                    </Button>
+                                    <Button x:Name="OverlayFullscreenVideoButton"
+                                            Theme="{DynamicResource BorderlessButton}"
                                             Focusable="False"
                                             Padding="6"
                                             MinHeight="0"
                                             MinWidth="0"
                                             Command="{Binding TheaterCommand}"
-                                            ToolTip.Tip="Exit fullscreen (Esc / F)"
+                                            ToolTip.Tip="{Binding FullscreenVideoTooltip}"
                                             Foreground="White">
-                                        <PathIcon Data="{StaticResource Expand}" Width="14" Height="14" />
+                                        <Panel>
+                                            <PathIcon Data="{StaticResource Expand}"
+                                                      Width="14" Height="14"
+                                                      IsVisible="{Binding !IsVideoFullscreen}" />
+                                            <PathIcon Data="{StaticResource Collapse}"
+                                                      Width="14" Height="14"
+                                                      IsVisible="{Binding IsVideoFullscreen}" />
+                                        </Panel>
                                     </Button>
                                 </StackPanel>
                             </Grid>

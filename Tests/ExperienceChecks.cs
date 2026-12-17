@@ -272,17 +272,20 @@ internal static class ExperienceChecks
     private static async Task CheckVideoFullscreenAsync(DirectoryInfo directory)
     {
         var settings = new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen.json"));
-        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var player = new FakeMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
         var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
         window.Show();
         try
         {
             var sampleVideo = Path.Combine(directory.FullName, "sample.mp4");
             File.WriteAllBytes(sampleVideo, [0x00, 0x00, 0x00, 0x18]);
+            var sampleAudio = CreateTestWav(directory, "sample-audio.wav", seconds: 10);
             vm.CreateRoomCommand.Execute(null);
             await vm.AddLocalFilesAsync([sampleVideo]);
             await Until(() => vm.Queue.Count == 1, "video added to room queue");
             vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.IsPlaying, "video started playing");
 
             var overlay = window.FindControl<Panel>("FullscreenVideoOverlay")
                 ?? throw new InvalidOperationException("FullscreenVideoOverlay not found");
@@ -295,17 +298,40 @@ internal static class ExperienceChecks
             var inlineScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
             var inlineContainer = inlineScreen.FindAncestorOfType<Border>()
                 ?? throw new InvalidOperationException("Inline video container not found");
-            Check(vm.Player.HasVideo && vm.ShowInlineVideo && !vm.ShowVideoLarge && !overlay.IsVisible,
+            Check(vm.Player.HasVideo && vm.ShowInlineVideo && !vm.ShowVideoLarge &&
+                  vm.VideoViewMode == VideoViewMode.Inline && !overlay.IsVisible,
                 "normal video playback shows inline video only");
             Check(Math.Abs(inlineContainer.Bounds.Height - 220) <= 1,
                 $"inline video container is 220px tall (got {inlineContainer.Bounds.Height:0.#})");
 
-            // enter fullscreen
-            vm.TheaterCommand.Execute(null);
+            // enter in-window maximize via T shortcut without changing WindowState
+            Check(window.WindowState == WindowState.Normal, "window starts in Normal state");
+            window.KeyPressQwerty(PhysicalKey.T, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.T, RawInputModifiers.None);
             await Until(() => overlay.IsEffectivelyVisible &&
                               Math.Abs(overlay.Bounds.Width - window.ClientSize.Width) <= 1 &&
                               Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
-                "fullscreen overlay fills window bounds");
+                "in-window video overlay fills client area");
+            Check(vm.IsVideoWindowMaximized && !vm.IsVideoFullscreen && vm.ShowVideoLarge &&
+                  !vm.ShowInlineVideo && window.WindowState == WindowState.Normal,
+                "in-window maximize keeps WindowState normal");
+
+            // resizing and maximizing the window while in in-window mode keeps the overlay active and sized
+            window.Width = 1080;
+            window.Height = 620;
+            await Until(() => Math.Abs(overlay.Bounds.Width - 1080) <= 1 && Math.Abs(overlay.Bounds.Height - 620) <= 1,
+                "in-window video overlay resizes with the window");
+            window.WindowState = WindowState.Maximized;
+            Check(vm.IsVideoWindowMaximized && window.WindowState == WindowState.Maximized,
+                "user can maximize the window while in in-window video mode");
+
+            // switch from in-window -> fullscreen (saves Maximized pre-fullscreen state)
+            vm.TheaterCommand.Execute(null);
+            await Until(() => vm.IsVideoFullscreen && window.WindowState == WindowState.FullScreen &&
+                              overlay.IsEffectivelyVisible &&
+                              Math.Abs(overlay.Bounds.Width - window.ClientSize.Width) <= 1 &&
+                              Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
+                "switching in-window to fullscreen enters OS fullscreen");
             var fullscreenScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
             Check(vm.ShowVideoLarge && !vm.ShowInlineVideo && !ReferenceEquals(fullscreenScreen, inlineScreen),
                 "fullscreen switches to dedicated VideoScreen");
@@ -331,22 +357,65 @@ internal static class ExperienceChecks
             vm.Player.PlayPauseCommand.Execute(null);
             await Until(() => !vm.Player.IsPlaying && !controls.IsVisible, "paused frames also hide the overlay");
 
-            // exit fullscreen
-            vm.TheaterCommand.Execute(null);
+            // switch from fullscreen -> in-window restores the pre-fullscreen Maximized WindowState
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized && !vm.IsVideoFullscreen && vm.ShowVideoLarge &&
+                  overlay.IsEffectivelyVisible && window.WindowState == WindowState.Maximized,
+                "switching fullscreen to in-window restores prior Maximized window state");
+
+            // Esc leaves in-window mode without changing WindowState
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             await Until(() => !overlay.IsVisible &&
                               window.GetVisualDescendants().OfType<VideoScreen>().Count(s => s.IsEffectivelyVisible) == 1,
-                "exiting fullscreen restores inline video");
+                "Esc exits in-window mode and restores inline video");
             var restoredScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
             Check(!vm.ShowVideoLarge && vm.ShowInlineVideo && ReferenceEquals(restoredScreen, inlineScreen) &&
-                  wideTabs.IsEffectivelyVisible,
-                "exiting fullscreen restores inline video and wide layout cleanly");
+                  wideTabs.IsEffectivelyVisible && window.WindowState == WindowState.Maximized,
+                "exiting in-window mode restores inline video and keeps window state");
 
+            // entering and leaving fullscreen from Normal restores Normal state
+            window.WindowState = WindowState.Normal;
+            vm.TheaterCommand.Execute(null);
+            Check(vm.IsVideoFullscreen && window.WindowState == WindowState.FullScreen, "fullscreen entered from Normal");
+            vm.TheaterCommand.Execute(null);
+            Check(vm.VideoViewMode == VideoViewMode.Inline && window.WindowState == WindowState.Normal,
+                "exiting fullscreen restores Normal window state");
+
+            // mode ends when video ends
+            vm.Player.PlayPauseCommand.Execute(null);
+            await Until(() => player.IsPlaying, "video resumed before end check");
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized, "entered in-window mode before video end");
+            player.RaiseEnded();
+            await Until(() => !vm.Player.HasVideo && vm.VideoViewMode == VideoViewMode.Inline && !overlay.IsVisible,
+                "video ending exits in-window maximize mode");
+
+            // mode ends when switching to audio
+            await vm.AddLocalFilesAsync([sampleAudio]);
+            await Until(() => vm.Queue.Count == 2, "audio track added alongside video");
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.HasVideo, "video active again");
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized, "entered in-window mode before audio switch");
+            vm.PlayTrackCommand.Execute(vm.Queue[1]);
+            await Until(() => !vm.Player.HasVideo && vm.VideoViewMode == VideoViewMode.Inline && !overlay.IsVisible,
+                "switching to audio exits in-window maximize mode");
+
+            // mode ends when leaving the room
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.HasVideo, "video active before clear and leave checks");
             vm.ClearQueueCommand.Execute(null);
             Check(vm.IsClearQueuePending && vm.ClearQueueMessage.Contains("everyone"), "room clear explains its scope");
             await vm.AddLocalFilesAsync([sampleVideo]);
             vm.ConfirmClearQueueCommand.Execute(null);
-            Check(!vm.IsClearQueuePending && vm.Queue.Count == 2, "queue changes invalidate a pending confirmation");
+            Check(!vm.IsClearQueuePending && vm.Queue.Count == 3, "queue changes invalidate a pending confirmation");
+
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized && overlay.IsVisible, "in-window maximize active before leaving room");
             vm.LeaveRoomCommand.Execute(null);
+            Check(vm.VideoViewMode == VideoViewMode.Inline && !vm.ShowVideoLarge && !overlay.IsVisible,
+                "leaving room exits in-window maximize mode");
         }
         finally
         {
@@ -594,11 +663,8 @@ internal static class ExperienceChecks
         public event Action<TimeSpan>? PositionChanged;
         public event Action<TimeSpan>? DurationChanged;
         public event Action<bool>? PlaybackStateChanged;
-        public event Action? MediaEnded
-        {
-            add { }
-            remove { }
-        }
+        public event Action? MediaEnded;
+        public void RaiseEnded() => MediaEnded?.Invoke();
         public event Action<string>? PlaybackError
         {
             add { }

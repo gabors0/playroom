@@ -151,7 +151,7 @@ internal static class ThemeResourceApplier
             ApplyDokiSurfaces(doki);
         }
 
-        ApplyPlayroomSurfaces(input, baseWindowColor, toolbarBaseColor, cardBaseColor);
+        ApplyPlayroomSurfaces(input, effectiveIsDark, baseWindowColor, toolbarBaseColor, cardBaseColor);
     }
 
     private static void ResolveBaseSurfaces(ThemePaletteInput input, Color accent,
@@ -226,25 +226,44 @@ internal static class ThemeResourceApplier
         SetBrush("SemiColorText3", text3);
     }
 
-    private static void ApplyPlayroomSurfaces(ThemePaletteInput input,
+    private static void ApplyPlayroomSurfaces(ThemePaletteInput input, bool effectiveIsDark,
         Color baseWindowColor, Color toolbarBaseColor, Color cardBaseColor)
     {
         SetBrush("PlayroomWindowBackground", baseWindowColor);
 
         if (input.HasBackgroundImage)
         {
-            // keep main content surface transparent so background art shows through without double-attenuation
-            SetBrush("PlayroomSurfaceBackground", Colors.Transparent);
-            SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, 0xDC));
-            SetBrush("PlayroomCardBackground", WithAlpha(cardBaseColor, 0xE6));
+            // map the 5%–100% opacity slider to a single uniform veil across panels, toolbars and tabs
+            // so the artwork stays visible without double-darkening or losing text readability at high opacity
+            var normalized = (Math.Clamp(input.BackgroundOpacity, 0.05, 1.0) - 0.05) / 0.95;
+            var artVisibility = 0.05 + 0.33 * Math.Pow(normalized, 0.72);
+            var surfaceAlpha = (byte)Math.Clamp(Math.Round((1.0 - artVisibility) * 255.0), 0x98, 0xF2);
+
+            SetBrush("PlayroomSurfaceBackground", WithAlpha(baseWindowColor, surfaceAlpha));
+            SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, surfaceAlpha));
+            SetBrush("PlayroomTabStripBackground", WithAlpha(toolbarBaseColor, surfaceAlpha));
+
+            // cards and bordered lists sit on PlayroomSurfaceBackground, so use a light tint instead of stacking a second opaque layer
+            var tint = effectiveIsDark ? Colors.White : Colors.Black;
+            var cardTint = WithAlpha(tint, effectiveIsDark ? (byte)0x10 : (byte)0x08);
+            SetBrush("PlayroomCardBackground", cardTint);
+            SetBrush("PlayroomListBackground", cardTint);
             SetBrush("PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
-            ManagedResources["PlayroomBgArtOpacity"] = Math.Clamp(input.BackgroundOpacity, 0.05, 1.0);
+
+            // keep Semi control fills consistently translucent across Light, Dark, Black AMOLED and Doki themes
+            SetBrush("SemiColorFill0", WithAlpha(tint, effectiveIsDark ? (byte)0x1E : (byte)0x10));
+            SetBrush("SemiColorFill1", WithAlpha(tint, effectiveIsDark ? (byte)0x2B : (byte)0x1A));
+            SetBrush("SemiColorFill2", WithAlpha(tint, effectiveIsDark ? (byte)0x38 : (byte)0x24));
+
+            ManagedResources["PlayroomBgArtOpacity"] = 1.0;
         }
         else
         {
             SetBrush("PlayroomSurfaceBackground", baseWindowColor);
             SetBrush("PlayroomToolbarBackground", toolbarBaseColor);
+            SetBrush("PlayroomTabStripBackground", Colors.Transparent);
             SetBrush("PlayroomCardBackground", cardBaseColor);
+            SetBrush("PlayroomListBackground", Colors.Transparent);
             SetBrush("PlayroomModalBackground", cardBaseColor);
             ManagedResources["PlayroomBgArtOpacity"] = 0.0;
         }

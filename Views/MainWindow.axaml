@@ -57,20 +57,25 @@
         <Style Selector="Border.swatchRing.selected">
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorText0}" />
         </Style>
+        <Style Selector="TabControl /template/ DockPanel > Panel:nth-child(1)">
+            <Setter Property="Background" Value="{DynamicResource PlayroomTabStripBackground}" />
+        </Style>
     </Window.Styles>
 
     <Window.Resources>
         <!-- queue view -->
         <DataTemplate x:Key="QueueView" x:DataType="vm:MainWindowViewModel">
-            <Panel Background="{DynamicResource PlayroomSurfaceBackground}">
-                <TextBlock Text="Join or create a room to see its queue."
-                           IsVisible="{Binding !IsUserInRoom}"
-                           Classes="muted"
-                           TextWrapping="Wrap"
-                           TextAlignment="Center"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Margin="20" />
+            <Panel>
+                <Panel IsVisible="{Binding !IsUserInRoom}"
+                       Background="{DynamicResource PlayroomSurfaceBackground}">
+                    <TextBlock Text="Join or create a room to see its queue."
+                               Classes="muted"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Margin="20" />
+                </Panel>
 
                 <Grid RowDefinitions="Auto,Auto,Auto,*"
                       IsVisible="{Binding IsUserInRoom}">
@@ -253,17 +258,19 @@
 
                     <!-- queue list -->
                     <Panel Grid.Row="3">
-                        <StackPanel IsVisible="{Binding IsQueueEmptyInRoom}"
-                                    Spacing="10"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    Margin="20">
-                            <TextBlock Text="No tracks in the queue yet. Drop music or video files here."
-                                       Classes="muted"
-                                       TextWrapping="Wrap"
-                                       TextAlignment="Center"
-                                       HorizontalAlignment="Center" />
-                        </StackPanel>
+                        <Panel IsVisible="{Binding IsQueueEmptyInRoom}"
+                               Background="{DynamicResource PlayroomSurfaceBackground}">
+                            <StackPanel Spacing="10"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Margin="20">
+                                <TextBlock Text="No tracks in the queue yet. Drop music or video files here."
+                                           Classes="muted"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"
+                                           HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Panel>
 
                         <Grid RowDefinitions="Auto,*"
                               IsVisible="{Binding HasQueueTracks}">
@@ -307,7 +314,7 @@
                                      ItemsSource="{Binding Queue}"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                     Background="Transparent"
+                                     Background="{DynamicResource PlayroomSurfaceBackground}"
                                      DoubleTapped="OnQueueDoubleTapped"
                                      KeyDown="OnQueueKeyDown">
                                 <ListBox.Styles>
@@ -732,7 +739,7 @@
                            Margin="0 10 0 2" />
                 <ListBox Grid.Row="4"
                          ItemsSource="{Binding CurrentRoom.Members}"
-                         Background="Transparent"
+                         Background="{DynamicResource PlayroomListBackground}"
                          BorderBrush="{DynamicResource SemiColorBorder}"
                          BorderThickness="1"
                          CornerRadius="4"
@@ -1323,19 +1330,22 @@
 
         <!-- chat ui -->
         <DataTemplate x:Key="ChatView" x:DataType="vm:MainWindowViewModel">
-            <Panel Background="{DynamicResource PlayroomSurfaceBackground}">
-                <TextBlock Text="Join or create a room to chat."
-                           IsVisible="{Binding !IsUserInRoom}"
-                           Classes="muted"
-                           TextWrapping="Wrap"
-                           TextAlignment="Center"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Margin="20" />
+            <Panel>
+                <Panel IsVisible="{Binding !IsUserInRoom}"
+                       Background="{DynamicResource PlayroomSurfaceBackground}">
+                    <TextBlock Text="Join or create a room to chat."
+                               Classes="muted"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Margin="20" />
+                </Panel>
 
                 <Grid RowDefinitions="*,Auto"
                       IsVisible="{Binding IsUserInRoom}">
-                    <Panel Grid.Row="0">
+                    <Panel Grid.Row="0"
+                           Background="{DynamicResource PlayroomSurfaceBackground}">
                         <TextBlock Text="No messages yet."
                                    IsVisible="{Binding IsChatEmptyInRoom}"
                                    Classes="muted"
@@ -1419,7 +1429,6 @@
                    Stretch="UniformToFill"
                    HorizontalAlignment="Center"
                    VerticalAlignment="Center"
-                   Margin="0,0,0,74"
                    Opacity="{DynamicResource PlayroomBgArtOpacity}"
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
         </Panel>
@@ -1438,6 +1447,10 @@
                 <ContentControl Grid.Column="0"
                                 Content="{Binding}"
                                 ContentTemplate="{StaticResource QueueView}" />
+
+                <Border Grid.Column="1"
+                        IsHitTestVisible="False"
+                        Background="{DynamicResource PlayroomSurfaceBackground}" />
 
                 <GridSplitter Grid.Column="1"
                               Width="5"

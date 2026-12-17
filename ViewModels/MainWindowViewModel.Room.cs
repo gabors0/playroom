@@ -287,6 +287,7 @@ public partial class MainWindowViewModel
         session.Updated += ApplyUpdate;
         session.Disconnected += OnDisconnected;
         session.Media.Progress += OnCacheProgress;
+        session.Media.ActiveCacheChanged += OnActiveCacheChanged;
         session.Media.Error += ShowStatusError;
         session.MemberBuffered += OnMemberBuffered;
         session.Start();
@@ -304,6 +305,18 @@ public partial class MainWindowViewModel
             {
                 _ = UpdateCoverAsync(item);
             }
+        }
+        if (Player.CurrentTrack?.FileId == fileId)
+        {
+            Player.RefreshBufferedPosition(force: percent >= 100);
+        }
+    }
+
+    private void OnActiveCacheChanged(Guid fileId)
+    {
+        if (Player.CurrentTrack?.FileId == fileId)
+        {
+            Player.RefreshBufferedPosition(force: false);
         }
     }
 
@@ -479,6 +492,7 @@ public partial class MainWindowViewModel
             _session.Updated -= ApplyUpdate;
             _session.Disconnected -= OnDisconnected;
             _session.Media.Progress -= OnCacheProgress;
+            _session.Media.ActiveCacheChanged -= OnActiveCacheChanged;
             _session.Media.Error -= ShowStatusError;
             _session.MemberBuffered -= OnMemberBuffered;
             _session.Dispose();

@@ -47,6 +47,7 @@ internal sealed class RoomMedia : IDisposable
     private bool _disposed;
 
     public event Action<Guid, int, bool>? Progress;
+    public event Action<Guid>? ActiveCacheChanged;
     public event Action<string>? Error;
     internal string? CachePath => _cache.FilePath;
     public long CachedBytes => _cache.OccupiedBytes;
@@ -1068,6 +1069,7 @@ internal sealed class RoomMedia : IDisposable
             }
 
             Report(entry, index == 0);
+            NotifyActiveCacheChanged(entry, force: index == 0 || _cache.Count(entry.File.FileId) == entry.File.ChunkCount);
             return bytes;
         }
         finally
@@ -1096,6 +1098,32 @@ internal sealed class RoomMedia : IDisposable
                         entry.DisplayedPercent = latest;
                         Progress?.Invoke(entry.File.FileId, latest, report);
                     }
+                }
+            });
+        }
+    }
+
+    private void NotifyActiveCacheChanged(Entry entry, bool force)
+    {
+        if (!ReferenceEquals(entry, _activeEntry))
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        var last = Volatile.Read(ref entry.LastActiveNotifyMs);
+        if (!force && now - last < 250)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref entry.LastActiveNotifyMs, now, last) == last || force)
+        {
+            Post(() =>
+            {
+                if (!entry.Stop.IsCancellationRequested)
+                {
+                    ActiveCacheChanged?.Invoke(entry.File.FileId);
                 }
             });
         }
@@ -1151,6 +1179,7 @@ internal sealed class RoomMedia : IDisposable
         public int CacheVersion;
         public int Percent;
         public int DisplayedPercent;
+        public long LastActiveNotifyMs;
 
         public void SetCursor(int index)
         {

@@ -10,12 +10,13 @@ using static playroom.Tests.Program;
 
 namespace playroom.Tests;
 
-/// <summary>Headless checks for video buffering detection, room-wide pause-on-buffer, and seek bar buffer display.</summary>
+/// <summary>Headless checks for video buffering detection and seek bar buffer display.</summary>
 internal static class BufferingChecks
 {
     public static async Task RunAsync(DirectoryInfo directory)
     {
         await CheckPlayerBufferingStateAsync(directory);
+        await CheckBufferedSeekBarAsync(directory);
     }
 
     private static async Task CheckPlayerBufferingStateAsync(DirectoryInfo directory)
@@ -125,6 +126,140 @@ internal static class BufferingChecks
         {
             window.Close();
         }
+    }
+
+    private static async Task CheckBufferedSeekBarAsync(DirectoryInfo directory)
+    {
+        // 1. Contiguous cache mapping, gaps, and eviction exclusion
+        const int block = MediaOffer.BlockSize;
+        var offer = new MediaOffer(Guid.NewGuid(), 100L * block, ".mp4",
+            new TrackMetadata("Seek film", null, null, TimeSpan.FromSeconds(100), "seek.mp4"));
+        var track = new RoomTrack(Guid.NewGuid(), offer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false,
+            cacheCapacity: 32, largeFileThreshold: 20, readAheadChunks: 10))
+        {
+            var sender = new FakeChunkTransport(offer);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            media.Apply(new(Queue: [track]), _ => peer);
+            // paused at 0: read-ahead fills chunks 0..10 (11 chunks = 11% = 11 s)
+            await Until(() => media.IsChunkCached(offer.FileId, 10), "seek bar test filled initial read-ahead");
+            var end0 = media.GetBufferedEndSeconds(offer.FileId, 0, 100);
+            Check(end0 >= 10.5 && end0 <= 12.0,
+                $"contiguous buffered range at 0s maps chunks to approximate seconds (got {end0:F1}s)");
+
+            // uncached region far ahead reports playhead position (no false buffered bar)
+            var uncached = media.GetBufferedEndSeconds(offer.FileId, 70, 100);
+            Check(Math.Abs(uncached - 70) < 0.01,
+                $"uncached seek position reports no false buffered range ahead (got {uncached:F1}s)");
+
+            // advance past cache capacity (32 chunks) so early chunks 2..10 get evicted
+            foreach (var pos in new[] { 20, 40, 60 })
+            {
+                media.SetPositionHint(offer.FileId, TimeSpan.FromSeconds(pos), offer.Metadata.Duration);
+                await Until(() => media.IsChunkCached(offer.FileId, pos + 10),
+                    $"seek bar eviction test advanced to {pos + 10}");
+            }
+
+            Check(!media.IsChunkCached(offer.FileId, 5), "earlier chunk 5 was evicted from bounded cache");
+            var evictedCheck = media.GetBufferedEndSeconds(offer.FileId, 5, 100);
+            Check(Math.Abs(evictedCheck - 5) < 0.01,
+                $"evicted data is not shown as buffered (got {evictedCheck:F1}s at evicted 5s)");
+            var activeEnd = media.GetBufferedEndSeconds(offer.FileId, 60, 100);
+            Check(activeEnd >= 70.5 && activeEnd <= 72.0,
+                $"active read-ahead window still reports buffered range (got {activeEnd:F1}s at 60s)");
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // 2. Local files count as fully buffered and both sliders render PART_BufferedTrack
+        var engine = new FakeBufferingPlayer();
+        using var vm = new MainWindowViewModel(() => { }, engine,
+            new JsonSettingsService(Path.Combine(directory.FullName, "seekbar-ui.json")));
+        var window = new MainWindow { DataContext = vm };
+        window.Show();
+        try
+        {
+            vm.IsLocalMode = true;
+            var localPath = Path.Combine(directory.FullName, "local-movie.mp4");
+            await File.WriteAllBytesAsync(localPath, new byte[4096]);
+            var localTrack = new QueueTrackViewModel(
+                MediaSource.FromFile(localPath),
+                new TrackMetadata("Local movie", null, null, TimeSpan.FromSeconds(200), "local-movie.mp4"),
+                "Owner");
+            vm.Queue.Add(localTrack);
+            vm.Player.PlayTrack(localTrack);
+            Dispatcher.UIThread.RunJobs();
+
+            Check(vm.Player.DurationSeconds > 0 &&
+                  Math.Abs(vm.Player.BufferedPosition - vm.Player.DurationSeconds) < 0.01,
+                $"local file counts as fully buffered on PlayerViewModel ({vm.Player.BufferedPosition:F1}s / {vm.Player.DurationSeconds:F1}s)");
+
+            var seekSlider = window.FindControl<Slider>("SeekSlider");
+            var fsSeekSlider = window.FindControl<Slider>("FullscreenSeekSlider");
+            Check(seekSlider is BufferedSlider && fsSeekSlider is BufferedSlider,
+                "SeekSlider and FullscreenSeekSlider are BufferedSliders compatible with Slider");
+
+            var bufferedTrack = seekSlider!.GetVisualDescendants().OfType<Border>()
+                .FirstOrDefault(b => b.Name == "PART_BufferedTrack");
+            Check(bufferedTrack is { IsVisible: true } && bufferedTrack.Width > 50,
+                $"SeekSlider renders visible buffered track for local file (width={bufferedTrack?.Width:F1})");
+
+            // verify proportional width when partially buffered on BufferedSlider
+            var bufferedSlider = (BufferedSlider)seekSlider!;
+            var dur = vm.Player.DurationSeconds;
+            bufferedSlider.Value = dur * 0.25;
+            bufferedSlider.BufferedValue = dur * 0.625; // half of remaining 75%
+            Dispatcher.UIThread.RunJobs();
+            var halfWidth = bufferedTrack!.Width;
+            bufferedSlider.BufferedValue = dur; // full remaining 75%
+            Dispatcher.UIThread.RunJobs();
+            var fullWidth = bufferedTrack.Width;
+            Check(halfWidth > 10 && Math.Abs(halfWidth / fullWidth - 0.5) < 0.05,
+                $"buffered bar width scales accurately with BufferedValue ({halfWidth:F1} / {fullWidth:F1})");
+
+            // verify update frequency throttling on PlayerViewModel.RefreshBufferedPosition
+            vm.Player.BufferDisplayIntervalMs = 500;
+            var notifications = 0;
+            vm.Player.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(PlayerViewModel.BufferedPosition)) notifications++;
+            };
+            vm.Player.RefreshBufferedPosition(force: true);
+            notifications = 0;
+            for (var i = 0; i < 10; i++)
+            {
+                vm.Player.RefreshBufferedPosition(force: false);
+            }
+
+            Check(notifications == 0, "RefreshBufferedPosition throttles rapid updates within interval");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private sealed class FakeChunkTransport(MediaOffer offer) : IRoomTransport
+    {
+        private readonly System.Threading.Channels.Channel<RoomPacket> _replies =
+            System.Threading.Channels.Channel.CreateUnbounded<RoomPacket>();
+
+        public Task SendAsync<T>(T message)
+        {
+            var req = ((RoomPacket)(object)message!).Request!;
+            var bytes = new byte[offer.LengthOf(req.Index)];
+            _replies.Writer.TryWrite(new(Data: new ChunkData(req.RequestId, bytes)));
+            return Task.CompletedTask;
+        }
+
+        public void Control() => _replies.Writer.TryWrite(new(Update: new RoomUpdate()));
+
+        public async Task<T> ReceiveAsync<T>(CancellationToken cancellation = default) where T : class =>
+            (T)(object)await _replies.Reader.ReadAsync(cancellation);
+
+        public void Dispose() => _replies.Writer.TryComplete();
     }
 
     private sealed class FakeBufferingPlayer : IMediaPlayer

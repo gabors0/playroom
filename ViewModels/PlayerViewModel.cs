@@ -47,9 +47,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     internal int PreparingDebounceMs { get; set; } = 450;
     internal int EngineBufferingDebounceMs { get; set; } = 400;
     internal int PositionStallMs { get; set; } = 1200;
+    internal int BufferDisplayIntervalMs { get; set; } = 250;
 
     private readonly DispatcherTimer _bufferingTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private bool _isBuffering;
+    private double _bufferedPosition;
+    private long _lastBufferUpdateMs;
     private long _lastBufferingClearedMs;
     private long _preparingSinceMs;
     private bool _engineBuffering;
@@ -68,6 +71,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _syncCorrectionCount = 0;
             _lastSyncCorrection = null;
             _session = value;
+            RefreshBufferedPosition(force: true);
         }
     }
 
@@ -163,6 +167,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             }
 
             ResetBufferingState();
+            RefreshBufferedPosition(force: true);
         }
     }
 
@@ -240,6 +245,50 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     // seek bar range; never 0 so the empty bar keeps its thumb on the left
     public double SeekMaximum => Math.Max(DurationSeconds, 1);
+
+    // approximate end of the contiguous buffered range from the playhead, in seconds
+    public double BufferedPosition
+    {
+        get => _bufferedPosition;
+        private set => SetProperty(ref _bufferedPosition, value);
+    }
+
+    internal void RefreshBufferedPosition(bool force = false)
+    {
+        if (CurrentTrack is null || DurationSeconds <= 0)
+        {
+            _lastBufferUpdateMs = 0;
+            BufferedPosition = 0;
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (!force && BufferDisplayIntervalMs > 0 && now - _lastBufferUpdateMs < BufferDisplayIntervalMs)
+        {
+            return;
+        }
+
+        double next;
+        if (!CurrentTrack.IsRemote)
+        {
+            next = DurationSeconds;
+        }
+        else if (Session is { } session)
+        {
+            next = session.Media.GetBufferedEndSeconds(CurrentTrack.FileId, _position, DurationSeconds);
+        }
+        else
+        {
+            next = 0;
+        }
+
+        _lastBufferUpdateMs = now;
+        var clamped = Math.Clamp(next, 0, SeekMaximum);
+        if (force || Math.Abs(clamped - _bufferedPosition) >= 0.1 || clamped >= DurationSeconds || clamped <= _position)
+        {
+            BufferedPosition = clamped;
+        }
+    }
 
     public string TimeText =>
         $"{QueueTrackViewModel.FormatTime(TimeSpan.FromSeconds(Math.Floor(Position)))} / " +
@@ -433,6 +482,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         IsPlaying = state.Playing;
         ResetBufferingState();
         SetPositionFromPlayer(PlaybackSync.Position(state, session.Sync.NowMs, track.Duration) / 1000d);
+        RefreshBufferedPosition(force: true);
         if (!state.Playing)
         {
             // seeking a paused track updates its engine without starting playback
@@ -752,6 +802,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         var position = TimeSpan.FromSeconds(clamped);
         _mediaPlayer.Seek(position);
         Seeked?.Invoke(position);
+        RefreshBufferedPosition(force: true);
         UpdateBufferingTimer();
     }
 
@@ -1036,6 +1087,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             }
 
             SetPositionFromPlayer(position.TotalSeconds);
+            RefreshBufferedPosition(force: false);
         });
     }
 
@@ -1065,6 +1117,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 {
                     _isUpdatingPositionFromPlayer = wasUpdating;
                 }
+
+                RefreshBufferedPosition(force: true);
             }
         });
     }

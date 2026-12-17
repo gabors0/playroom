@@ -705,6 +705,37 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // checks whether local download or timeline realignment would do anything for this item
+    public bool CanSyncTrack(QueueTrackViewModel? track)
+    {
+        if (track is null || _session is not { } session || !IsInNetworkedRoom)
+        {
+            return false;
+        }
+
+        return ReferenceEquals(track, Player.CurrentTrack) ||
+               (track.IsRemote && session.Media.CanSync(track.FileId));
+    }
+
+    // starts caching a remote item locally and/or realigns the local player with the host timeline
+    public void SyncTrackNow(QueueTrackViewModel? track)
+    {
+        if (track is null || _session is not { } session || !IsInNetworkedRoom)
+        {
+            return;
+        }
+
+        if (track.IsRemote)
+        {
+            session.Media.SyncNow(track.FileId);
+        }
+
+        if (ReferenceEquals(track, Player.CurrentTrack))
+        {
+            Player.SyncNow();
+        }
+    }
+
     private void RemoveTrack(QueueTrackViewModel? track)
     {
         if (track is null || !CanEditQueue)

@@ -467,6 +467,58 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // locally realigns playback with the host timeline regardless of drift thresholds
+    internal bool SyncNow()
+    {
+        if (Session is not { } session || _roomPlayback is not { } state || CurrentTrack is null ||
+            state.TrackId != CurrentTrack.Id)
+        {
+            return false;
+        }
+
+        if (_pendingStart is not null)
+        {
+            return true;
+        }
+
+        var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
+        var targetSeconds = expectedMs / 1000d;
+
+        if (!state.Playing)
+        {
+            if (_hasLoadedCurrentTrack)
+            {
+                if (_mediaPlayer.IsPlaying)
+                {
+                    _mediaPlayer.Pause();
+                }
+
+                SeekEngine(targetSeconds);
+            }
+
+            IsPlaying = false;
+            SetPositionFromPlayer(targetSeconds);
+            return true;
+        }
+
+        if (!_hasLoadedCurrentTrack)
+        {
+            ApplyPlayback(state);
+            return true;
+        }
+
+        _nextCorrectionMs = Environment.TickCount64 + 2000;
+        SeekEngine(targetSeconds);
+        SetPositionFromPlayer(targetSeconds);
+        if (!_mediaPlayer.IsPlaying)
+        {
+            _mediaPlayer.Resume();
+        }
+
+        IsPlaying = true;
+        return true;
+    }
+
     internal void ReplaceLocalVideo(QueueTrackViewModel replacement)
     {
         var position = Position;

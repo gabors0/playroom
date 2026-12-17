@@ -18,6 +18,7 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
     private bool _disposed;
 
     internal string? FilePath => _disk?.Name;
+    internal int Capacity => _slots.Length;
 
     public long OccupiedBytes
     {

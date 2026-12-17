@@ -143,6 +143,41 @@ internal static class StreamingChecks
               "bounded cache evicts old chunks without corrupting new ones");
 
         await CheckUnavailableNextTrackAsync(track, original);
+        await CheckExplicitSyncAsync(track, original);
+    }
+
+    private static async Task CheckExplicitSyncAsync(RoomTrack first, byte[] original)
+    {
+        var second = first with { Id = Guid.NewGuid(), File = first.File with { FileId = Guid.NewGuid() } };
+        var third = first with { Id = Guid.NewGuid(), File = first.File with { FileId = Guid.NewGuid() } };
+        var fourth = first with { Id = Guid.NewGuid(), File = first.File with { FileId = Guid.NewGuid() } };
+        using var media = new RoomMedia(Guid.NewGuid(), hosting: false);
+        var sender = new StallingSender(original, holdIndex: 1) { HoldFileId = first.File.FileId };
+        using var peer = new MediaPeer(sender, media);
+        var reader = peer.ReceiveControlAsync();
+        var thirdComplete = false;
+        media.Progress += (id, value, _) => thirdComplete |= id == third.File.FileId && value == 100;
+        media.Apply(new(Queue: [first, second, third, fourth]), _ => peer);
+
+        await Until(() => sender.Held is not null, "ordinary prefetch stalled on first track");
+        Check(media.CanSync(third.File.FileId) && !thirdComplete,
+            "third track is neither current nor next and remains uncached while stopped");
+        Check(media.SyncNow(third.File.FileId), "explicit sync starts downloading third track immediately");
+        await Until(() => thirdComplete, "explicit sync downloads third track ahead of background prefetch");
+        Check(!media.CanSync(third.File.FileId) && !media.SyncNow(third.File.FileId),
+            "explicit sync reports nothing to do once fully cached");
+
+        // verify removal stops an in-flight explicit download cleanly
+        sender.HoldFileId = fourth.File.FileId;
+        sender.Held = null;
+        Check(media.SyncNow(fourth.File.FileId), "explicit sync starts on fourth track");
+        await Until(() => sender.Held?.FileId == fourth.File.FileId, "fourth track chunk held in flight");
+        media.Apply(new(Queue: [first, second, third]), _ => peer);
+        Check(!media.CanSync(fourth.File.FileId), "removing track cancels its explicit sync");
+
+        sender.Release();
+        sender.Control();
+        await reader.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
     private static async Task CheckUnavailableNextTrackAsync(RoomTrack current, byte[] original)
@@ -241,6 +276,7 @@ internal static class StreamingChecks
         private readonly Channel<RoomPacket> _replies = Channel.CreateUnbounded<RoomPacket>();
         public ConcurrentDictionary<int, int> Requests { get; } = new();
         public volatile ChunkRequest? Held;
+        public Guid? HoldFileId { get; set; }
         public Guid? Unavailable { get; init; }
         public volatile bool UnavailableRequested;
 
@@ -255,7 +291,7 @@ internal static class StreamingChecks
             }
 
             Requests.AddOrUpdate(request.Index, 1, (_, n) => n + 1);
-            if (request.Index == holdIndex)
+            if (request.Index == holdIndex && (HoldFileId is null || request.FileId == HoldFileId))
             {
                 Held = request;
             }

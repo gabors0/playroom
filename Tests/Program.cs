@@ -186,6 +186,8 @@ internal static class Program
         Check(_vm.Queue.Count == 2, "queued shorter second track");
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.Position.TotalSeconds > 0.4, "host playing");
+        Check(_vm.CanSyncTrack(_vm.Queue[0]) && !_vm.CanSyncTrack(_vm.Queue[1]),
+            "sync now enabled for current local track, disabled for non-current local track");
 
         if (service != null)
         {
@@ -244,6 +246,7 @@ internal static class Program
         await _vm.AddLocalFilesAsync([path]);
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.IsPlaying && _vm.CurrentRoom?.IsLocal == true, "solo mode still plays");
+        Check(!_vm.CanSyncTrack(_vm.Queue[0]), "sync now disabled in solo mode");
         _vm.IsLocalMode = false;
         Console.WriteLine(service == null ? "PASS: two-process room and solo playback" :
             "PASS: two-process WebRTC playback, upload and relay");

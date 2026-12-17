@@ -42,11 +42,12 @@ public sealed class JsonSettingsService
             var name = stored.UserName?.Trim();
             var dokiThemeId = stored.DokiThemeId?.Trim();
             var customBackgroundPath = stored.CustomBackgroundPath?.Trim();
-            var service = "";
-            if (!string.IsNullOrWhiteSpace(stored.SignalingUrl))
+            // older profiles saved a blank address even when the user never configured a server
+            var service = stored.SignalingDisabled ? "" : AppSettings.DefaultSignalingUrl;
+            if (!stored.SignalingDisabled && !string.IsNullOrWhiteSpace(stored.SignalingUrl))
             {
                 try { service = SignalingClient.ServiceUri(stored.SignalingUrl).GetLeftPart(UriPartial.Authority); }
-                catch (InvalidDataException) { /* leave invalid service addresses disabled */ }
+                catch (InvalidDataException) { service = ""; }
             }
 
             return stored with
@@ -55,6 +56,7 @@ public sealed class JsonSettingsService
                     ? name : "Guest",
                 Theme = Enum.IsDefined(stored.Theme) ? stored.Theme : ThemePreference.System,
                 SignalingUrl = service,
+                SignalingDisabled = service.Length == 0,
                 Preset = string.IsNullOrWhiteSpace(stored.Preset) ? "Default" : stored.Preset,
                 VideoQuality = Array.IndexOf(LinkImport.Qualities, stored.VideoQuality) >= 0 ? stored.VideoQuality : 1080,
                 AccentMode = Enum.IsDefined(stored.AccentMode) ? stored.AccentMode : AccentSource.Default,

@@ -27,7 +27,18 @@ internal static class SettingsChecks
                 AudioOnly: false },
             "existing settings retain their values and pick up new defaults");
         File.WriteAllText(path, """{"SignalingUrl":""}""");
-        Check(settings.Load().SignalingUrl == "", "blank signaling server stays disabled");
+        using (var vm = new MainWindowViewModel(() => { }, null, settings))
+        {
+            Check(vm.HasSignalingService && vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl,
+                "legacy blank server picks up the default");
+            vm.SignalingUrlDraft = "";
+            vm.SaveSignalingUrlCommand.Execute(null);
+            Check(settings.Load() is { SignalingUrl: "", SignalingDisabled: true },
+                "explicitly disabling online invites survives restart");
+            vm.SignalingUrlDraft = "https://example.test";
+            vm.SaveSignalingUrlCommand.Execute(null);
+            Check(settings.Load().SignalingUrl == "https://example.test", "custom signaling server persists");
+        }
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings(), "truncated preferences recover without crashing");
         File.WriteAllText(path, """

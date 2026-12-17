@@ -81,7 +81,7 @@ public partial class MainWindowViewModel
             if (_settings.SignalingUrl != url)
             {
                 StopSignaling();
-                SaveSettings(_settings with { SignalingUrl = url });
+                SaveSettings(_settings with { SignalingUrl = url, SignalingDisabled = url.Length == 0 });
             }
             else if (SettingsUnsaved) SaveSettings(_settings);
 

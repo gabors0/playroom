@@ -12,6 +12,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Join a room** by invite or local code, LAN address (default port `48392`), or a `playroom://` invite link.
 - **Internet rooms** use temporary codes. WebRTC and local or LAN guests can listen, chat and share the same queue together.
 - **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with an expand toggle, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
+- **Clear queue** asks for confirmation before removing all tracks. Choose **Cancel** or press `Esc` to keep playing.
 - **Queue & metadata** accepts dropped files, **Add files** (`Ctrl+O`), and public links. The app reads media tags and displays embedded album covers on the device that has the original.
 - **Playback** supports music and in-app video with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Each listener controls their own volume and mute.
 - **Room & Chat tabs** show connected members, live chat, and room controls. The owner can change roles or remove members. New and manual joins start as Guests.
@@ -49,7 +50,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Only share media you have permission to share.
 2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other listeners receive media through the room and need no extra tools.
-3. The owner or an Admin can double-click the item to play it for everyone. Use the expand toggle in the video player to expand it and `Esc` to restore the queue.
+3. The owner or an Admin can double-click the item to play it for everyone. Use the expand toggle in the video player to expand it and `Esc` to restore the queue. The fullscreen controls and cursor hide after 2.5 seconds of inactivity, even when paused. Move the pointer or press a key to bring them back.
 
 To search YouTube, type a song and artist in the same box. It shows up to ten YouTube results. Check the title, channel and duration or use **Preview** to open a result on YouTube. Select **+ Video** or **+ Audio** on the version you want. Only the search text goes into the YouTube search. Results stay on your device until you add one.
 
@@ -86,7 +87,7 @@ Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a 
 
 ### Listen over the internet
 
-1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Clearing it disables online invites.
+1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Older profiles with a blank address pick up the default. Clearing the address and selecting **Save** disables online invites across restarts.
 2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create invite code**. Share this temporary code privately.
 3. The guest enters the invite code and optional password under **Join a room** (using **Join with code** or a `playroom://` invite link). Playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
 4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.

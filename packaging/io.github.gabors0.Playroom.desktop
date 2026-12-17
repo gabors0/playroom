@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Playroom
+GenericName=Synchronized Media Player
+Comment=Listen to music and watch videos together in sync
+Exec=playroom
+TryExec=playroom
+Icon=io.github.gabors0.Playroom
+Terminal=false
+Categories=AudioVideo;Audio;Video;Player;
+Keywords=Music;Video;Sync;Watch;Listen;Room;Player;
+StartupNotify=true
+StartupWMClass=playroom

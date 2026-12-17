@@ -1,0 +1,210 @@
+name: CI & Flatpak Repo
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: flatpak-pages
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-and-validate:
+    name: Build & Validate Packaging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install packaging validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream
+
+      - name: Build Release (0 warnings, 0 errors)
+        run: dotnet build playroom.csproj -c Release -warnaserror
+
+      - name: Validate desktop entry
+        run: desktop-file-validate packaging/io.github.gabors0.Playroom.desktop
+
+      - name: Validate AppStream metainfo
+        run: appstreamcli validate --no-net packaging/io.github.gabors0.Playroom.metainfo.xml
+
+  flatpak:
+    name: Build Flatpak Repo & Bundle
+    runs-on: ubuntu-24.04
+    needs: build-and-validate
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install Flatpak builder, VLC 3, patchelf and GPG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flatpak flatpak-builder gnupg patchelf \
+            libvlc5 vlc-plugin-base vlc-plugin-video-output
+
+      - name: Publish self-contained linux-x64 app
+        run: |
+          dotnet publish playroom.csproj -c Release -r linux-x64 --self-contained true \
+            -o dist/flatpak/published-linux-x64 --disable-build-servers -warnaserror
+
+      - name: Stage app and VLC 3 for Flatpak
+        run: |
+          packaging/flatpak/stage-flatpak-app.sh \
+            dist/flatpak/published-linux-x64 \
+            dist/flatpak/staged-app
+
+      - name: Add Flathub remote
+        run: flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build Flatpak OSTree repository
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+          IS_PUBLISH_RUN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        run: |
+          set -euo pipefail
+          GPG_ARGS=()
+          GNUPGHOME=""
+          cleanup() {
+            if [ -n "${GNUPGHOME}" ] && [ -d "${GNUPGHOME}" ]; then
+              rm -rf "${GNUPGHOME}"
+            fi
+          }
+          trap cleanup EXIT
+
+          if [ "${IS_PUBLISH_RUN}" = "true" ]; then
+            if [ -z "${FLATPAK_GPG_PRIVATE_KEY:-}" ] || [ -z "${FLATPAK_GPG_KEY_ID:-}" ]; then
+              echo "::error::FLATPAK_GPG_PRIVATE_KEY and FLATPAK_GPG_KEY_ID secrets are required to publish the Flatpak repository."
+              exit 1
+            fi
+          fi
+
+          if [ -n "${FLATPAK_GPG_PRIVATE_KEY:-}" ] && [ -n "${FLATPAK_GPG_KEY_ID:-}" ]; then
+            GNUPGHOME="$(mktemp -d)"
+            export GNUPGHOME
+            chmod 700 "${GNUPGHOME}"
+            printf '%s\n' "${FLATPAK_GPG_PRIVATE_KEY}" | gpg --batch --import
+            GPG_ARGS=(--gpg-sign="${FLATPAK_GPG_KEY_ID}" --gpg-homedir="${GNUPGHOME}")
+          fi
+
+          flatpak-builder \
+            --user \
+            --force-clean \
+            --install-deps-from=flathub \
+            --default-branch=stable \
+            --repo=dist/flatpak/repo \
+            "${GPG_ARGS[@]}" \
+            dist/flatpak/build \
+            packaging/flatpak/io.github.gabors0.Playroom.yml
+
+          flatpak build-update-repo \
+            --generate-static-deltas \
+            --title="Playroom" \
+            "${GPG_ARGS[@]}" \
+            dist/flatpak/repo
+
+          if [ "${IS_PUBLISH_RUN}" = "true" ] && [ ! -f dist/flatpak/repo/summary.sig ]; then
+            echo "::error::Expected signed repository summary (dist/flatpak/repo/summary.sig) is missing."
+            exit 1
+          fi
+
+      - name: Verify shared libraries inside Flatpak runtime
+        run: |
+          set -euo pipefail
+          flatpak-builder --user --run dist/flatpak/build packaging/flatpak/io.github.gabors0.Playroom.yml sh -c '
+            set -eu
+            missing=$(
+              {
+                ldd /app/lib/playroom/playroom \
+                    /app/lib/playroom/datachannel.so \
+                    /app/lib/playroom/libvlc.so.5 \
+                    /app/lib/playroom/libvlccore.so.9
+                find /app/lib/playroom/vlc/lib -maxdepth 1 -type f -exec ldd {} +
+                find /app/lib/playroom/vlc/plugins -name "*.so" -exec ldd {} +
+              } | grep "not found" || true
+            )
+            if [ -n "$missing" ]; then
+              echo "Unresolved libraries inside org.freedesktop.Platform//26.08:" >&2
+              echo "$missing" >&2
+              exit 1
+            fi
+            echo "All binaries and VLC plugins resolved cleanly inside Flatpak runtime."
+          '
+
+      - name: Export .flatpak single-file bundle
+        run: |
+          flatpak build-bundle \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+            dist/flatpak/repo \
+            playroom.flatpak \
+            io.github.gabors0.Playroom \
+            stable
+
+      - name: Upload Flatpak bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: playroom-flatpak
+          path: playroom.flatpak
+          if-no-files-found: error
+
+      - name: Stage GitHub Pages Flatpak repository
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          cp -a dist/flatpak/repo _site/repo
+          cp packaging/flatpak/io.github.gabors0.Playroom.flatpakref _site/playroom.flatpakref
+          cp packaging/flatpak/io.github.gabors0.Playroom.flatpakref _site/io.github.gabors0.Playroom.flatpakref
+          cp packaging/flatpak/io.github.gabors0.Playroom.flatpakrepo _site/playroom.flatpakrepo
+          cp packaging/io.github.gabors0.Playroom.svg _site/io.github.gabors0.Playroom.svg
+          cp packaging/flatpak/pages-index.html _site/index.html
+          touch _site/.nojekyll
+
+      - name: Upload GitHub Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    name: Publish Flatpak Repo to GitHub Pages
+    runs-on: ubuntu-24.04
+    needs: flatpak
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

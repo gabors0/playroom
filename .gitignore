@@ -37,6 +37,10 @@ coverage.cobertura.xml
 # Publish and deployment output
 publish/
 artifacts/
+dist/
+_site/
+.flatpak-builder/
+*.flatpak
 
 # Logs and diagnostics
 *.log

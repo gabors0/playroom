@@ -1,0 +1,58 @@
+# Flatpak manifest for Playroom (io.github.gabors0.Playroom).
+#
+# Packages the self-contained .NET 10 linux-x64 publish output together with
+# bundled VLC 3 libraries/plugins staged under `dist/flatpak/staged-app/` by
+# `packaging/flatpak/stage-flatpak-app.sh`.
+#
+# Usage:
+#   ./packaging/flatpak/build-flatpak.sh --install
+#   ./packaging/flatpak/build-flatpak.sh --bundle dist/playroom.flatpak
+
+id: io.github.gabors0.Playroom
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: playroom
+
+finish-args:
+  # Avalonia 12 (Avalonia.X11) uses X11/XWayland on Linux (no native Wayland backend).
+  - --socket=x11
+  - --share=ipc
+  # OpenGL/GPU acceleration for Avalonia Skia and in-app video rendering.
+  - --device=dri
+  # LibVLC audio output (works with PulseAudio and PipeWire's pipewire-pulse).
+  - --socket=pulseaudio
+  # Loopback media proxy, LAN TLS rooms, WebRTC/STUN/signaling, and link imports.
+  - --share=network
+
+build-options:
+  # Preserve prebuilt .NET 10 apphost, CoreCLR, and native libraries intact.
+  strip: false
+  no-debuginfo: true
+
+modules:
+  - name: playroom
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/playroom /app/bin
+      - cp -a staged-app/. /app/lib/playroom/
+      - |
+        cat > /app/bin/playroom <<'EOF'
+        #!/bin/sh
+        export VLC_PLUGIN_PATH=/app/lib/playroom/vlc/plugins
+        exec /app/lib/playroom/playroom "$@"
+        EOF
+        chmod 755 /app/bin/playroom
+      - install -Dm644 io.github.gabors0.Playroom.desktop /app/share/applications/io.github.gabors0.Playroom.desktop
+      - install -Dm644 io.github.gabors0.Playroom.svg /app/share/icons/hicolor/scalable/apps/io.github.gabors0.Playroom.svg
+      - install -Dm644 io.github.gabors0.Playroom.metainfo.xml /app/share/metainfo/io.github.gabors0.Playroom.metainfo.xml
+    sources:
+      - type: dir
+        path: ../../dist/flatpak/staged-app
+        dest: staged-app
+      - type: file
+        path: ../io.github.gabors0.Playroom.desktop
+      - type: file
+        path: ../io.github.gabors0.Playroom.svg
+      - type: file
+        path: ../io.github.gabors0.Playroom.metainfo.xml

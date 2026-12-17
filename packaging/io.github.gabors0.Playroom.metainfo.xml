@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gabors0.Playroom</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Playroom</name>
+  <summary>Listen to music and watch videos together in sync</summary>
+
+  <developer id="io.github.gabors0">
+    <name>gabors0</name>
+  </developer>
+
+  <description>
+    <p>
+      Playroom is a desktop app for listening to music and watching videos together in private
+      rooms, in sync. One app acts as either the host or a client — create a room on your local
+      machine, over a private LAN, or across the internet using temporary invite codes and direct
+      WebRTC connections.
+    </p>
+    <ul>
+      <li>Synchronized playback with host-authoritative timing and automatic drift correction</li>
+      <li>Progressive chunked streaming and local caching without re-encoding media</li>
+      <li>Shared queue, live room chat, and role-based permissions (Owner, Admin, Member, Guest)</li>
+      <li>Local audio and video files, public single-item links, YouTube search, and offline local mode</li>
+      <li>Customizable themes including Light, Dark, Black (AMOLED), custom accents, and Doki Theme palettes</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.gabors0.Playroom.desktop</launchable>
+
+  <url type="homepage">https://github.com/gabors0/playroom</url>
+  <url type="bugtracker">https://github.com/gabors0/playroom/issues</url>
+  <url type="vcs-browser">https://github.com/gabors0/playroom</url>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Video</category>
+    <category>Player</category>
+  </categories>
+
+  <keywords>
+    <keyword>Music</keyword>
+    <keyword>Video</keyword>
+    <keyword>Sync</keyword>
+    <keyword>Player</keyword>
+    <keyword>Room</keyword>
+  </keywords>
+
+  <provides>
+    <binary>playroom</binary>
+  </provides>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">520</display_length>
+  </requires>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">moderate</content_attribute>
+  </content_rating>
+
+  <releases>
+    <release version="1.0.0" date="2026-12-17">
+      <description>
+        <p>Initial Flatpak release of Playroom with synchronized music and video playback, LAN and WebRTC rooms, progressive streaming, YouTube search and link import, and customizable desktop themes.</p>
+      </description>
+    </release>
+  </releases>
+</component>

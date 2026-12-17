@@ -7,6 +7,7 @@ Temporary notes. Delete this file before merging to main.
 | Branch | Contents | Room protocol |
 | --- | --- | --- |
 | `feat/0.3` | Everything below except auto-pause, conflicts already resolved. **Continue here.** | 9 (joins 0.2 hosts) |
+| `feat/music-search` | `feat/0.3` plus the Songs / Videos search. Merge it into `feat/0.3`. | 9 |
 | `gabors0/feat/buffering` | Loading fix, buffering spinner, two-part seek bar, auto-pause | 10 |
 | `gabors0/feat/sync-tools` | "Sync now", sync details | 9 |
 | `gabors0/feat/ui-polish` | Doki order, custom background surfaces, role descriptions, maximize video in window (T) | 9 |
@@ -26,6 +27,10 @@ Only `feat/0.3` should be merged into `main`, after the to-dos below.
 - The original stutter: large files loaded one 128 KiB chunk at a time, only 12 chunks (1.5 MiB) ahead. Now up to 4 at once, 64 MiB ahead.
 - Tested as a guest on a real 0.2 host over WebRTC with a 6.26 GiB video needing 9.55 Mbps: joined, stayed connected, 2 stalls totalling 1.4 s, 0 failed requests. The report appears to cover only a few minutes of playback.
 - The request limit on the test branch is 6 total and 4 background (`MediaPeer`), because 0.2 hosts disconnect a peer above 8 open requests. `feat/buffering` allows 8.
+
+## Song search
+
+`feat/music-search` adds a Songs / Videos choice to the search window. Songs uses the public YouTube Music search (`Services/MusicSearch.cs`), because regular YouTube often puts old, worse sounding uploads first. Checked live: search, switching category, a Spotify link and adding a song. This is an undocumented service, so if song search suddenly finds nothing, check the request and `MusicSearch.Parse` first. The fallback for Spotify links has not been tested against a real outage.
 
 ## To do
 

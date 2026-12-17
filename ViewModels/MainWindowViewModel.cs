@@ -115,6 +115,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public bool ShowVideoBufferingOverlay => Player.IsBuffering;
+    public string VideoBufferingOverlayText => "Buffering…";
+    public bool ShowVideoPausedText => !Player.IsPlaying && !ShowVideoBufferingOverlay;
+
     // controls the room join screen
     public bool IsUserInRoom => CurrentRoom is not null;
 
@@ -383,6 +387,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
             {
                 OnPropertyChanged(nameof(WindowTitle));
+                OnPropertyChanged(nameof(ShowVideoPausedText));
+            }
+            if (args.PropertyName == nameof(PlayerViewModel.IsBuffering))
+            {
+                OnPropertyChanged(nameof(ShowVideoBufferingOverlay));
+                OnPropertyChanged(nameof(VideoBufferingOverlayText));
+                OnPropertyChanged(nameof(ShowVideoPausedText));
             }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {

@@ -406,6 +406,11 @@ internal static class ExperienceChecks
         public event Action<TimeSpan>? PositionChanged;
         public event Action<TimeSpan>? DurationChanged;
         public event Action<bool>? PlaybackStateChanged;
+        public event Action<bool>? BufferingChanged
+        {
+            add { }
+            remove { }
+        }
         public event Action? MediaEnded
         {
             add { }

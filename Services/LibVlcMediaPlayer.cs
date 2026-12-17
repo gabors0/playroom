@@ -29,6 +29,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private bool _disposed;
 
     private bool _isPlaying;
+    private bool _isBuffering;
     private TimeSpan _position;
     private TimeSpan _duration;
     private int _volume = 50;
@@ -55,6 +56,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _mediaPlayer.TimeChanged += OnTimeChanged;
             _mediaPlayer.LengthChanged += OnLengthChanged;
             _mediaPlayer.Playing += OnPlaying;
+            _mediaPlayer.Buffering += OnBuffering;
             _mediaPlayer.Paused += OnPaused;
             _mediaPlayer.Stopped += OnStopped;
             _mediaPlayer.EndReached += OnEndReached;
@@ -117,6 +119,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
     public event Action<bool>? PlaybackStateChanged;
 
+    public event Action<bool>? BufferingChanged;
+
     public event Action? MediaEnded;
 
     public event Action<string>? PlaybackError;
@@ -177,6 +181,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             generation = Interlocked.Increment(ref _playbackId);
+            _isBuffering = false;
             Frames.Reset();
             previousMedia = _currentMedia;
             _currentMedia = newMedia;
@@ -270,6 +275,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             Interlocked.Increment(ref _playbackId);
             _pendingSeekMs = null;
+            _isBuffering = false;
             _position = TimeSpan.Zero;
             _duration = TimeSpan.Zero;
             Volatile.Write(ref _isPlaying, false);
@@ -374,6 +380,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             playerToDispose.TimeChanged -= OnTimeChanged;
             playerToDispose.LengthChanged -= OnLengthChanged;
             playerToDispose.Playing -= OnPlaying;
+            playerToDispose.Buffering -= OnBuffering;
             playerToDispose.Paused -= OnPaused;
             playerToDispose.Stopped -= OnStopped;
             playerToDispose.EndReached -= OnEndReached;
@@ -553,6 +560,37 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         });
     }
 
+    private void OnBuffering(object? sender, MediaPlayerBufferingEventArgs e)
+    {
+        var gen = Volatile.Read(ref _playbackId);
+        var buffering = e.Cache < 100f;
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            bool changed;
+            lock (_stateLock)
+            {
+                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                {
+                    return;
+                }
+
+                changed = _isBuffering != buffering;
+                _isBuffering = buffering;
+            }
+
+            if (changed)
+            {
+                BufferingChanged?.Invoke(buffering);
+            }
+        });
+    }
+
     private void OnPaused(object? sender, EventArgs e)
     {
         var gen = Volatile.Read(ref _playbackId);
@@ -564,6 +602,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
+            ClearBuffering(gen);
             Volatile.Write(ref _isPlaying, false);
             PlaybackStateChanged?.Invoke(false);
         });
@@ -585,6 +624,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
+            ClearBuffering(gen);
             Volatile.Write(ref _isPlaying, false);
             PlaybackStateChanged?.Invoke(false);
         });
@@ -601,6 +641,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
+            ClearBuffering(gen);
             Volatile.Write(ref _isPlaying, false);
             PlaybackStateChanged?.Invoke(false);
             MediaEnded?.Invoke();
@@ -618,10 +659,31 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
+            ClearBuffering(gen);
             Volatile.Write(ref _isPlaying, false);
             PlaybackStateChanged?.Invoke(false);
             PlaybackError?.Invoke("Could not play this item. Check that the source is available.");
         });
+    }
+
+    private void ClearBuffering(long gen)
+    {
+        bool changed;
+        lock (_stateLock)
+        {
+            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            {
+                return;
+            }
+
+            changed = _isBuffering;
+            _isBuffering = false;
+        }
+
+        if (changed)
+        {
+            BufferingChanged?.Invoke(false);
+        }
     }
 
     private void OnVolumeChanged(object? sender, MediaPlayerVolumeChangedEventArgs e)

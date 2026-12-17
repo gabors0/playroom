@@ -25,6 +25,8 @@ public interface IMediaPlayer : IDisposable
 
     event Action<bool>? PlaybackStateChanged;
 
+    event Action<bool>? BufferingChanged;
+
     event Action? MediaEnded;
 
     event Action<string>? PlaybackError;

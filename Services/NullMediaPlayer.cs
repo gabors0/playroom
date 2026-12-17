@@ -36,6 +36,12 @@ public sealed class NullMediaPlayer : IMediaPlayer
         remove { }
     }
 
+    public event Action<bool>? BufferingChanged
+    {
+        add { }
+        remove { }
+    }
+
     public event Action? MediaEnded
     {
         add { }

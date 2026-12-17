@@ -501,6 +501,11 @@ internal static class OsMediaChecks
         public event Action<TimeSpan>? PositionChanged;
         public event Action<TimeSpan>? DurationChanged;
         public event Action<bool>? PlaybackStateChanged;
+        public event Action<bool>? BufferingChanged
+        {
+            add { }
+            remove { }
+        }
         public event Action? MediaEnded;
         public event Action<string>? PlaybackError;
         public event Action<int, bool>? ExternalAudioChanged;

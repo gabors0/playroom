@@ -369,7 +369,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
             {
-                if (!Player.HasVideo) ShowVideoLarge = false;
+                if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
                 OnPropertyChanged(nameof(WindowTitle));
@@ -377,7 +377,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             }
             if (args.PropertyName == nameof(PlayerViewModel.HasVideo))
             {
-                if (!Player.HasVideo) ShowVideoLarge = false;
+                if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
             }
             if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
@@ -773,6 +773,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void LeaveRoom()
     {
+        VideoViewMode = VideoViewMode.Inline;
         Player.Stop();
         CloseConnection();
         ClearDiscovery();

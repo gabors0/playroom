@@ -170,21 +170,35 @@ public partial class MainWindow : Window
                 DiscoverySearchBox.SelectAll();
             }, DispatcherPriority.Input);
         }
-        if (e.PropertyName == nameof(MainWindowViewModel.ShowVideoLarge))
+        if (e.PropertyName == nameof(MainWindowViewModel.VideoViewMode))
         {
-            SyncVideoFullscreen(_viewModel?.ShowVideoLarge == true);
+            SyncVideoViewMode(_viewModel?.VideoViewMode ?? VideoViewMode.Inline);
         }
     }
 
-    // keeps window fullscreen state aligned with the video fullscreen toggle
-    private void SyncVideoFullscreen(bool fullscreen)
+    // keeps window fullscreen state and overlay controls aligned with inline, in-window and fullscreen video modes
+    private void SyncVideoViewMode(VideoViewMode mode)
     {
-        if (fullscreen)
+        if (mode == VideoViewMode.Fullscreen)
         {
-            _preFullscreenWindowState = WindowState == WindowState.FullScreen
-                ? WindowState.Normal
-                : WindowState;
-            WindowState = WindowState.FullScreen;
+            if (WindowState != WindowState.FullScreen)
+            {
+                _preFullscreenWindowState = WindowState;
+                WindowState = WindowState.FullScreen;
+            }
+
+            FullscreenVideoOverlay.Focus();
+            ShowFullscreenControls();
+            return;
+        }
+
+        if (WindowState == WindowState.FullScreen)
+        {
+            WindowState = _preFullscreenWindowState;
+        }
+
+        if (mode == VideoViewMode.Window)
+        {
             FullscreenVideoOverlay.Focus();
             ShowFullscreenControls();
         }
@@ -193,7 +207,6 @@ public partial class MainWindow : Window
             _fullscreenIdle.Stop();
             _fullscreenPointer = null;
             FullscreenVideoOverlay.Cursor = null;
-            if (WindowState == WindowState.FullScreen) WindowState = _preFullscreenWindowState;
         }
     }
 
@@ -234,9 +247,9 @@ public partial class MainWindow : Window
         if (e.Property == WindowStateProperty &&
             e.OldValue is WindowState.FullScreen &&
             e.NewValue is not WindowState.FullScreen &&
-            _viewModel?.ShowVideoLarge == true)
+            _viewModel?.IsVideoFullscreen == true)
         {
-            _viewModel.ShowVideoLarge = false;
+            _viewModel.VideoViewMode = VideoViewMode.Inline;
         }
     }
 
@@ -256,7 +269,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+        _viewModel.TheaterCommand.Execute(null);
         e.Handled = true;
     }
 
@@ -665,7 +678,7 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape && (_viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
         {
             if (_viewModel.DiscoverOpen) _viewModel.DiscoverOpen = false;
-            else _viewModel.ShowVideoLarge = false;
+            else _viewModel.VideoViewMode = VideoViewMode.Inline;
             e.Handled = true;
             return;
         }
@@ -935,7 +948,16 @@ public partial class MainWindow : Window
             case Key.F:
                 if (_viewModel.Player.HasVideo)
                 {
-                    _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+                    _viewModel.TheaterCommand.Execute(null);
+                    e.Handled = true;
+                }
+
+                return;
+
+            case Key.T:
+                if (_viewModel.Player.HasVideo)
+                {
+                    _viewModel.MaximizeVideoCommand.Execute(null);
                     e.Handled = true;
                 }
 

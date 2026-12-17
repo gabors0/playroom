@@ -16,6 +16,14 @@ using playroom.Services;
 
 namespace playroom.ViewModels;
 
+/// <summary>How the active video is displayed inside the app window.</summary>
+public enum VideoViewMode
+{
+    Inline,
+    Window,
+    Fullscreen,
+}
+
 /// <summary>Media imports, invites and the active room's cache controls.</summary>
 public partial class MainWindowViewModel
 {
@@ -28,7 +36,7 @@ public partial class MainWindowViewModel
     private string _joinInput = "";
     private bool _joinForm;
     private bool _internetJoin;
-    private bool _showVideoLarge;
+    private VideoViewMode _videoViewMode = VideoViewMode.Inline;
     private Bitmap? _cover;
     private byte[]? _coverBytes;
     private string? _coverMimeType;
@@ -126,6 +134,7 @@ public partial class MainWindowViewModel
     public ICommand JoinInputCommand { get; private set; } = null!;
     public ICommand CancelJoinCommand { get; private set; } = null!;
     public ICommand TheaterCommand { get; private set; } = null!;
+    public ICommand MaximizeVideoCommand { get; private set; } = null!;
     internal VideoFrames? Frames { get; private set; }
 
     private void InitializeStudio(IMediaPlayer? player)
@@ -151,22 +160,49 @@ public partial class MainWindowViewModel
         SwitchFormCommand = new RelayCommand(() => JoinForm = !JoinForm);
         JoinInputCommand = new AsyncRelayCommand(JoinInputAsync);
         CancelJoinCommand = new RelayCommand(() => _joining?.Cancel());
-        TheaterCommand = new RelayCommand(() => ShowVideoLarge = !ShowVideoLarge);
+        TheaterCommand = new RelayCommand(() => VideoViewMode = IsVideoFullscreen ? VideoViewMode.Inline : VideoViewMode.Fullscreen);
+        MaximizeVideoCommand = new RelayCommand(() => VideoViewMode = IsVideoWindowMaximized ? VideoViewMode.Inline : VideoViewMode.Window);
     }
 
-    public bool ShowVideoLarge
+    public VideoViewMode VideoViewMode
     {
-        get => _showVideoLarge;
+        get => _videoViewMode;
         set
         {
-            if (SetProperty(ref _showVideoLarge, value))
+            var next = value != VideoViewMode.Inline && Player?.HasVideo != true
+                ? VideoViewMode.Inline
+                : value;
+            if (SetProperty(ref _videoViewMode, next))
             {
+                OnPropertyChanged(nameof(ShowVideoLarge));
+                OnPropertyChanged(nameof(IsVideoFullscreen));
+                OnPropertyChanged(nameof(IsVideoWindowMaximized));
                 OnPropertyChanged(nameof(ShowInlineVideo));
+                OnPropertyChanged(nameof(MaximizeVideoTooltip));
+                OnPropertyChanged(nameof(FullscreenVideoTooltip));
             }
         }
     }
 
-    public bool ShowInlineVideo => Player.HasVideo && !ShowVideoLarge;
+    public bool ShowVideoLarge
+    {
+        get => _videoViewMode != VideoViewMode.Inline;
+        set => VideoViewMode = value ? VideoViewMode.Fullscreen : VideoViewMode.Inline;
+    }
+
+    public bool IsVideoFullscreen => _videoViewMode == VideoViewMode.Fullscreen;
+
+    public bool IsVideoWindowMaximized => _videoViewMode == VideoViewMode.Window;
+
+    public bool ShowInlineVideo => Player.HasVideo && _videoViewMode == VideoViewMode.Inline;
+
+    public string MaximizeVideoTooltip => IsVideoWindowMaximized
+        ? "Restore inline video (Esc / T)"
+        : "Maximize in window (T)";
+
+    public string FullscreenVideoTooltip => IsVideoFullscreen
+        ? "Exit fullscreen (Esc / F)"
+        : "Enter fullscreen (F)";
 
     public string CacheFolderPath
     {

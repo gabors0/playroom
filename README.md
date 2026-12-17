@@ -11,7 +11,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
 - **Join a room** by invite or local code, LAN address (default port `48392`), or a `playroom://` invite link.
 - **Internet rooms** use temporary codes. WebRTC and local or LAN guests can listen, chat and share the same queue together.
-- **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with an expand toggle, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
+- **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with in-window maximize (`T`) and fullscreen (`F`) toggles, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
 - **Clear queue** asks for confirmation before removing all tracks. Choose **Cancel** or press `Esc` to keep playing.
 - **Queue & metadata** accepts dropped files, **Add files** (`Ctrl+O`), and public links. The app reads media tags and displays embedded album covers on the device that has the original.
 - **Playback** supports music and in-app video with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Each listener controls their own volume and mute.
@@ -50,7 +50,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Only share media you have permission to share.
 2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other listeners receive media through the room and need no extra tools.
-3. The owner or an Admin can double-click the item to play it for everyone. Use the expand toggle in the video player to expand it and `Esc` to restore the queue. The fullscreen controls and cursor hide after 2.5 seconds of inactivity, even when paused. Move the pointer or press a key to bring them back.
+3. The owner or an Admin can double-click the item to play it for everyone. Use **Maximize in window** (`T`) to fill the app window while keeping it resizable, **Enter fullscreen** (`F`) for fullscreen, switch freely between them, and press `Esc` to restore the queue. The video overlay controls and cursor hide after 2.5 seconds of inactivity, even when paused. Move the pointer or press a key to bring them back.
 
 To search YouTube, type a song and artist in the same box. It shows up to ten YouTube results. Check the title, channel and duration or use **Preview** to open a result on YouTube. Select **+ Video** or **+ Audio** on the version you want. Only the search text goes into the YouTube search. Results stay on your device until you add one.
 

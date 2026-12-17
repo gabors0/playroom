@@ -63,10 +63,17 @@ internal static class Program
                     await StreamingChecks.RunAsync();
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await OsMediaChecks.RunAsync(directory, path, shorter);
                     await StreamingChecks.PlayBeforeCompletionAsync(path);
                     await StreamingChecks.CheckUploaderExitAsync(path);
                     await LanChecks.CheckRoomAsync(vm, directory, path, lan: args is ["--lan"]);
                     await HostAsync(path, shorter);
+                }
+                else if (args is ["--os-media"])
+                {
+                    var path = CreateSilence(directory);
+                    var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await OsMediaChecks.RunAsync(directory, path, shorter);
                 }
                 else if (args is ["--missing-webrtc"])
                 {

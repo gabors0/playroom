@@ -29,6 +29,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private bool _isSeeking;
     private bool _isUpdatingPositionFromPlayer;
+    private bool _isUpdatingVolumeFromPlayer;
     private bool _hasLoadedCurrentTrack;
     private long _seekGuardUntilMs;
     private bool _disposed;
@@ -64,6 +65,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.PlaybackStateChanged += OnMediaPlaybackStateChanged;
         _mediaPlayer.MediaEnded += OnMediaEnded;
         _mediaPlayer.PlaybackError += OnMediaPlaybackError;
+        _mediaPlayer.ExternalAudioChanged += OnMediaExternalAudioChanged;
 
         _mediaPlayer.SetVolume((int)Math.Round(_volume));
         _mediaPlayer.SetMute(IsVolumeOff);
@@ -75,6 +77,9 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     }
 
     public event Action<string>? ErrorOccurred;
+
+    // raised whenever playback jumps to a new position (user seek, OS seek, or room sync correction)
+    public event Action<TimeSpan>? Seeked;
 
     public ICommand PlayPauseCommand { get; }
 
@@ -136,6 +141,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     public bool HasCurrentTrack => CurrentTrack is not null;
     public bool HasVideo => CurrentTrack?.Source.IsVideo == true;
+    internal bool HasNextReadyTrack => CurrentTrack is not null && FindReadyTrack(CurrentIndex + 1, 1) is not null;
+    internal bool HasAnyReadyTrack => FindReadyTrack(0, 1) is not null;
 
     private bool _isPlaying;
 
@@ -207,7 +214,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
                 if (changed || muteChanged)
                 {
-                    ApplyVolumeToEngine();
+                    if (!_isUpdatingVolumeFromPlayer)
+                    {
+                        ApplyVolumeToEngine();
+                    }
+
                     NotifyVolumeDerivedProperties();
                 }
 
@@ -220,7 +231,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
             if (volumeChanged || unmuteChanged)
             {
-                ApplyVolumeToEngine();
+                if (!_isUpdatingVolumeFromPlayer)
+                {
+                    ApplyVolumeToEngine();
+                }
+
                 NotifyVolumeDerivedProperties();
             }
         }
@@ -356,6 +371,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (_hasLoadedCurrentTrack && (wasPaused && !resume || PlaybackSync.NeedsCorrection(drift, true)))
             {
                 SeekEngine(Position);
+            }
+            else if (!_hasLoadedCurrentTrack)
+            {
+                Seeked?.Invoke(TimeSpan.FromSeconds(Position));
             }
 
             if (!track.IsRemote || state.PositionMs == 0)
@@ -495,6 +514,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.PlaybackStateChanged -= OnMediaPlaybackStateChanged;
         _mediaPlayer.MediaEnded -= OnMediaEnded;
         _mediaPlayer.PlaybackError -= OnMediaPlaybackError;
+        _mediaPlayer.ExternalAudioChanged -= OnMediaExternalAudioChanged;
 
         _mediaPlayer.Dispose();
     }
@@ -520,8 +540,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void SeekEngine(double targetSeconds)
     {
+        var clamped = Math.Max(0, targetSeconds);
         _seekGuardUntilMs = Environment.TickCount64 + SeekGuardMilliseconds;
-        _mediaPlayer.Seek(TimeSpan.FromSeconds(Math.Max(0, targetSeconds)));
+        var position = TimeSpan.FromSeconds(clamped);
+        _mediaPlayer.Seek(position);
+        Seeked?.Invoke(position);
     }
 
     private void NotifyVolumeDerivedProperties()
@@ -534,6 +557,28 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     }
 
     private int CurrentIndex => CurrentTrack is null ? -1 : _queue.IndexOf(CurrentTrack);
+
+    // explicit start/resume without toggling pause when already playing
+    public void Play()
+    {
+        if (IsPlaying)
+        {
+            return;
+        }
+
+        PlayPause();
+    }
+
+    // explicit pause without starting playback when already paused or stopped
+    public void Pause()
+    {
+        if (!IsPlaying)
+        {
+            return;
+        }
+
+        PlayPause();
+    }
 
     private void PlayPause()
     {
@@ -658,6 +703,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         _hasLoadedCurrentTrack = true;
         IsPlaying = true;
+        if (startPosition is { TotalMilliseconds: > 0 } startedAt)
+        {
+            Seeked?.Invoke(startedAt);
+        }
+
         return true;
     }
 
@@ -801,6 +851,91 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             else
             {
                 LoadAndPlayTrack(nextTrack);
+            }
+        });
+    }
+
+    private void OnMediaExternalAudioChanged(int volume, bool isMuted)
+    {
+        _dispatchToUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var clamped = Math.Clamp(volume, 0, 100);
+            var needsEngineRestore = false;
+
+            var wasUpdating = _isUpdatingVolumeFromPlayer;
+            _isUpdatingVolumeFromPlayer = true;
+            try
+            {
+                if (isMuted)
+                {
+                    if (clamped > 0)
+                    {
+                        _volumeBeforeMute = clamped;
+                    }
+                    else if (_volume > 0)
+                    {
+                        _volumeBeforeMute = _volume;
+                    }
+
+                    var volChanged = SetProperty(ref _volume, 0, nameof(Volume));
+                    var muteChanged = SetProperty(ref _isMuted, true, nameof(IsMuted));
+                    if (volChanged || muteChanged)
+                    {
+                        NotifyVolumeDerivedProperties();
+                    }
+                }
+                else if (clamped <= 0)
+                {
+                    if (_isMuted)
+                    {
+                        // unmuted from OS mixer after an in-app mute zeroed LibVLC volume
+                        var restored = _volumeBeforeMute >= 5 ? _volumeBeforeMute : DefaultVolume;
+                        _volume = restored;
+                        _isMuted = false;
+                        needsEngineRestore = true;
+                        OnPropertyChanged(nameof(Volume));
+                        OnPropertyChanged(nameof(IsMuted));
+                        NotifyVolumeDerivedProperties();
+                    }
+                    else
+                    {
+                        if (_volume > 0)
+                        {
+                            _volumeBeforeMute = _volume;
+                        }
+
+                        var volChanged = SetProperty(ref _volume, 0, nameof(Volume));
+                        var muteChanged = SetProperty(ref _isMuted, true, nameof(IsMuted));
+                        if (volChanged || muteChanged)
+                        {
+                            NotifyVolumeDerivedProperties();
+                        }
+                    }
+                }
+                else
+                {
+                    _volumeBeforeMute = clamped;
+                    var volChanged = SetProperty(ref _volume, clamped, nameof(Volume));
+                    var muteChanged = SetProperty(ref _isMuted, false, nameof(IsMuted));
+                    if (volChanged || muteChanged)
+                    {
+                        NotifyVolumeDerivedProperties();
+                    }
+                }
+            }
+            finally
+            {
+                _isUpdatingVolumeFromPlayer = wasUpdating;
+            }
+
+            if (needsEngineRestore)
+            {
+                ApplyVolumeToEngine();
             }
         });
     }

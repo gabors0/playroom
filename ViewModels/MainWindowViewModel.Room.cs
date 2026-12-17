@@ -266,7 +266,7 @@ public partial class MainWindowViewModel
         }
     }
 
-    private void EnterRoom(RoomSession session, bool reconnected = false)
+    internal void EnterRoom(RoomSession session, bool reconnected = false)
     {
         StopSignaling();
         _session = session;
@@ -298,7 +298,12 @@ public partial class MainWindowViewModel
         var item = Queue.FirstOrDefault(t => t.FileId == fileId);
         if (item is not null)
         {
+            var wasComplete = item.CachedPercent >= 100;
             item.CachedPercent = percent;
+            if (!wasComplete && percent >= 100 && ReferenceEquals(item, Player.CurrentTrack) && _coverBytes is null)
+            {
+                _ = UpdateCoverAsync(item);
+            }
         }
     }
 

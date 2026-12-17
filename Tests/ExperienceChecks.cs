@@ -381,6 +381,11 @@ internal static class ExperienceChecks
             add { }
             remove { }
         }
+        public event Action<int, bool>? ExternalAudioChanged
+        {
+            add { }
+            remove { }
+        }
 
         public bool Play(MediaSource source, TimeSpan? startPosition = null)
         {

@@ -27,6 +27,20 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // local audio playback over the queue
     public PlayerViewModel Player { get; }
 
+    // OS media transport controls and sleep inhibition
+    private readonly OsMediaController _osMedia;
+
+    internal bool IsOsMediaActive => _osMedia.IsActive;
+
+    internal void AttachOsMediaWindow(nint windowHandle, Action? raiseWindow) =>
+        _osMedia.AttachWindow(windowHandle, raiseWindow);
+
+    public string WindowTitle => Player.CurrentTrack is null
+        ? "playroom"
+        : Player.IsPlaying
+            ? $"{Player.CurrentTrack.DisplayTitle} — playroom"
+            : $"{Player.CurrentTrack.DisplayTitle} (Paused) — playroom";
+
     // stores and applies the selected theme
     private ThemePreference _themePreference;
 
@@ -315,7 +329,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
     }
 
-    internal MainWindowViewModel(Action exitApp, IMediaPlayer? mediaPlayer, JsonSettingsService settingsService)
+    internal MainWindowViewModel(
+        Action exitApp,
+        IMediaPlayer? mediaPlayer,
+        JsonSettingsService settingsService,
+        IOsMediaBackend? osMediaBackend = null,
+        ISleepInhibitor? sleepInhibitor = null)
     {
         _settingsService = settingsService;
         _settings = _settingsService.Load();
@@ -340,6 +359,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 if (!Player.HasVideo) ShowVideoLarge = false;
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
+                OnPropertyChanged(nameof(WindowTitle));
                 _ = UpdateCoverAsync(Player.CurrentTrack);
             }
             if (args.PropertyName == nameof(PlayerViewModel.HasVideo))
@@ -347,11 +367,20 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 if (!Player.HasVideo) ShowVideoLarge = false;
                 OnPropertyChanged(nameof(ShowInlineVideo));
             }
+            if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
+            {
+                OnPropertyChanged(nameof(WindowTitle));
+            }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
             }
         };
+
+        _osMedia = new OsMediaController(
+            this,
+            osMediaBackend ?? new NullOsMediaBackend(),
+            sleepInhibitor ?? new NullSleepInhibitor());
 
         ExitCommand = new RelayCommand(exitApp);
         _sendChatMessageCommand = new RelayCommand(SendChatMessage,
@@ -482,6 +511,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         Player.Stop();
+        _osMedia.Dispose();
         CloseConnection();
         ClearSoloImports();
         _statusErrorTimer.Stop();
@@ -494,6 +524,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         DisposeDoki();
         _cover?.Dispose();
         _cover = null;
+        _coverBytes = null;
+        _coverMimeType = null;
         _coverVersion++;
     }
 

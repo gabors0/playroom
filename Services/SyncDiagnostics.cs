@@ -112,8 +112,20 @@ internal sealed record TransferItemSnapshot(
     bool ReachedEnd = false,
     bool IsBufferShrinking = false);
 
+/// <summary>Overall state shown as a color and a label in Sync details.</summary>
+internal enum SyncStatusLevel
+{
+    Neutral,
+    Good,
+    Warning,
+    Problem,
+}
+
 /// <summary>Plain-language diagnostic hint derived from live sync numbers.</summary>
-internal readonly record struct SyncHint(string Text, bool IsWarning);
+internal readonly record struct SyncHint(string Text, SyncStatusLevel Level)
+{
+    public bool IsWarning => Level is SyncStatusLevel.Warning or SyncStatusLevel.Problem;
+}
 
 /// <summary>Privacy-safe snapshot of live sync, clock, transfer and media metrics.</summary>
 internal sealed record SyncDetailsSnapshot(
@@ -131,7 +143,13 @@ internal sealed record SyncDetailsSnapshot(
     long? ClockBestRoundTripMs,
     long ClockOffsetMs,
     TransferItemSnapshot? Transfer,
-    long SampledAtTickMs);
+    long SampledAtTickMs,
+    double UploadBytesPerSecond = 0,
+    long UploadedBytes = 0)
+{
+    // hosts send to everyone, guests only once another member requested something from them
+    public bool ShowUpload => IsHost || UploadedBytes > 0;
+}
 
 /// <summary>Fixed-size, lock-guarded transfer counters for recent speed, latency and errors.</summary>
 internal sealed class TransferStats
@@ -346,11 +364,53 @@ internal static class SyncDiagnostics
             : stall.BufferedAheadBytes >= PlentyBufferBytesThreshold;
     }
 
+    // picks the plain-language message, then rates the overall state for the status banner
     public static SyncHint EvaluateHint(SyncDetailsSnapshot snapshot)
+    {
+        var hint = EvaluateMessage(snapshot);
+        if (snapshot.Playback.EffectiveStalls.IsCurrentlyStalled && hint.Level != SyncStatusLevel.Problem)
+        {
+            return hint.IsWarning
+                ? hint with { Level = SyncStatusLevel.Problem }
+                : new("Playback is stalled while it waits for data.", SyncStatusLevel.Problem);
+        }
+
+        if (hint.Level != SyncStatusLevel.Neutral || !IsPlayingNow(snapshot))
+        {
+            return hint;
+        }
+
+        // drift in this range waits for the next playback command, so it can stay audible for a while
+        if (snapshot.Playback.DriftMs is { } drift && Math.Abs(drift) > PlaybackSync.SmallDriftMs)
+        {
+            return new($"Playing slightly {(drift < 0 ? "behind" : "ahead of")} the room. Use Sync now to realign.",
+                SyncStatusLevel.Warning);
+        }
+
+        return hint with { Level = SyncStatusLevel.Good };
+    }
+
+    private static bool IsPlayingNow(SyncDetailsSnapshot snapshot) =>
+        snapshot is { HasItem: true, IsCurrentItem: true, Playback: { HasTimeline: true, IsPlaying: true, IsPreparing: false } };
+
+    // short label shown next to the status color, so the color never carries the meaning alone
+    public static string FormatStatus(SyncStatusLevel level, SyncDetailsSnapshot snapshot) => level switch
+    {
+        SyncStatusLevel.Problem => snapshot.Playback.EffectiveStalls.IsCurrentlyStalled ? "Stalled" : "Problem",
+        SyncStatusLevel.Warning => "Needs attention",
+        SyncStatusLevel.Good => "Good",
+        _ when !snapshot.HasItem => "Nothing playing",
+        _ when !snapshot.IsCurrentItem => "Not playing",
+        _ when snapshot.Playback.IsPreparing => "Preparing",
+        _ when snapshot.Playback.HasTimeline => "Paused",
+        _ => "Stopped",
+    };
+
+    private static SyncHint EvaluateMessage(SyncDetailsSnapshot snapshot)
     {
         if (!snapshot.HasItem)
         {
-            return new("", false);
+            return new("", SyncStatusLevel.Neutral);
         }
 
         var needed = AverageBytesPerSecondNeeded(snapshot.FileSizeBytes, snapshot.Duration);
@@ -364,12 +424,12 @@ internal static class SyncDiagnostics
         {
             if (remoteIncomplete.RecentTimeouts > 0)
             {
-                return new("Chunk requests are timing out. The host or uploader connection may be stalled.", true);
+                return new("Chunk requests are timing out. The host or uploader connection may be stalled.", SyncStatusLevel.Problem);
             }
 
             if (remoteIncomplete.RecentFailures > 0)
             {
-                return new("Some chunks failed to download recently. Check the uploader's file and connection.", true);
+                return new("Some chunks failed to download recently. Check the uploader's file and connection.", SyncStatusLevel.Warning);
             }
         }
 
@@ -378,7 +438,7 @@ internal static class SyncDiagnostics
             (HasPlentyBuffered(snapshot.Transfer, snapshot.Duration) ||
              (stalls.LastStall is { } activeStall && HasPlentyBufferedAtStall(activeStall, snapshot.Duration))))
         {
-            return new("Playback stalled with plenty buffered ahead. Download is not the cause — check video decoding or the player.", true);
+            return new("Playback stalled with plenty buffered ahead. Download is not the cause — check video decoding or the player.", SyncStatusLevel.Problem);
         }
 
         // 3. Only blame download speed when the read-ahead window is not full, requests are pending, and the buffer is low or shrinking
@@ -395,7 +455,7 @@ internal static class SyncDiagnostics
                 var via = remoteIncomplete.Source == TransferSourceKind.RelayedThroughHost
                     ? " (relayed through the host)"
                     : "";
-                return new($"Download is slower than this {media} needs{via}.", true);
+                return new($"Download is slower than this {media} needs{via}.", SyncStatusLevel.Warning);
             }
 
             if (remoteIncomplete.PendingFetches > 0 && remoteIncomplete.RecentBytesPerSecond <= 0 &&
@@ -407,25 +467,25 @@ internal static class SyncDiagnostics
                     TransferSourceKind.FromMember => "from another member",
                     _ => "from the host",
                 };
-                return new($"Waiting on chunks {origin}.", true);
+                return new($"Waiting on chunks {origin}.", SyncStatusLevel.Warning);
             }
         }
 
         // 4. Playback sync and clock warnings
         if (snapshot.Playback is { HasTimeline: true, DriftMs: { } drift } && Math.Abs(drift) > 750)
         {
-            return new("Player is out of sync with the host. Use Sync now to realign.", true);
+            return new("Player is out of sync with the host. Use Sync now to realign.", SyncStatusLevel.Warning);
         }
 
         if (!snapshot.IsHost && snapshot.ClockLastRoundTripMs is >= 250)
         {
-            return new("High round-trip latency to the host may affect sync accuracy.", true);
+            return new("High round-trip latency to the host may affect sync accuracy.", SyncStatusLevel.Warning);
         }
 
         if (snapshot.Playback is { HasTimeline: true, CorrectionCount: >= 3, LastCorrection: { } last } &&
             snapshot.SampledAtTickMs - last.AtTickMs <= 60_000)
         {
-            return new("Repeated drift corrections detected. Check CPU load or connection stability.", true);
+            return new("Repeated drift corrections detected. Check CPU load or connection stability.", SyncStatusLevel.Warning);
         }
 
         // 5. Recent stall with plenty buffered ahead (visible right after a freeze when the user opens Sync details)
@@ -435,7 +495,7 @@ internal static class SyncDiagnostics
             snapshot.SampledAtTickMs - lastStall.AtTickMs <= RecentStallHintWindowMs &&
             HasPlentyBufferedAtStall(lastStall, snapshot.Duration))
         {
-            return new("Last stall happened with plenty buffered ahead. Download was not the cause — check video decoding or the player.", true);
+            return new("Last stall happened with plenty buffered ahead. Download was not the cause — check video decoding or the player.", SyncStatusLevel.Warning);
         }
 
         // 6. Healthy / informational transfer states
@@ -444,23 +504,23 @@ internal static class SyncDiagnostics
             if (remoteIncomplete.IsReadAheadWindowFull)
             {
                 return snapshot.Playback is { HasTimeline: true, IsPlaying: true }
-                    ? new("Read-ahead window is full; download speed is limited by the full buffer, not the connection.", false)
-                    : new("Read-ahead window is full; downloading is paused until playback advances.", false);
+                    ? new("Read-ahead window is full; download speed is limited by the full buffer, not the connection.", SyncStatusLevel.Neutral)
+                    : new("Read-ahead window is full; downloading is paused until playback advances.", SyncStatusLevel.Neutral);
             }
 
             if (remoteIncomplete.ReachedEnd)
             {
-                return new("Buffered through the end of the file ahead of the playhead.", false);
+                return new("Buffered through the end of the file ahead of the playhead.", SyncStatusLevel.Neutral);
             }
 
             if (remoteIncomplete.PendingFetches == 0 && remoteIncomplete.RecentBytesPerSecond <= 0)
             {
-                return new("Not downloading right now. Use Sync now to cache it ahead of playback.", false);
+                return new("Not downloading right now. Use Sync now to cache it ahead of playback.", SyncStatusLevel.Neutral);
             }
 
             if (needed is > 0 and var okRate && remoteIncomplete.RecentBytesPerSecond >= okRate)
             {
-                return new("Downloading faster than playback needs.", false);
+                return new("Downloading faster than playback needs.", SyncStatusLevel.Neutral);
             }
         }
 
@@ -468,20 +528,20 @@ internal static class SyncDiagnostics
         {
             return new(snapshot.IsCurrentItem
                 ? "Playing from a local file; no network download needed."
-                : "Local file; no network download needed.", false);
+                : "Local file; no network download needed.", SyncStatusLevel.Neutral);
         }
 
         if (snapshot.Transfer is { CachedPercent: >= 100 })
         {
             if (snapshot.Playback is { HasTimeline: true, DriftMs: { } okDrift } && Math.Abs(okDrift) <= 250)
             {
-                return new("Fully cached and in sync with the host.", false);
+                return new("Fully cached and in sync with the host.", SyncStatusLevel.Neutral);
             }
 
-            return new("Fully cached locally.", false);
+            return new("Fully cached locally.", SyncStatusLevel.Neutral);
         }
 
-        return new("", false);
+        return new("", SyncStatusLevel.Neutral);
     }
 
     public static string FormatConnectionKind(RoomConnectionKind kind) => kind switch
@@ -729,6 +789,9 @@ internal static class SyncDiagnostics
         return baseSpeed;
     }
 
+    public static string FormatUpload(SyncDetailsSnapshot snapshot) =>
+        $"{FormatSpeed(snapshot.UploadBytesPerSecond)}, {FormatBytes(snapshot.UploadedBytes)} sent";
+
     public static string FormatErrors(TransferItemSnapshot transfer)
     {
         var failures = transfer.Failures == 1 ? "1 failure" : $"{transfer.Failures} failures";
@@ -785,7 +848,7 @@ internal static class SyncDiagnostics
         return $"{FormatPosition(info.PlaybackPositionMs)} ({ageText}), {durationText} · {bufText}, {speedText}, {latText}, {errText}";
     }
 
-    private static string FormatSpanCompact(double seconds)
+    internal static string FormatSpanCompact(double seconds)
     {
         var clamped = Math.Max(0, seconds);
         if (clamped < 60)
@@ -820,6 +883,8 @@ internal static class SyncDiagnostics
         sb.AppendLine("Playroom Sync Details");
         sb.AppendLine($"Connection: {FormatConnectionKind(snapshot.ConnectionKind)}");
         sb.AppendLine($"Role: {snapshot.Role}");
+        var hint = EvaluateHint(snapshot);
+        sb.AppendLine($"Status: {FormatStatus(hint.Level, snapshot)}");
         if (!snapshot.HasItem)
         {
             sb.AppendLine("Scope: Room (no item selected)");
@@ -878,6 +943,12 @@ internal static class SyncDiagnostics
             sb.AppendLine($"  Errors: {FormatErrors(transfer)}");
         }
 
+        if (snapshot.ShowUpload)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"Upload (whole room): {FormatUpload(snapshot)}");
+        }
+
         if (snapshot.HasItem)
         {
             var needed = AverageBytesPerSecondNeeded(snapshot.FileSizeBytes, snapshot.Duration);
@@ -889,7 +960,6 @@ internal static class SyncDiagnostics
             sb.AppendLine($"  Average bitrate needed: {FormatBitrateNeeded(needed)}");
         }
 
-        var hint = EvaluateHint(snapshot);
         if (!string.IsNullOrEmpty(hint.Text))
         {
             sb.AppendLine();

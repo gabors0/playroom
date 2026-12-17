@@ -9,7 +9,7 @@ namespace playroom.Services;
 internal sealed class PlaybackSync(RoomClock clock, Func<Guid, long, CancellationToken, Task> prepare)
 {
     public const int StartLeadMs = 350;
-    private const int SmallDriftMs = 250;
+    internal const int SmallDriftMs = 250;
     private const int LargeDriftMs = 750;
 
     public long NowMs => clock.NowMs;

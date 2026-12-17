@@ -287,6 +287,9 @@ internal static class SyncChecks
         Check(!healthyHint.IsWarning && healthyHint.Text.Contains("Fully cached and in sync"),
             "healthy cached playback reports in-sync hint");
 
+        CheckStatusLevels(slowVideoSnapshot, basePlayback, fullWindowTransfer, lowBufferStall);
+        CheckHistory();
+
         var report = SyncDiagnostics.FormatReport(slowVideoSnapshot with
         {
             Playback = basePlayback with { Stalls = new StallSummary(1, 2_300, false, plentyStall with { IsActive = false }) },
@@ -554,6 +557,69 @@ internal static class SyncChecks
         public void Dispose() { }
     }
 
+    private static void CheckStatusLevels(SyncDetailsSnapshot slow, PlaybackSyncSnapshot playback,
+        TransferItemSnapshot healthyTransfer, StallEventInfo lowBufferStall)
+    {
+        var healthy = slow with { Transfer = healthyTransfer };
+        CheckStatus(healthy, SyncStatusLevel.Good, "Good", "healthy playback");
+        CheckStatus(healthy with { Playback = playback with { DriftMs = -400 } },
+            SyncStatusLevel.Warning, "Needs attention", "drift that is not corrected automatically");
+        CheckStatus(slow, SyncStatusLevel.Warning, "Needs attention", "slow download");
+        CheckStatus(slow with { Transfer = healthyTransfer with { RecentTimeouts = 1 } },
+            SyncStatusLevel.Problem, "Problem", "chunk timeouts");
+        CheckStatus(slow with
+        {
+            Playback = playback with { Stalls = new StallSummary(1, 0, true, lowBufferStall with { IsActive = true }) },
+        }, SyncStatusLevel.Problem, "Stalled", "active stall during a slow download");
+        CheckStatus(healthy with { Playback = playback with { IsPlaying = false } },
+            SyncStatusLevel.Neutral, "Paused", "paused playback");
+        CheckStatus(healthy with { IsCurrentItem = false, Playback = PlaybackSyncSnapshot.Empty },
+            SyncStatusLevel.Neutral, "Not playing", "another selected item");
+        CheckStatus(healthy with { HasItem = false, Playback = PlaybackSyncSnapshot.Empty, Transfer = null },
+            SyncStatusLevel.Neutral, "Nothing playing", "empty queue");
+
+        var uploading = SyncDiagnostics.FormatReport(healthy with
+        {
+            UploadBytesPerSecond = 1024 * 1024,
+            UploadedBytes = 5L * 1024 * 1024,
+        });
+        Check(uploading.Contains("Status: Good") && uploading.Contains("1.00 MiB/s (8.39 Mbps), 5.0 MiB sent") &&
+              !SyncDiagnostics.FormatReport(healthy).Contains("Upload"),
+            "report includes the status and, only for members who sent data, the upload");
+
+        static void CheckStatus(SyncDetailsSnapshot snapshot, SyncStatusLevel level, string label, string name)
+        {
+            var hint = SyncDiagnostics.EvaluateHint(snapshot);
+            Check(hint.Level == level && SyncDiagnostics.FormatStatus(hint.Level, snapshot) == label,
+                $"{name} shows {label} (got {hint.Level}: {hint.Text})");
+        }
+    }
+
+    private static void CheckHistory()
+    {
+        var history = new SyncHistory();
+        for (var second = 1; second <= 200; second++)
+        {
+            history.Add(new SyncSample(second * 1000, second, null, null, second == 150 ? null : -second, null, false));
+        }
+
+        Check(history.Samples.Count == 121 && history.Samples[0].TickMs == 80_000,
+            "history keeps only the last two minutes");
+
+        long? shared = null;
+        var chart = new HistoryChartViewModel("Test", s => s.DriftMs, v => $"{v:0}", (_, _) => "range",
+            minimumSpan: 250, aroundZero: true, tick => shared = tick);
+        chart.Update(history.Samples, reference: null);
+        Check(chart.ValueText == "-200" && chart.CaptionText == "range" &&
+              chart.Data is { Minimum: < -249, Maximum: > 249, StartTickMs: 80_000, EndTickMs: 200_000 },
+            "drift chart shows the latest value on a range centered on zero");
+        chart.HoverTick = 150_000;
+        Check(chart.ValueText == "\u2014" && chart.CaptionText == "50 s ago" && shared == 150_000,
+            "hovering a gap shows its age instead of a made-up value");
+        chart.HoverTick = null;
+        Check(chart.ValueText == "-200" && shared is null, "leaving the chart restores the latest value");
+    }
+
     public static async Task CheckPlayerAsync(MainWindowViewModel host, MainWindowViewModel client,
         LibVlcMediaPlayer engine)
     {
@@ -617,7 +683,20 @@ internal static class SyncChecks
             Check(!client.SyncDetails.IsOpen && !client.SyncDetails.IsTimerRunning &&
                   !client.SyncDetails.HasActiveSubscriptions,
                 "sync details starts closed with no active timer or subscriptions");
+            Check(client.SyncDetails.IsRecordingHistory && client.SyncDetails.History.Samples.Count >= 3 &&
+                  host.SyncDetails.IsRecordingHistory,
+                "chart history is recorded while sync details is closed");
             client.OpenSyncDetails(client.Player.CurrentTrack);
+            Check(client.SyncDetails.Charts.Select(c => c.Title).SequenceEqual(
+                      ["Download", "Buffered ahead", "Drift", "Round trip"]) && client.SyncDetails.HasCharts &&
+                  client.SyncDetails.Charts.All(c => c.Data is { Points.Count: >= 3 }),
+                $"guest sees download, buffer, drift and round trip charts " +
+                $"(got {string.Join(", ", client.SyncDetails.Charts.Select(c => c.Title))})");
+            host.OpenSyncDetails(null);
+            Check(host.SyncDetails.Charts.Select(c => c.Title).SequenceEqual(["Upload", "Drift"]) &&
+                  host.SyncDetails.ShowUpload && owner.Media.UploadedBytes > 0,
+                "host sees upload and drift charts and counts sent chunks");
+            host.SyncDetails.Close();
             Check(client.SyncDetails.IsOpen && client.SyncDetails.IsTimerRunning &&
                   client.SyncDetails.HasActiveSubscriptions,
                 "opening sync details starts 1s refresh timer and subscriptions");

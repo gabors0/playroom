@@ -752,6 +752,7 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape && (_viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
         {
             if (_viewModel.DiscoverOpen) _viewModel.DiscoverOpen = false;
+            else if (_viewModel.SyncDetails.IsOpen) _viewModel.SyncDetails.Close();
             else _viewModel.VideoViewMode = VideoViewMode.Inline;
             e.Handled = true;
             return;

@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
+using System.Linq;
 using System.Windows.Input;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
@@ -21,6 +22,14 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
     private readonly Func<QueueTrackViewModel?, bool> _canSyncTrack;
     private readonly Action<QueueTrackViewModel?> _syncTrackNow;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    // keeps the charts filled while the panel is closed
+    private readonly DispatcherTimer _historyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly SyncHistory _history = new();
+    private readonly HistoryChartViewModel _downloadChart;
+    private readonly HistoryChartViewModel _uploadChart;
+    private readonly HistoryChartViewModel _bufferChart;
+    private readonly HistoryChartViewModel _driftChart;
+    private readonly HistoryChartViewModel _roundTripChart;
     private readonly DispatcherTimer _copyFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(1.8) };
 
     private QueueTrackViewModel? _selectedTrack;
@@ -32,6 +41,8 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
     private long _prevSampleTickMs;
     private double _prevBufferedAheadSeconds;
     private long _prevBufferedAheadBytes;
+    private Guid _prevHistoryTrackId;
+    private int _prevHistoryStallCount;
 
     internal SyncDetailsViewModel(
         Func<RoomSession?> getSession,
@@ -51,7 +62,28 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         CloseCommand = new RelayCommand(Close);
         FollowCurrentCommand = new RelayCommand(FollowCurrent);
         SyncNowCommand = new RelayCommand(RunSyncNow);
+
+        _downloadChart = new("Download", s => s.DownloadBytesPerSecond, SyncDiagnostics.FormatBitsPerSec,
+            (values, needed) => needed is { } rate
+                ? $"Needs {SyncDiagnostics.FormatBitsPerSec(rate)} (dashed)"
+                : $"Peak {SyncDiagnostics.FormatBitsPerSec(values.Max())}",
+            minimumSpan: 12_500, aroundZero: false, ShareHover);
+        _uploadChart = new("Upload", s => s.UploadBytesPerSecond, SyncDiagnostics.FormatBitsPerSec,
+            (values, _) => $"Peak {SyncDiagnostics.FormatBitsPerSec(values.Max())}",
+            minimumSpan: 12_500, aroundZero: false, ShareHover);
+        _bufferChart = new("Buffered ahead", s => s.BufferedAheadSeconds, SyncDiagnostics.FormatSpanCompact,
+            (values, _) => $"Lowest {SyncDiagnostics.FormatSpanCompact(values.Min())}",
+            minimumSpan: 5, aroundZero: false, ShareHover);
+        _driftChart = new("Drift", s => s.DriftMs, FormatMs,
+            (values, _) => $"{FormatMs(values.Min())} to {FormatMs(values.Max())}",
+            minimumSpan: 250, aroundZero: true, ShareHover);
+        _roundTripChart = new("Round trip", s => s.RoundTripMs, value => $"{value:0} ms",
+            (values, _) => $"{values.Min():0} to {values.Max():0} ms",
+            minimumSpan: 50, aroundZero: false, ShareHover);
+        _historyTimer.Tick += OnHistoryTick;
     }
+
+    private static string FormatMs(double value) => SyncDiagnostics.FormatSignedMs((long)Math.Round(value));
 
     public ICommand CloseCommand { get; }
     public ICommand FollowCurrentCommand { get; }
@@ -59,6 +91,66 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
 
     internal bool IsTimerRunning => _refreshTimer.IsEnabled;
     internal bool HasActiveSubscriptions => _subscribed;
+    internal bool IsRecordingHistory => _historyTimer.IsEnabled;
+    internal SyncHistory History => _history;
+    internal SyncDetailsSnapshot? LastSnapshot => _lastSnapshot;
+
+    /// <summary>Charts that apply to the current item and role.</summary>
+    public ObservableCollection<HistoryChartViewModel> Charts { get; } = [];
+
+    private bool _hasCharts;
+    public bool HasCharts
+    {
+        get => _hasCharts;
+        private set => SetProperty(ref _hasCharts, value);
+    }
+
+    private bool _hasStallsInCharts;
+    public bool HasStallsInCharts
+    {
+        get => _hasStallsInCharts;
+        private set => SetProperty(ref _hasStallsInCharts, value);
+    }
+
+    private SyncStatusLevel _statusLevel;
+    internal SyncStatusLevel StatusLevel
+    {
+        get => _statusLevel;
+        private set
+        {
+            if (SetProperty(ref _statusLevel, value))
+            {
+                OnPropertyChanged(nameof(IsGood));
+                OnPropertyChanged(nameof(IsWarning));
+                OnPropertyChanged(nameof(IsProblem));
+            }
+        }
+    }
+
+    public bool IsGood => _statusLevel == SyncStatusLevel.Good;
+    public bool IsWarning => _statusLevel == SyncStatusLevel.Warning;
+    public bool IsProblem => _statusLevel == SyncStatusLevel.Problem;
+
+    private string _statusText = "Nothing playing";
+    public string StatusText
+    {
+        get => _statusText;
+        private set => SetProperty(ref _statusText, value);
+    }
+
+    private bool _showUpload;
+    public bool ShowUpload
+    {
+        get => _showUpload;
+        private set => SetProperty(ref _showUpload, value);
+    }
+
+    private string _uploadText = "—";
+    public string UploadText
+    {
+        get => _uploadText;
+        private set => SetProperty(ref _uploadText, value);
+    }
 
     private bool _isOpen;
     public bool IsOpen
@@ -287,13 +379,6 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
 
     public bool HasHint => _hintText.Length > 0;
 
-    private bool _isWarningHint;
-    public bool IsWarningHint
-    {
-        get => _isWarningHint;
-        private set => SetProperty(ref _isWarningHint, value);
-    }
-
     private string _copyButtonText = "Copy details";
     public string CopyButtonText
     {
@@ -350,6 +435,7 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         _lastSnapshot = null;
         _prevSampleFileId = Guid.Empty;
         _prevSampleTickMs = 0;
+        ShareHover(null);
         IsOpen = false;
     }
 
@@ -444,7 +530,9 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
             ClockBestRoundTripMs: clock?.BestRoundTripMs,
             ClockOffsetMs: clock?.OffsetMs ?? 0,
             Transfer: transfer,
-            SampledAtTickMs: nowTickMs);
+            SampledAtTickMs: nowTickMs,
+            UploadBytesPerSecond: session?.Media.GetUploadBytesPerSecond(nowTickMs) ?? 0,
+            UploadedBytes: session?.Media.UploadedBytes ?? 0);
 
         _lastSnapshot = snapshot;
         ApplySnapshot(snapshot, track);
@@ -467,7 +555,7 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         return _player.CurrentTrack;
     }
 
-    private void ApplySnapshot(SyncDetailsSnapshot snapshot, QueueTrackViewModel? track)
+    internal void ApplySnapshot(SyncDetailsSnapshot snapshot, QueueTrackViewModel? track)
     {
         if (!snapshot.HasItem)
         {
@@ -547,7 +635,122 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
 
         var hint = SyncDiagnostics.EvaluateHint(snapshot);
         HintText = hint.Text;
-        IsWarningHint = hint.IsWarning;
+        StatusLevel = hint.Level;
+        StatusText = SyncDiagnostics.FormatStatus(hint.Level, snapshot);
+        ShowUpload = snapshot.ShowUpload;
+        UploadText = SyncDiagnostics.FormatUpload(snapshot);
+        UpdateCharts(snapshot);
+    }
+
+    // starts a fresh recording for a joined or hosted room
+    internal void StartHistory()
+    {
+        StopHistory();
+        _historyTimer.Start();
+    }
+
+    internal void StopHistory()
+    {
+        _historyTimer.Stop();
+        _history.Clear();
+        _prevHistoryTrackId = Guid.Empty;
+        _prevHistoryStallCount = 0;
+        ShareHover(null);
+    }
+
+    internal void RecordSample()
+    {
+        if (_getSession() is not { } session || _getRoom() is not { IsLocal: false } room)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        var track = _player.CurrentTrack;
+        var playback = _player.GetSyncSnapshot(track);
+        var transfer = track is not null
+            ? session.Media.GetTransferSnapshot(track.FileId, now,
+                Math.Max(0, (playback.LocalPositionMs ?? 0) / 1000d), track.Duration.TotalSeconds)
+            : null;
+        if (transfer?.Source == TransferSourceKind.Local)
+        {
+            transfer = null;
+        }
+
+        // a stall shorter than one sample still raises the counter
+        var stalls = playback.EffectiveStalls;
+        var trackId = track?.Id ?? Guid.Empty;
+        var stalled = stalls.IsCurrentlyStalled ||
+            (trackId == _prevHistoryTrackId && stalls.Count > _prevHistoryStallCount);
+        _prevHistoryTrackId = trackId;
+        _prevHistoryStallCount = stalls.Count;
+
+        _history.Add(new SyncSample(
+            TickMs: now,
+            DownloadBytesPerSecond: transfer?.RecentBytesPerSecond,
+            UploadBytesPerSecond: session.Media.GetUploadBytesPerSecond(now),
+            BufferedAheadSeconds: transfer is not null && track!.Duration > TimeSpan.Zero
+                ? transfer.BufferedAheadSeconds
+                : null,
+            DriftMs: playback is { HasTimeline: true, IsPlaying: true } ? playback.DriftMs : null,
+            RoundTripMs: room.IsHost ? null : session.Clock?.LastRoundTripMs,
+            Stalled: stalled));
+    }
+
+    private void UpdateCharts(SyncDetailsSnapshot snapshot)
+    {
+        // history follows playback, so it says nothing about another selected item
+        var current = snapshot.IsCurrentItem && _history.Samples.Count > 0;
+        var remote = current && snapshot.Transfer is { Source: not TransferSourceKind.Local };
+        var position = 0;
+        Show(_downloadChart, remote,
+            SyncDiagnostics.AverageBytesPerSecondNeeded(snapshot.FileSizeBytes, snapshot.Duration));
+        Show(_bufferChart, remote && snapshot.Duration > TimeSpan.Zero);
+        Show(_uploadChart, current && snapshot.ShowUpload);
+        Show(_driftChart, current);
+        Show(_roundTripChart, current && !snapshot.IsHost);
+        HasCharts = Charts.Count > 0;
+        HasStallsInCharts = current && _history.Samples.Any(s => s.Stalled);
+
+        void Show(HistoryChartViewModel chart, bool visible, double? reference = null)
+        {
+            var index = Charts.IndexOf(chart);
+            if (!visible)
+            {
+                if (index >= 0)
+                {
+                    Charts.RemoveAt(index);
+                }
+
+                return;
+            }
+
+            chart.Update(_history.Samples, reference);
+            if (index < 0)
+            {
+                Charts.Insert(position, chart);
+            }
+
+            position++;
+        }
+    }
+
+    // a null tick clears the crosshair everywhere
+    private void ShareHover(long? tick)
+    {
+        foreach (var chart in new[] { _downloadChart, _uploadChart, _bufferChart, _driftChart, _roundTripChart })
+        {
+            chart.HoverTick = tick;
+        }
+    }
+
+    private void OnHistoryTick(object? sender, EventArgs e)
+    {
+        // an open panel records on its own timer so the charts and rows show the same moment
+        if (!IsOpen)
+        {
+            RecordSample();
+        }
     }
 
     private void FollowCurrent()
@@ -607,7 +810,11 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         CopyButtonText = "Copy details";
     }
 
-    private void OnRefreshTick(object? sender, EventArgs e) => Refresh();
+    private void OnRefreshTick(object? sender, EventArgs e)
+    {
+        RecordSample();
+        Refresh();
+    }
 
     private void OnCopyFeedbackTick(object? sender, EventArgs e) => StopCopyFeedback();
 
@@ -623,5 +830,9 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
 
     private void OnQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => Refresh();
 
-    public void Dispose() => Close();
+    public void Dispose()
+    {
+        Close();
+        StopHistory();
+    }
 }

@@ -178,7 +178,12 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
                 // a removed track or a missing original must not disconnect the room
             }
 
+            var started = Environment.TickCount64;
             await SendAsync(new(Data: new ChunkData(request.RequestId, bytes)));
+            if (bytes is not null)
+            {
+                media.RecordUpload(bytes.Length, started);
+            }
         }
         catch (Exception ex) when (RoomMedia.IsTransferError(ex))
         {

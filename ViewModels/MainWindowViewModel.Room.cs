@@ -284,6 +284,7 @@ public partial class MainWindowViewModel
         AddRoomChatMessage(reconnected ? $"Reconnected to {CurrentRoom.Name}." : CurrentRoom.IsHost
             ? $"You created {CurrentRoom.Name}."
             : $"You joined {CurrentRoom.Name}.");
+        SyncDetails.StartHistory();
         session.Updated += ApplyUpdate;
         session.Disconnected += OnDisconnected;
         session.Media.Progress += OnCacheProgress;
@@ -487,6 +488,7 @@ public partial class MainWindowViewModel
         CancelImport();
         _members.Clear();
         Player.Session = null;
+        SyncDetails.StopHistory();
         if (_session is not null)
         {
             _session.Updated -= ApplyUpdate;

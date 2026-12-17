@@ -24,6 +24,27 @@
     </Design.DataContext>
 
     <Window.Styles>
+        <Style Selector="Border.syncStatus">
+            <Setter Property="Padding" Value="9 7" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
+        </Style>
+        <Style Selector="Border.syncStatus.good">
+            <Setter Property="Background" Value="{DynamicResource SemiColorSuccessLight}" />
+        </Style>
+        <Style Selector="Border.syncStatus.warning">
+            <Setter Property="Background" Value="{DynamicResource SemiColorWarningLight}" />
+        </Style>
+        <Style Selector="Border.syncStatus.problem">
+            <Setter Property="Background" Value="{DynamicResource SemiColorDangerLight}" />
+        </Style>
+        <Style Selector="Border.syncDetails">
+            <Setter Property="Margin" Value="12" />
+        </Style>
+        <Style Selector="Border.syncDetails.overVideo">
+            <!-- leave the buttons above a large video reachable -->
+            <Setter Property="Margin" Value="12 66 12 12" />
+        </Style>
         <Style Selector="Border.videoSurface">
             <Setter Property="Height" Value="220" />
         </Style>
@@ -1777,7 +1798,7 @@
                                 ToolTip.Placement="Top"
                                 ToolTip.VerticalOffset="-10">
                             <PathIcon Width="15" Height="15"
-                                      Data="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 1.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Zm0 6a.75.75 0 0 1 .75.75v5.5a.75.75 0 0 1-1.5 0v-5.5A.75.75 0 0 1 12 9.5Zm0-3.25a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z" />
+                                      Data="{StaticResource InfoRegular}" />
                         </Button>
                     </Border>
                 </Grid>
@@ -1937,6 +1958,19 @@
                                                 Command="{Binding CancelImportCommand}"
                                                 IsVisible="{Binding IsImporting}" />
                                     </Panel>
+                                    <Button x:Name="OverlaySyncDetailsButton"
+                                            Theme="{DynamicResource BorderlessButton}"
+                                            Focusable="False"
+                                            Padding="6"
+                                            MinHeight="0"
+                                            MinWidth="0"
+                                            IsVisible="{Binding IsInNetworkedRoom}"
+                                            Command="{Binding ToggleSyncDetailsCommand}"
+                                            ToolTip.Tip="Sync details"
+                                            Foreground="White">
+                                        <PathIcon Data="{StaticResource InfoRegular}"
+                                                  Width="14" Height="14" />
+                                    </Button>
                                     <Button x:Name="OverlayWindowVideoButton"
                                             Theme="{DynamicResource BorderlessButton}"
                                             Focusable="False"
@@ -2114,13 +2148,14 @@
 
             <!-- live sync details panel -->
             <Border x:Name="SyncDetailsPanel"
+                    Classes="syncDetails"
+                    Classes.overVideo="{Binding ShowVideoLarge}"
                     Grid.Row="0"
-                    ZIndex="8"
+                    ZIndex="11"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
-                    Margin="12"
                     Width="352"
-                    MaxHeight="420"
+                    MaxHeight="560"
                     CornerRadius="10"
                     Padding="12"
                     Background="{DynamicResource PlayroomModalBackground}"
@@ -2176,27 +2211,75 @@
                     <ScrollViewer Grid.Row="1"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
-                        <StackPanel Spacing="8">
-                            <!-- plain-language hint -->
-                            <Border IsVisible="{Binding SyncDetails.HasHint}"
-                                    Background="{DynamicResource SemiColorFill0}"
-                                    BorderBrush="{DynamicResource SemiColorBorder}"
-                                    BorderThickness="1"
-                                    CornerRadius="6"
-                                    Padding="8 6">
-                                <Panel>
+                        <!-- keep values clear of the overlay scrollbar -->
+                        <StackPanel Spacing="8"
+                                    Margin="0 0 14 0">
+                            <!-- overall status and plain-language hint -->
+                            <Border x:Name="SyncStatusBanner"
+                                    Classes="syncStatus"
+                                    Classes.good="{Binding SyncDetails.IsGood}"
+                                    Classes.warning="{Binding SyncDetails.IsWarning}"
+                                    Classes.problem="{Binding SyncDetails.IsProblem}">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="{Binding SyncDetails.StatusText}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding SyncDetails.HintText}"
-                                               IsVisible="{Binding !SyncDetails.IsWarningHint}"
+                                               IsVisible="{Binding SyncDetails.HasHint}"
                                                FontSize="11"
                                                TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding SyncDetails.HintText}"
-                                               IsVisible="{Binding SyncDetails.IsWarningHint}"
-                                               Foreground="{DynamicResource SemiColorWarning}"
-                                               FontSize="11"
-                                               FontWeight="SemiBold"
-                                               TextWrapping="Wrap" />
-                                </Panel>
+                                </StackPanel>
                             </Border>
+
+                            <!-- recent history, in a fixed color so a red accent cannot look like a warning -->
+                            <StackPanel x:Name="SyncCharts"
+                                        Spacing="6"
+                                        IsVisible="{Binding SyncDetails.HasCharts}">
+                                <ItemsControl ItemsSource="{Binding SyncDetails.Charts}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="2" ColumnSpacing="14" RowSpacing="8" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:HistoryChartViewModel">
+                                            <StackPanel Spacing="2">
+                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                                    <TextBlock Text="{Binding Title}" FontSize="11" Classes="muted" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding ValueText}"
+                                                               FontSize="11" FontWeight="SemiBold" FontFeatures="tnum"
+                                                               TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
+                                                <views:HistoryChart Height="38"
+                                                                    Data="{Binding Data}"
+                                                                    HoverTick="{Binding HoverTick, Mode=TwoWay}"
+                                                                    LineBrush="{DynamicResource SemiColorInformation}"
+                                                                    AxisBrush="{DynamicResource SemiColorBorder}"
+                                                                    ReferenceBrush="{DynamicResource SemiColorText2}"
+                                                                    StallBrush="{DynamicResource SemiColorDanger}"
+                                                                    AutomationProperties.Name="{Binding Title}"
+                                                                    AutomationProperties.HelpText="{Binding CaptionText}" />
+                                                <TextBlock Text="{Binding CaptionText}"
+                                                           FontSize="10" FontFeatures="tnum" Classes="muted"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="Last 2 minutes" FontSize="10" Classes="muted" />
+                                    <StackPanel Grid.Column="1"
+                                                Orientation="Horizontal"
+                                                Spacing="5"
+                                                IsVisible="{Binding SyncDetails.HasStallsInCharts}">
+                                        <Border Width="8" Height="8"
+                                                Background="{DynamicResource SemiColorDanger}"
+                                                Opacity="0.4"
+                                                VerticalAlignment="Center" />
+                                        <TextBlock Text="Playback stalled" FontSize="10" Classes="muted" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
 
                             <!-- connection -->
                             <Grid ColumnDefinitions="Auto,*"
@@ -2293,6 +2376,13 @@
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                     <TextBlock Grid.Column="0" Text="Download speed" FontSize="11" Classes="muted" />
                                     <TextBlock Grid.Column="1" Text="{Binding SyncDetails.DownloadSpeedText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"
+                                      IsVisible="{Binding SyncDetails.ShowUpload}">
+                                    <TextBlock Grid.Column="0" Text="Upload, whole room" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.UploadText}"
                                                FontSize="11" FontFeatures="tnum" TextAlignment="Right"
                                                TextTrimming="CharacterEllipsis" />
                                 </Grid>

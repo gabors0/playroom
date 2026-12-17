@@ -7,7 +7,6 @@ Temporary notes. Delete this file before merging to main.
 | Branch | Contents | Room protocol |
 | --- | --- | --- |
 | `feat/0.3` | Everything below except auto-pause, conflicts already resolved. **Continue here.** | 9 (joins 0.2 hosts) |
-| `feat/music-search` | `feat/0.3` plus the Songs / Videos search. Merge it into `feat/0.3`. | 9 |
 | `gabors0/feat/buffering` | Loading fix, buffering spinner, two-part seek bar, auto-pause | 10 |
 | `gabors0/feat/sync-tools` | "Sync now", sync details | 9 |
 | `gabors0/feat/ui-polish` | Doki order, custom background surfaces, role descriptions, maximize video in window (T) | 9 |
@@ -30,7 +29,15 @@ Only `feat/0.3` should be merged into `main`, after the to-dos below.
 
 ## Song search
 
-`feat/music-search` adds a Songs / Videos choice to the search window. Songs uses the public YouTube Music search (`Services/MusicSearch.cs`), because regular YouTube often puts old, worse sounding uploads first. Checked live: search, switching category, a Spotify link and adding a song. This is an undocumented service, so if song search suddenly finds nothing, check the request and `MusicSearch.Parse` first. The fallback for Spotify links has not been tested against a real outage.
+The search window has a Songs / Videos choice to the search window. Songs uses the public YouTube Music search (`Services/MusicSearch.cs`), because regular YouTube often puts old, worse sounding uploads first. Checked live: search, switching category, a Spotify link and adding a song. This is an undocumented service, so if song search suddenly finds nothing, check the request and `MusicSearch.Parse` first. The fallback for Spotify links has not been tested against a real outage.
+
+## Sync details panel
+
+- Status banner: `SyncDiagnostics.EvaluateHint` returns the message and a level, and the level picks the color and label.
+- Charts: `SyncDetailsViewModel` records one sample a second for the whole time in a room, also while the panel is closed. `Views/HistoryChart.cs` draws them.
+- Upload speed counts chunks sent to all members for all files (`RoomMedia.RecordUpload`).
+- The buffered ahead chart, and any status based on a low buffer, can be wrong until to-do 1 is fixed.
+- To see every state without a second machine: `dotnet run --project Tests/Playroom.Integration.csproj -- --preview <folder> [video of at least 60 s]` and open the `sync-*.png` files. The history in them is made up.
 
 ## To do
 

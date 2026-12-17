@@ -44,6 +44,8 @@ internal sealed class RoomMedia : IDisposable
     private readonly CancellationTokenSource _syncStop = new();
     private bool _syncRunning;
     private int _activeDemandReads;
+    private readonly TransferStats _uploads = new();
+    private long _uploadedBytes;
     private bool _disposed;
 
     public event Action<Guid, int, bool>? Progress;
@@ -950,6 +952,18 @@ internal sealed class RoomMedia : IDisposable
             }
         }
     }
+
+    // counts chunks sent to other members across every queued file
+    internal void RecordUpload(int bytes, long startedTickMs)
+    {
+        var now = Environment.TickCount64;
+        _uploads.RecordSuccess(bytes, now - startedTickMs, now);
+        Interlocked.Add(ref _uploadedBytes, bytes);
+    }
+
+    public long UploadedBytes => Interlocked.Read(ref _uploadedBytes);
+
+    public double GetUploadBytesPerSecond(long nowMs) => _uploads.Snapshot(nowMs).RecentBytesPerSecond;
 
     public Task<byte[]> ReadForPeerAsync(MediaPeer sender, ChunkRequest request, CancellationToken token)
     {

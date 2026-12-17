@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using playroom.Models;
@@ -266,6 +268,37 @@ internal static class BufferingChecks
             Dispatcher.UIThread.RunJobs();
             var syncBtn = window.FindControl<Button>("SyncDetailsButton");
             Check(syncBtn is not null, "SyncDetailsButton is present in inline player bar");
+
+            // sync details opens from the large video controls and Esc closes it before leaving the video
+            vm.IsLocalMode = false;
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([localPath]);
+            Check(vm.Queue.Count == 1, $"video added to the hosted room ({vm.StatusError})");
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.HasVideo, "hosted video selected");
+            var panel = window.FindControl<Border>("SyncDetailsPanel")!;
+            var videoLayer = window.FindControl<Panel>("FullscreenVideoOverlay")!;
+            var overlayButton = window.FindControl<Button>("OverlaySyncDetailsButton")!;
+            foreach (var mode in new[] { VideoViewMode.Window, VideoViewMode.Fullscreen })
+            {
+                vm.VideoViewMode = mode;
+                Dispatcher.UIThread.RunJobs();
+                Check(overlayButton.IsEffectivelyVisible, $"sync details button is available in {mode} video");
+                overlayButton.Command!.Execute(null);
+                Dispatcher.UIThread.RunJobs();
+                Check(panel.IsEffectivelyVisible && panel.ZIndex > videoLayer.ZIndex && panel.Margin.Top > 60,
+                    $"sync details opens above the {mode} video without covering its buttons");
+                window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                Check(!vm.SyncDetails.IsOpen && vm.VideoViewMode == mode, $"first Esc closes sync details in {mode} video");
+                window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                Check(vm.VideoViewMode == VideoViewMode.Inline, $"second Esc leaves {mode} video");
+            }
+
+            vm.LeaveRoomCommand.Execute(null);
+            Check(!vm.SyncDetails.IsRecordingHistory && vm.SyncDetails.History.Samples.Count == 0,
+                "leaving the room stops and clears the chart history");
         }
         finally
         {

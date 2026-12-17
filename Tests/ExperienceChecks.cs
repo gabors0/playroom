@@ -797,6 +797,7 @@ internal static class ExperienceChecks
             await SaveAsync("expanded-idle");
         }
         vm.LeaveRoomCommand.Execute(null);
+        await PreviewSyncDetailsAsync(vm, sample ?? audio, folder, SaveAsync);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
         vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
         vm.JoinForm = true;
@@ -805,6 +806,77 @@ internal static class ExperienceChecks
         await SaveAsync("compact");
         vm.IsLocalMode = true;
         await SaveAsync("solo");
+    }
+
+    // joins a real room as a guest, then fills the two minutes before it with made-up numbers for the charts
+    private static async Task PreviewSyncDetailsAsync(MainWindowViewModel vm, string media, string folder,
+        Func<string, Task> saveAsync)
+    {
+        using var engine = new LibVlcMediaPlayer();
+        using var host = new MainWindowViewModel(() => { }, engine,
+            new JsonSettingsService(Path.Combine(folder, "sync-preview.json")));
+        host.CreateRoomCommand.Execute(null);
+        await host.AddLocalFilesAsync([media]);
+        vm.JoinInput = host.CurrentRoom!.JoinCode;
+        await ((IAsyncRelayCommand)vm.JoinInputCommand).ExecuteAsync(null);
+        Check(vm.CurrentRoom is { IsHost: false, IsLocal: false }, "preview guest joined");
+        host.PlayTrackCommand.Execute(host.Queue[0]);
+        await Until(() => vm.Player.Position > 1, "preview guest playing");
+
+        vm.Preset = vm.Presets.First();
+        vm.SelectedDokiTheme = null;
+        vm.SyncDetails.History.Clear();
+        var now = Environment.TickCount64;
+        for (var age = 118; age > 0; age--)
+        {
+            var slow = age is > 48 and < 75;
+            var speed = (slow ? 620_000 : 3_400_000) + 350_000 * Math.Sin(age / 3d);
+            var stalled = age is > 52 and < 60;
+            vm.SyncDetails.History.Add(new SyncSample(now - age * 1000, speed, 0,
+                slow ? Math.Max(0, (age - 59) * 2.4) : Math.Min(54, (118 - age) * 1.6 + 8),
+                age is > 90 and < 95 ? null : stalled ? -60 * (60 - age) : 14 * Math.Sin(age / 5d),
+                42 + 9 * Math.Sin(age / 2d) + (slow ? 60 : 0), stalled));
+        }
+
+        vm.OpenSyncDetails(null);
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark, ThemePreference.Black })
+        {
+            vm.ThemePreference = theme;
+            await saveAsync($"sync-{theme}".ToLowerInvariant());
+        }
+
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark })
+        {
+            vm.ThemePreference = theme;
+            // start right after a live refresh, so the next one cannot replace the made-up state before the capture
+            var previous = vm.SyncDetails.LastSnapshot;
+            await Until(() => vm.SyncDetails.LastSnapshot != previous, "sync details refreshed");
+            var live = vm.SyncDetails.LastSnapshot!;
+            var slow = live.Transfer! with
+            {
+                CachedPercent = 12, PendingFetches = 4, RecentBytesPerSecond = 90_000, BufferedAheadSeconds = 2,
+                IsReadAheadWindowFull = false, ReachedEnd = false,
+            };
+            vm.SyncDetails.ApplySnapshot(live with { Transfer = slow }, vm.Player.CurrentTrack);
+            await saveAsync($"sync-warning-{theme}".ToLowerInvariant());
+            vm.SyncDetails.ApplySnapshot(live with { Transfer = slow with { RecentTimeouts = 2 } }, vm.Player.CurrentTrack);
+            await saveAsync($"sync-problem-{theme}".ToLowerInvariant());
+        }
+
+        vm.SyncDetails.Charts[0].HoverTick = vm.SyncDetails.History.Samples[60].TickMs;
+        await saveAsync("sync-hover");
+        vm.SyncDetails.Charts[0].HoverTick = null;
+        if (vm.Player.HasVideo)
+        {
+            vm.ShowVideoLarge = true;
+            await saveAsync("sync-expanded");
+            vm.ShowVideoLarge = false;
+        }
+
+        vm.SyncDetails.Close();
+        vm.LeaveRoomCommand.Execute(null);
+        host.LeaveRoomCommand.Execute(null);
+        File.Delete(Path.Combine(folder, "sync-preview.json"));
     }
 
     // needs real fonts, so it runs with the rendered previews

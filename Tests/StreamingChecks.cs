@@ -144,6 +144,55 @@ internal static class StreamingChecks
 
         await CheckUnavailableNextTrackAsync(track, original);
         await CheckExplicitSyncAsync(track, original);
+        await CheckExplicitSyncConcurrencyAsync(track, original);
+    }
+
+    private static async Task CheckExplicitSyncConcurrencyAsync(RoomTrack template, byte[] original)
+    {
+        var memberId = Guid.NewGuid();
+        var localOffer1 = template.File with { FileId = Guid.NewGuid() };
+        var localOffer2 = template.File with { FileId = Guid.NewGuid() };
+        var local1 = new RoomTrack(Guid.NewGuid(), localOffer1, memberId, "local");
+        var local2 = new RoomTrack(Guid.NewGuid(), localOffer2, memberId, "local");
+        var remoteTarget = template with { Id = Guid.NewGuid(), File = template.File with { FileId = Guid.NewGuid() } };
+        var cancelTarget = template with { Id = Guid.NewGuid(), File = template.File with { FileId = Guid.NewGuid() } };
+
+        using var media = new RoomMedia(memberId, hosting: false);
+        media.Register([
+            new LocalTrack("unused-1.wav", localOffer1, DateTime.UnixEpoch),
+            new LocalTrack("unused-2.wav", localOffer2, DateTime.UnixEpoch),
+        ]);
+        var sender = new DelayedSender(original, TimeSpan.FromMilliseconds(50));
+        using var peer = new MediaPeer(sender, media);
+        var reader = peer.ReceiveControlAsync();
+        var complete = false;
+        media.Progress += (id, value, _) => complete |= id == remoteTarget.File.FileId && value == 100;
+        media.Apply(new(Queue: [local1, local2, remoteTarget]), _ => peer);
+
+        Check(media.SyncNow(remoteTarget.File.FileId), "delayed explicit sync started");
+        await Until(() => complete, "delayed explicit sync cached all chunks");
+        Check(sender.MaxConcurrent == 2,
+            $"explicit sync overlapped 2 fetches without exceeding the limit (max {sender.MaxConcurrent})");
+        Check(sender.TotalRequests == remoteTarget.File.ChunkCount,
+            "every chunk fetched exactly once during 2-way explicit sync");
+        Check((await Http.GetByteArrayAsync(media.Source(remoteTarget.File.FileId).Location)).SequenceEqual(original),
+            "2-way explicit sync cached exact file bytes");
+
+        // verify removal while 2 fetches overlap cancels cleanly without exceeding concurrency
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.HoldAll = barrier;
+        media.Apply(new(Queue: [local1, local2, remoteTarget, cancelTarget]), _ => peer);
+        Check(media.SyncNow(cancelTarget.File.FileId), "explicit sync started for concurrent removal check");
+        await Until(() => sender.Active == 2, "two explicit fetches simultaneously in flight");
+        await Task.Delay(50);
+        Check(sender.MaxConcurrent == 2 && sender.Active == 2,
+            "explicit sync stays capped at 2 concurrent fetches while delayed");
+        media.Apply(new(Queue: [local1, local2, remoteTarget]), _ => peer);
+        Check(!media.CanSync(cancelTarget.File.FileId), "removing track cancels 2-way explicit sync");
+        barrier.TrySetResult();
+
+        sender.Control();
+        await reader.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
     private static async Task CheckExplicitSyncAsync(RoomTrack first, byte[] original)
@@ -310,6 +359,64 @@ internal static class StreamingChecks
             var offset = request.Index * MediaOffer.BlockSize;
             var bytes = data[offset..Math.Min(data.Length, offset + MediaOffer.BlockSize)];
             _replies.Writer.TryWrite(new(Data: new ChunkData(request.RequestId, bytes)));
+        }
+
+        public void Control() => _replies.Writer.TryWrite(new(Update: new RoomUpdate()));
+
+        public async Task<T> ReceiveAsync<T>(CancellationToken cancellation = default) where T : class =>
+            (T)(object)await _replies.Reader.ReadAsync(cancellation);
+
+        public void Dispose() => _replies.Writer.TryComplete();
+    }
+
+    /// <summary>Replies to every chunk after a delay while recording peak concurrent in-flight fetches.</summary>
+    private sealed class DelayedSender(byte[] data, TimeSpan delay) : IRoomTransport
+    {
+        private readonly Channel<RoomPacket> _replies = Channel.CreateUnbounded<RoomPacket>();
+        private int _active;
+        private int _maxConcurrent;
+        private int _totalRequests;
+
+        public int Active => Volatile.Read(ref _active);
+        public int MaxConcurrent => Volatile.Read(ref _maxConcurrent);
+        public int TotalRequests => Volatile.Read(ref _totalRequests);
+        public TaskCompletionSource? HoldAll { get; set; }
+
+        public Task SendAsync<T>(T message)
+        {
+            if (message is RoomPacket { Request: { } request })
+            {
+                var current = Interlocked.Increment(ref _active);
+                Interlocked.Increment(ref _totalRequests);
+                int observed;
+                while (current > (observed = Volatile.Read(ref _maxConcurrent)))
+                {
+                    if (Interlocked.CompareExchange(ref _maxConcurrent, current, observed) == observed)
+                    {
+                        break;
+                    }
+                }
+
+                var barrier = HoldAll;
+                _ = Task.Run(async () =>
+                {
+                    if (barrier is not null)
+                    {
+                        await barrier.Task;
+                    }
+                    else
+                    {
+                        await Task.Delay(delay);
+                    }
+
+                    Interlocked.Decrement(ref _active);
+                    var offset = request.Index * MediaOffer.BlockSize;
+                    var bytes = data[offset..Math.Min(data.Length, offset + MediaOffer.BlockSize)];
+                    _replies.Writer.TryWrite(new(Data: new ChunkData(request.RequestId, bytes)));
+                });
+            }
+
+            return Task.CompletedTask;
         }
 
         public void Control() => _replies.Writer.TryWrite(new(Update: new RoomUpdate()));

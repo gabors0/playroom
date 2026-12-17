@@ -2438,6 +2438,18 @@
                                             Command="{Binding SearchCommand}"
                                             Content="{Binding SearchLabel}" />
                                 </Grid>
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="16"
+                                            IsEnabled="{Binding !IsImporting}">
+                                    <RadioButton Content="Songs"
+                                                 GroupName="SearchCategory"
+                                                 IsChecked="{Binding SearchSongs, Mode=TwoWay}"
+                                                 ToolTip.Tip="Album versions from YouTube Music, usually with the best sound" />
+                                    <RadioButton Content="Videos"
+                                                 GroupName="SearchCategory"
+                                                 IsChecked="{Binding SearchVideos, Mode=TwoWay}"
+                                                 ToolTip.Tip="Everything on YouTube, including music videos, live versions and covers" />
+                                </StackPanel>
                                 <TextBlock Text="Setup downloads missing tools from GitHub (yt-dlp, FFmpeg and Deno)."
                                            Classes="muted"
                                            FontSize="11"
@@ -2452,7 +2464,7 @@
                                             HorizontalAlignment="Center"
                                             VerticalAlignment="Center"
                                             MaxWidth="320">
-                                    <TextBlock Text="Searching YouTube…"
+                                    <TextBlock Text="{Binding LinkStatus}"
                                                FontSize="14"
                                                FontWeight="SemiBold"
                                                HorizontalAlignment="Center" />
@@ -2569,7 +2581,7 @@
                                                                     Content="+ Video"
                                                                     Padding="10 5"
                                                                     FontSize="12"
-                                                                    IsVisible="{Binding !IsAdding}"
+                                                                    IsVisible="{Binding ShowAddVideo}"
                                                                     IsEnabled="{Binding !$parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsImporting}"
                                                                     Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).AddMatchAsVideoCommand}"
                                                                     CommandParameter="{Binding Match}"

@@ -52,7 +52,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other listeners receive media through the room and need no extra tools.
 3. The owner or an Admin can double-click the item to play it for everyone. Use **Maximize in window** (`T`) to fill the app window while keeping it resizable, **Enter fullscreen** (`F`) for fullscreen, switch freely between them, and press `Esc` to restore the queue. The video overlay controls and cursor hide after 2.5 seconds of inactivity, even when paused. Move the pointer or press a key to bring them back.
 
-To search YouTube, type a song and artist in the same box. It shows up to ten YouTube results. Check the title, channel and duration or use **Preview** to open a result on YouTube. Select **+ Video** or **+ Audio** on the version you want. Only the search text goes into the YouTube search. Results stay on your device until you add one.
+To search YouTube, type a song and artist in the same box. It shows up to ten results. **Songs** finds album versions on YouTube Music, which often sound better than old video uploads, and adds them as audio. **Videos** searches all of YouTube, including music videos and live versions. Check the title, artist and duration or use **Preview** to open a result on YouTube. Select **+ Audio** or, for videos, **+ Video** on the version you want. Only the search text goes into the search, without signing in. If song search is unavailable, use **Videos** or paste a YouTube Music link. Results stay on your device until you add one.
 
 **Video quality** defaults to 1080p and offers 360p through 2160p. The app asks for the closest available resolution at or below your preference and can use the smallest available higher format if necessary. The queue shows the actual resolution when provided. FFmpeg combines separate video and audio without re-encoding. To change the current video, hover over its top left, choose a resolution and select **Apply**. The person who imported it needs queue editing permission. The old copy keeps playing while the replacement downloads. Everyone switches at the same queue position and playback time.
 
@@ -62,7 +62,7 @@ The importer looks for [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](http
 
 ### Spotify song links
 
-Paste a link to one Spotify song in the queue or search box, and Playroom looks up its title and artist on Spotify's public embed page, then searches YouTube for it. Pick the version you want to add it to the queue. URIs such as `spotify:track:…` also work.
+Paste a link to one Spotify song in the queue or search box, and Playroom looks up its title and artist on Spotify's public embed page, then searches YouTube Music for it, or regular YouTube if there is no match. Pick the version you want to add it to the queue. URIs such as `spotify:track:…` also work.
 
 Playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists, podcasts, Jam invites and shortened `spotify.link` addresses are not supported.
 
@@ -185,6 +185,7 @@ Services/
   LibVlcMediaPlayer.cs       Cross-platform LibVLCSharp audio and video playback
   LinkImport.cs              Local preparation of public single-item links
   LinkDiscovery.cs           Spotify song lookup and YouTube search results
+  MusicSearch.cs             Album versions from the YouTube Music search
   VideoFrames.cs             LibVLC frame delivery to the desktop video surface
   NullMediaPlayer.cs         No-op player for the Avalonia designer and tests
 ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)

@@ -14,7 +14,7 @@ using playroom.Models;
 
 namespace playroom.Services;
 
-/// <summary>One unqueued YouTube search result. Only the chosen public URL is imported.</summary>
+/// <summary>One unqueued YouTube or YouTube Music search result. Only the chosen public URL is imported.</summary>
 public sealed record VideoMatch(
     string Url,
     string Title,
@@ -22,7 +22,9 @@ public sealed record VideoMatch(
     string Channel = "",
     string DurationText = "",
     string ViewsText = "",
-    string ThumbnailUrl = "");
+    string ThumbnailUrl = "",
+    string Album = "",
+    bool IsSong = false);
 
 /// <summary>Spotify song links, used only to look up a song name for a YouTube search.</summary>
 internal static class SpotifyTrack

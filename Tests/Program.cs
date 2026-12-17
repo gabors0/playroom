@@ -75,6 +75,10 @@ internal static class Program
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
                     await OsMediaChecks.RunAsync(directory, path, shorter);
                 }
+                else if (args is ["--buffering"])
+                {
+                    await StreamingChecks.RunAsync();
+                }
                 else if (args is ["--missing-webrtc"])
                 {
                     vm.SignalingUrlDraft = "http://127.0.0.1:1";

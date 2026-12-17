@@ -143,6 +143,116 @@ internal static class StreamingChecks
               "bounded cache evicts old chunks without corrupting new ones");
 
         await CheckUnavailableNextTrackAsync(track, original);
+        await CheckLargePausedRecoveryAndParallelismAsync();
+    }
+
+    private static async Task CheckLargePausedRecoveryAndParallelismAsync()
+    {
+        const int block = MediaOffer.BlockSize;
+        // 1. Paused sole item > 256 MiB (300 MiB = 2400 chunks > 2048 threshold) must prefetch in parallel well past 12 chunks
+        const int largeChunks = 2400;
+        var largeOffer = new MediaOffer(Guid.NewGuid(), (long)largeChunks * block, ".mp4",
+            new TrackMetadata("Large movie", null, null, TimeSpan.FromMinutes(60), "movie.mp4"));
+        var largeTrack = new RoomTrack(Guid.NewGuid(), largeOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false))
+        {
+            var sender = new SyntheticSender(largeOffer, replyDelayMs: 5);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            var percent = 0;
+            media.Progress += (id, value, _) => { if (id == largeOffer.FileId) percent = value; };
+            media.Apply(new(Queue: [largeTrack]), _ => peer);
+            await Until(() => sender.Completed >= 64 && percent > 0,
+                "paused sole >256 MiB item loads past 12 chunks");
+            Check(sender.MaxInFlight >= 2,
+                $"prefetch pipelines multiple chunks in parallel (maxInFlight={sender.MaxInFlight})");
+
+            // paused seek to 50% (chunk 1200) must load ahead from the new paused position
+            var midMs = (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+            media.Apply(new(Playback: new Playback(largeTrack.Id, false, midMs, Environment.TickCount64)), _ => peer);
+            await media.PrepareAsync(largeTrack.Id, midMs, CancellationToken.None);
+            await Until(() => sender.CompletedAtOrAbove(1200) >= 40,
+                "paused seek on >256 MiB item loads ahead from seek position");
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // 2. Transient failure while paused must recover automatically without user action
+        var smallOffer = new MediaOffer(Guid.NewGuid(), 12L * block, ".mp4",
+            new TrackMetadata("Transient test", null, null, TimeSpan.FromSeconds(30), "clip.mp4"));
+        var smallTrack = new RoomTrack(Guid.NewGuid(), smallOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false))
+        {
+            var sender = new SyntheticSender(smallOffer, failOnceIndex: 3);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            var percent = 0;
+            media.Progress += (id, value, _) => { if (id == smallOffer.FileId) percent = value; };
+            media.Apply(new(Queue: [smallTrack]), _ => peer);
+            await Until(() => percent == 100,
+                "paused track recovers after transient chunk failure");
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // 3. File larger than cache capacity advances to EOF without evicting header or playhead read-ahead
+        const int oversizedChunks = 100;
+        var oversizedOffer = new MediaOffer(Guid.NewGuid(), (long)oversizedChunks * block, ".mp4",
+            new TrackMetadata("Oversized movie", null, null, TimeSpan.FromSeconds(100), "oversized.mp4"));
+        var oversizedTrack = new RoomTrack(Guid.NewGuid(), oversizedOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false,
+            cacheCapacity: 64, largeFileThreshold: 32, readAheadChunks: 16))
+        {
+            var sender = new SyntheticSender(oversizedOffer);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            media.Apply(new(Queue: [oversizedTrack]), _ => peer);
+            await Until(() => media.IsChunkCached(oversizedOffer.FileId, 16),
+                "initial read-ahead fills 16 chunks ahead while paused");
+
+            // advance playhead past cache capacity (64 chunks) all the way to EOF
+            foreach (var cursor in new[] { 20, 40, 60, 75, 90 })
+            {
+                var posMs = cursor * 1000L;
+                media.SetPositionHint(oversizedOffer.FileId, TimeSpan.FromMilliseconds(posMs),
+                    oversizedOffer.Metadata.Duration);
+                var expectedEnd = Math.Min(oversizedChunks - 1, cursor + 16);
+                await Until(() => media.IsChunkCached(oversizedOffer.FileId, expectedEnd),
+                    $"read-ahead reaches chunk {expectedEnd} from cursor {cursor}");
+                Check(media.IsChunkCached(oversizedOffer.FileId, 0) &&
+                      media.IsChunkCached(oversizedOffer.FileId, 1) &&
+                      Enumerable.Range(cursor, expectedEnd - cursor + 1)
+                          .All(idx => media.IsChunkCached(oversizedOffer.FileId, idx)),
+                    $"header and read-ahead [{cursor}..{expectedEnd}] preserved after eviction");
+            }
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // 4. Demand reads stay unblocked even when background prefetch slots are stalled
+        var demandOffer = new MediaOffer(Guid.NewGuid(), 40L * block, ".mp4",
+            new TrackMetadata("Demand priority", null, null, TimeSpan.FromSeconds(40), "demand.mp4"));
+        var demandTrack = new RoomTrack(Guid.NewGuid(), demandOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false))
+        {
+            var sender = new SyntheticSender(demandOffer, holdIndices: [2, 3, 4, 5]);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            media.Apply(new(Queue: [demandTrack]), _ => peer);
+            await Until(() => sender.HeldCount >= 2, "prefetch saturates stalled chunks");
+
+            var url = media.Source(demandOffer.FileId).Location;
+            using var resp = await GetRangeAsync(url, 20L * block, 20L * block + 15);
+            var payload = await resp.Content.ReadAsByteArrayAsync();
+            Check(resp.StatusCode == HttpStatusCode.PartialContent && payload.Length == 16 && payload[0] == 20,
+                "demand read completes immediately while prefetch is stalled");
+
+            sender.ReleaseAll();
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
     }
 
     private static async Task CheckUnavailableNextTrackAsync(RoomTrack current, byte[] original)
@@ -273,6 +383,83 @@ internal static class StreamingChecks
         {
             var offset = request.Index * MediaOffer.BlockSize;
             var bytes = data[offset..Math.Min(data.Length, offset + MediaOffer.BlockSize)];
+            _replies.Writer.TryWrite(new(Data: new ChunkData(request.RequestId, bytes)));
+        }
+
+        public void Control() => _replies.Writer.TryWrite(new(Update: new RoomUpdate()));
+
+        public async Task<T> ReceiveAsync<T>(CancellationToken cancellation = default) where T : class =>
+            (T)(object)await _replies.Reader.ReadAsync(cancellation);
+
+        public void Dispose() => _replies.Writer.TryComplete();
+    }
+
+    /// <summary>Generates deterministic chunks on the fly for large files without allocating full payloads.</summary>
+    private sealed class SyntheticSender(MediaOffer offer, int replyDelayMs = 0, int failOnceIndex = -1,
+        int[]? holdIndices = null) : IRoomTransport
+    {
+        private readonly Channel<RoomPacket> _replies = Channel.CreateUnbounded<RoomPacket>();
+        private readonly ConcurrentDictionary<int, int> _completedIndices = new();
+        private readonly ConcurrentBag<ChunkRequest> _held = new();
+        private readonly HashSet<int> _holdSet = holdIndices is null ? [] : [.. holdIndices];
+        private int _inFlight;
+        private int _maxInFlight;
+        private int _completed;
+        private int _failedOnce;
+        public int HeldCount => _held.Count;
+        public int MaxInFlight => Volatile.Read(ref _maxInFlight);
+        public int Completed => Volatile.Read(ref _completed);
+
+        public int CompletedAtOrAbove(int minIndex) => _completedIndices.Keys.Count(i => i >= minIndex);
+
+        public Task SendAsync<T>(T message)
+        {
+            var request = ((RoomPacket)(object)message!).Request!;
+            var current = Interlocked.Increment(ref _inFlight);
+            while (true)
+            {
+                var seen = Volatile.Read(ref _maxInFlight);
+                if (current <= seen || Interlocked.CompareExchange(ref _maxInFlight, current, seen) == seen)
+                    break;
+            }
+
+            if (_holdSet.Contains(request.Index))
+            {
+                _held.Add(request);
+                return Task.CompletedTask;
+            }
+
+            if (request.Index == failOnceIndex && Interlocked.Exchange(ref _failedOnce, 1) == 0)
+            {
+                Interlocked.Decrement(ref _inFlight);
+                _replies.Writer.TryWrite(new(Data: new ChunkData(request.RequestId, null)));
+                return Task.CompletedTask;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                if (replyDelayMs > 0) await Task.Delay(replyDelayMs);
+                Reply(request);
+            });
+            return Task.CompletedTask;
+        }
+
+        public void ReleaseAll()
+        {
+            while (_held.TryTake(out var held))
+            {
+                Reply(held);
+            }
+        }
+
+        private void Reply(ChunkRequest request)
+        {
+            Interlocked.Decrement(ref _inFlight);
+            var len = offer.LengthOf(request.Index);
+            var bytes = new byte[len];
+            if (len > 0) bytes[0] = (byte)(request.Index & 0xFF);
+            _completedIndices[request.Index] = 1;
+            Interlocked.Increment(ref _completed);
             _replies.Writer.TryWrite(new(Data: new ChunkData(request.RequestId, bytes)));
         }
 

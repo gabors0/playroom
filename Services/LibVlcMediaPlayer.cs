@@ -154,7 +154,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             if (!source.IsVideo) newMedia.AddOption(":no-video");
             if (source.Kind == MediaSourceKind.Uri && new Uri(source.Location).IsLoopback)
             {
-                newMedia.AddOption(":network-caching=150");
+                // video needs a deeper loopback demux buffer to absorb chunk transit jitter without stalling
+                newMedia.AddOption(source.IsVideo ? ":network-caching=1500" : ":network-caching=500");
             }
         }
         catch (Exception ex)

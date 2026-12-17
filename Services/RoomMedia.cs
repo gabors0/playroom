@@ -16,15 +16,24 @@ internal sealed record LocalTrack(string Path, MediaOffer Offer, DateTime Modifi
 /// <summary>Resolves queued file IDs, relays uploads through the host and feeds the local player.</summary>
 internal sealed class RoomMedia : IDisposable
 {
+    internal const int DefaultCacheCapacity = 4096;
+    internal const int DefaultLargeFileThreshold = 2048;
+    internal const int DefaultReadAheadChunks = 512;
+    internal const int DefaultPrefetchConcurrency = 4;
+
     private readonly Dictionary<Guid, LocalTrack> _offered = new();
     private readonly ConcurrentDictionary<Guid, Entry> _files = new();
-    private readonly ChunkCache _cache = new();
+    private readonly ChunkCache _cache;
+    private readonly int _largeFileThreshold;
+    private readonly int _readAheadChunks;
     private readonly LocalMediaProxy _proxy;
     private readonly SynchronizationContext? _context = SynchronizationContext.Current;
     private readonly Guid _memberId;
     private readonly bool _hosting;
     private RoomTrack[] _queue = [];
     private Guid _playing;
+    private Playback? _lastPlayback;
+    private volatile Entry? _activeEntry;
     private CancellationTokenSource? _prefetch;
     private CancellationTokenSource? _prefetchNext;
     private readonly object _trimGate = new();
@@ -34,6 +43,7 @@ internal sealed class RoomMedia : IDisposable
     public event Action<string>? Error;
     internal string? CachePath => _cache.FilePath;
     public long CachedBytes => _cache.OccupiedBytes;
+    internal int ReadAheadChunks => _readAheadChunks;
 
     // paths currently referenced by the room's active cache, queued tracks or pending uploads
     internal IEnumerable<string> ActiveLocalPaths()
@@ -70,10 +80,14 @@ internal sealed class RoomMedia : IDisposable
         }
     }
 
-    public RoomMedia(Guid memberId, bool hosting)
+    public RoomMedia(Guid memberId, bool hosting, int cacheCapacity = DefaultCacheCapacity,
+        int largeFileThreshold = DefaultLargeFileThreshold, int readAheadChunks = DefaultReadAheadChunks)
     {
         _memberId = memberId;
         _hosting = hosting;
+        _cache = new ChunkCache(cacheCapacity);
+        _largeFileThreshold = largeFileThreshold;
+        _readAheadChunks = Math.Clamp(readAheadChunks, 4, Math.Max(4, cacheCapacity - 4));
         _proxy = new LocalMediaProxy(id => _files.GetValueOrDefault(id)?.File, ReadForPlayerAsync);
     }
 
@@ -121,6 +135,81 @@ internal sealed class RoomMedia : IDisposable
         }
     }
 
+    internal bool IsChunkCached(Guid fileId, int index) => _cache.Contains(fileId, index);
+
+    internal static int ChunkForPosition(MediaOffer file, long positionMs, TimeSpan duration)
+    {
+        var totalMs = duration.TotalMilliseconds > 0 ? duration.TotalMilliseconds : file.Metadata.Duration.TotalMilliseconds;
+        var fraction = totalMs > 0 ? Math.Clamp(positionMs / totalMs, 0, 1) : 0;
+        return Math.Clamp((int)(file.Size * fraction / file.ChunkSize), 0, file.ChunkCount - 1);
+    }
+
+    // checks whether enough contiguous data is cached ahead of position (capped within read-ahead so it can never deadlock)
+    internal bool HasBufferedAhead(Guid fileId, TimeSpan position, TimeSpan duration, double requiredSeconds = 5.0)
+    {
+        if (!_files.TryGetValue(fileId, out var entry) || entry.Local is not null)
+        {
+            return true;
+        }
+
+        var file = entry.File;
+        var startChunk = ChunkForPosition(file, (long)Math.Max(0, position.TotalMilliseconds), duration);
+        var totalSec = duration.TotalSeconds > 0 ? duration.TotalSeconds : file.Metadata.Duration.TotalSeconds;
+        var rawNeeded = totalSec > 0
+            ? (int)Math.Ceiling((file.Size / totalSec) * requiredSeconds / file.ChunkSize)
+            : 8;
+        var maxReachable = Math.Max(1, _readAheadChunks / 2);
+        var needed = Math.Clamp(rawNeeded, 1, maxReachable);
+        var endChunk = Math.Min(file.ChunkCount - 1, startChunk + needed - 1);
+        return _cache.Contains(fileId, 0) && _cache.ContiguousEnd(fileId, startChunk, endChunk) >= endChunk;
+    }
+
+    // moves the prefetch anchor for a track without issuing a demand read
+    internal void SetPositionHint(Guid fileId, TimeSpan position, TimeSpan duration)
+    {
+        if (_files.TryGetValue(fileId, out var entry) && entry.Local is null)
+        {
+            entry.SetCursor(ChunkForPosition(entry.File, (long)Math.Max(0, position.TotalMilliseconds), duration));
+        }
+    }
+
+    // maps contiguous cached chunks from the playhead to an approximate time in seconds
+    internal double GetBufferedEndSeconds(Guid fileId, double positionSeconds, double durationSeconds)
+    {
+        if (!_files.TryGetValue(fileId, out var entry))
+        {
+            return 0;
+        }
+
+        if (entry.Local is not null)
+        {
+            return Math.Max(0, durationSeconds);
+        }
+
+        if (durationSeconds <= 0)
+        {
+            return 0;
+        }
+
+        var clampedPos = Math.Clamp(positionSeconds, 0, durationSeconds);
+        var file = entry.File;
+        var startChunk = ChunkForPosition(file, (long)(clampedPos * 1000), TimeSpan.FromSeconds(durationSeconds));
+        var endChunk = _cache.ContiguousEnd(fileId, startChunk, file.ChunkCount - 1);
+        if (endChunk < 0)
+        {
+            return clampedPos;
+        }
+
+        if (endChunk >= file.ChunkCount - 1)
+        {
+            return durationSeconds;
+        }
+
+        var endBytes = Math.Min(file.Size, (long)(endChunk + 1) * file.ChunkSize);
+        var approx = durationSeconds * ((double)endBytes / file.Size);
+        return Math.Clamp(approx, clampedPos, durationSeconds);
+    }
+
     // hint the cache with the approximate time range, leaving exact byte seeks to the decoder
     public Task PrepareAsync(Guid trackId, long positionMs, CancellationToken cancellation)
     {
@@ -131,10 +220,8 @@ internal sealed class RoomMedia : IDisposable
         }
 
         var file = entry.File;
-        var duration = file.Metadata.Duration.TotalMilliseconds;
-        var fraction = duration > 0 ? Math.Clamp(positionMs / duration, 0, 1) : 0;
-        var target = Math.Min(file.ChunkCount - 1, (int)(file.Size * fraction / file.ChunkSize));
-        Volatile.Write(ref entry.Cursor, target);
+        var target = ChunkForPosition(file, positionMs, file.Metadata.Duration);
+        entry.SetCursor(target);
         return Task.Run(async () =>
         {
             // these requests share in-flight transfers with prefetch and the range proxy
@@ -205,18 +292,40 @@ internal sealed class RoomMedia : IDisposable
             _queue = queue;
         }
 
-        if (update.Queue is not null || update.Playback is { } playback && playback.TrackId != _playing)
+        var trackChanged = update.Playback is { } pb && pb.TrackId != _playing;
+        if (update.Playback is { } playback)
         {
-            _playing = update.Playback?.TrackId ?? _playing;
+            _playing = playback.TrackId;
+        }
+
+        var index = Math.Max(0, Array.FindIndex(_queue, t => t.Id == _playing));
+        var active = index < _queue.Length ? _files[_queue[index].File.FileId] : null;
+        var next = index + 1 < _queue.Length ? _files[_queue[index + 1].File.FileId] : null;
+        _activeEntry = active;
+
+        if (update.Playback is { } state && active is { Local: null } &&
+            (trackChanged || state != _lastPlayback))
+        {
+            var target = ChunkForPosition(active.File, state.PositionMs, active.File.Metadata.Duration);
+            if (trackChanged || !state.Playing || Math.Abs(target - Volatile.Read(ref active.Cursor)) > 1)
+            {
+                active.SetCursor(target);
+            }
+        }
+
+        if (update.Playback is not null)
+        {
+            _lastPlayback = update.Playback;
+        }
+
+        if (update.Queue is not null || trackChanged || (_prefetch is null && active is { Local: null }))
+        {
             _prefetch?.Cancel();
             _prefetchNext?.Cancel();
             _prefetch = new CancellationTokenSource();
             _prefetchNext = new CancellationTokenSource();
             var activeToken = _prefetch.Token;
             var nextToken = _prefetchNext.Token;
-            var index = Math.Max(0, Array.FindIndex(_queue, t => t.Id == _playing));
-            var active = index < _queue.Length ? _files[_queue[index].File.FileId] : null;
-            var next = index + 1 < _queue.Length ? _files[_queue[index + 1].File.FileId] : null;
             if (active is { Local: null })
             {
                 _ = Task.Run(async () =>
@@ -259,7 +368,7 @@ internal sealed class RoomMedia : IDisposable
         try
         {
             var bytes = await ReadAsync(entry, index, token);
-            Volatile.Write(ref entry.Cursor, index);
+            entry.SetCursor(index);
             return bytes;
         }
         catch (Exception ex) when (IsTransferError(ex))
@@ -273,63 +382,244 @@ internal sealed class RoomMedia : IDisposable
         }
     }
 
-    // warm the current and next tracks, then read ahead from the most recent seek
+    // warm the current and next tracks in parallel, keeping read-ahead anchored to the playhead even while paused
     private async Task WarmAsync(Entry current, bool prefixOnly, CancellationToken token)
     {
-        try
+        var count = current.File.ChunkCount;
+        var large = count > _largeFileThreshold;
+        var windowLimit = Math.Min(DefaultPrefetchConcurrency, Math.Max(1, MediaPeer.MaxPrefetchOutbound));
+        var backoffMs = 0;
+
+        while (!token.IsCancellationRequested && !current.Stop.IsCancellationRequested)
         {
-            var count = current.File.ChunkCount;
-            for (var i = 0; i < Math.Min(2, count); i++)
+            using var loopStop = CancellationTokenSource.CreateLinkedTokenSource(token, current.Stop.Token);
+            var loopToken = loopStop.Token;
+            try
             {
-                if (!_cache.Contains(current.File.FileId, i))
+                var headerCount = Math.Min(2, count);
+                for (var i = 0; i < headerCount; i++)
                 {
-                    await ReadAsync(current, i, token);
+                    loopToken.ThrowIfCancellationRequested();
+                    if (!_cache.Contains(current.File.FileId, i))
+                    {
+                        await ReadAsync(current, i, loopToken, prefetch: true);
+                        backoffMs = 0;
+                    }
+                }
+
+                if (prefixOnly)
+                {
+                    return;
+                }
+
+                var lastCursor = Volatile.Read(ref current.Cursor);
+                var head = Math.Max(headerCount, lastCursor);
+                if (head >= count)
+                {
+                    head = large ? count : 0;
+                }
+
+                var window = 2;
+                var inFlight = new Dictionary<int, Task<byte[]>>();
+                Task? cursorWait = null;
+
+                while (!loopToken.IsCancellationRequested)
+                {
+                    if (!large && _cache.Count(current.File.FileId) >= count)
+                    {
+                        return;
+                    }
+
+                    var cursor = Volatile.Read(ref current.Cursor);
+                    if (Math.Abs(cursor - lastCursor) > 1)
+                    {
+                        lastCursor = cursor;
+                        head = large ? Math.Max(headerCount, cursor) : cursor;
+                        window = 2;
+                        inFlight.Clear();
+                    }
+                    else
+                    {
+                        lastCursor = cursor;
+                    }
+
+                    if (large)
+                    {
+                        var maxTarget = Math.Min(count - 1, cursor + _readAheadChunks);
+                        while (head <= maxTarget && _cache.Contains(current.File.FileId, head))
+                        {
+                            head++;
+                        }
+
+                        if (head > maxTarget)
+                        {
+                            inFlight.Clear();
+                            await WaitCursorOrDelayAsync(current, 250, loopToken);
+                            continue;
+                        }
+
+                        var spanEnd = Math.Min(maxTarget, head + window - 1);
+                        for (var idx = head; idx <= spanEnd; idx++)
+                        {
+                            if (!_cache.Contains(current.File.FileId, idx) && !inFlight.ContainsKey(idx))
+                            {
+                                inFlight[idx] = ReadAsync(current, idx, loopToken, prefetch: true);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var previousHead = head;
+                        var skipped = 0;
+                        while (skipped < count && _cache.Contains(current.File.FileId, head))
+                        {
+                            head = (head + 1) % count;
+                            skipped++;
+                        }
+
+                        if (skipped >= count)
+                        {
+                            return;
+                        }
+
+                        if (head < previousHead)
+                        {
+                            // reset slow-start after wrapping around to avoid racing past an earlier stalled chunk
+                            window = 2;
+                        }
+
+                        var span = Math.Min(window, count);
+                        for (var offset = 0; offset < span; offset++)
+                        {
+                            var idx = (head + offset) % count;
+                            if (!_cache.Contains(current.File.FileId, idx) && !inFlight.ContainsKey(idx))
+                            {
+                                inFlight[idx] = ReadAsync(current, idx, loopToken, prefetch: true);
+                            }
+                        }
+                    }
+
+                    if (inFlight.Count == 0)
+                    {
+                        await WaitCursorOrDelayAsync(current, 150, loopToken);
+                        continue;
+                    }
+
+                    cursorWait ??= current.CursorMoved.WaitAsync(loopToken);
+                    var waitList = new Task[inFlight.Count + 1];
+                    var k = 0;
+                    foreach (var task in inFlight.Values)
+                    {
+                        waitList[k++] = task;
+                    }
+
+                    waitList[k] = cursorWait;
+                    var finished = await Task.WhenAny(waitList);
+                    if (finished == cursorWait)
+                    {
+                        cursorWait = null;
+                        await finished;
+                        continue;
+                    }
+
+                    var headCompleted = false;
+                    foreach (var pair in inFlight.ToArray())
+                    {
+                        if (!pair.Value.IsCompleted)
+                        {
+                            continue;
+                        }
+
+                        inFlight.Remove(pair.Key);
+                        await pair.Value;
+                        backoffMs = 0;
+                        if (pair.Key == head)
+                        {
+                            headCompleted = true;
+                        }
+                    }
+
+                    if (headCompleted)
+                    {
+                        if (window < windowLimit)
+                        {
+                            window = Math.Min(windowLimit, window + 1);
+                        }
+
+                        if (!_cache.Contains(current.File.FileId, head))
+                        {
+                            // cache is full of pinned tracks; avoid spinning on uncacheable writes
+                            if (!large)
+                            {
+                                return;
+                            }
+
+                            await WaitCursorOrDelayAsync(current, 500, loopToken);
+                        }
+                    }
                 }
             }
-
-            if (prefixOnly)
+            catch (OperationCanceledException) when (token.IsCancellationRequested || current.Stop.IsCancellationRequested)
             {
                 return;
             }
-
-            var lastCursor = Volatile.Read(ref current.Cursor);
-            var next = Math.Max(2, lastCursor + 1);
-            var visited = 0;
-            while (visited < count && _cache.Count(current.File.FileId) < count)
+            catch (Exception ex) when (IsTransferError(ex))
             {
-                token.ThrowIfCancellationRequested();
-                var cursor = Volatile.Read(ref current.Cursor);
-                if (Math.Abs(cursor - lastCursor) > 1)
+                if (prefixOnly)
                 {
-                    next = cursor + 1;
-                    visited = 0;
+                    return;
                 }
 
-                lastCursor = cursor;
-                // bound prefetch on long tracks, leaving space for the next track and seeks
-                if (count > 2048 && next > cursor + 12)
+                // transient failure while playing or paused: back off and retry automatically
+                backoffMs = backoffMs == 0 ? 500 : Math.Min(5000, backoffMs * 2);
+                try
                 {
-                    await Task.Delay(150, token);
-                    continue;
+                    await WaitCursorOrDelayAsync(current, backoffMs, token);
                 }
-
-                var chunk = next % count;
-                if (!_cache.Contains(current.File.FileId, chunk))
+                catch (OperationCanceledException) when (token.IsCancellationRequested || current.Stop.IsCancellationRequested)
                 {
-                    await ReadAsync(current, chunk, token);
+                    return;
                 }
-
-                next++;
-                visited++;
             }
-        }
-        catch (Exception ex) when (IsTransferError(ex))
-        {
-            // demand reads retry transient failures and report errors to the player
+            finally
+            {
+                // cancel any pending CursorMoved wait before starting a retry or exiting
+                loopStop.Cancel();
+            }
         }
     }
 
-    private async Task<byte[]> ReadAsync(Entry entry, int index, CancellationToken token)
+    private static async Task WaitCursorOrDelayAsync(Entry current, int delayMs, CancellationToken token)
+    {
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        delayCts.CancelAfter(delayMs);
+        try
+        {
+            await current.CursorMoved.WaitAsync(delayCts.Token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+        }
+    }
+
+    private bool IsProtectedChunk(Guid fileId, int index)
+    {
+        var active = _activeEntry;
+        if (active is null || active.File.FileId != fileId)
+        {
+            return false;
+        }
+
+        if (index < 2)
+        {
+            return true;
+        }
+
+        var cursor = Volatile.Read(ref active.Cursor);
+        return index >= cursor && index <= cursor + _readAheadChunks;
+    }
+
+    private async Task<byte[]> ReadAsync(Entry entry, int index, CancellationToken token, bool prefetch = false)
     {
         token.ThrowIfCancellationRequested();
         entry.Stop.Token.ThrowIfCancellationRequested();
@@ -364,11 +654,11 @@ internal sealed class RoomMedia : IDisposable
         var version = Volatile.Read(ref entry.CacheVersion);
         token.ThrowIfCancellationRequested();
         var pending = entry.Fetches.GetOrAdd(index,
-            i => new Lazy<Task<byte[]>>(() => FetchAsync(entry, i, version)));
+            i => new Lazy<Task<byte[]>>(() => FetchAsync(entry, i, version, prefetch)));
         return await pending.Value.WaitAsync(token);
     }
 
-    private async Task<byte[]> FetchAsync(Entry entry, int index, int version)
+    private async Task<byte[]> FetchAsync(Entry entry, int index, int version, bool prefetch)
     {
         try
         {
@@ -377,13 +667,13 @@ internal sealed class RoomMedia : IDisposable
                 return cached;
             }
 
-            var bytes = await entry.Peer!.FetchAsync(entry.File, index, entry.Stop.Token);
+            var bytes = await entry.Peer!.FetchAsync(entry.File, index, entry.Stop.Token, prefetch);
             Guid evicted;
             lock (_trimGate)
             {
                 // Finish any pending relay request without refilling a just-cleared cache.
                 if (version != entry.CacheVersion) return bytes;
-                evicted = _cache.Write(entry.File, index, bytes, entry.Stop.Token);
+                evicted = _cache.Write(entry.File, index, bytes, entry.Stop.Token, IsProtectedChunk);
             }
             if (evicted != Guid.Empty && evicted != entry.File.FileId && _files.TryGetValue(evicted, out var old))
             {
@@ -466,10 +756,20 @@ internal sealed class RoomMedia : IDisposable
         public MediaPeer? Peer { get; } = peer;
         public CancellationTokenSource Stop { get; } = new();
         public ConcurrentDictionary<int, Lazy<Task<byte[]>>> Fetches { get; } = new();
+        public SemaphoreSlim CursorMoved { get; } = new(0, 1);
         public int Cursor;
         public int CacheVersion;
         public int Percent;
         public int DisplayedPercent;
+
+        public void SetCursor(int index)
+        {
+            var clamped = Math.Clamp(index, 0, Math.Max(0, File.ChunkCount - 1));
+            if (Interlocked.Exchange(ref Cursor, clamped) != clamped && CursorMoved.CurrentCount == 0)
+            {
+                try { CursorMoved.Release(); } catch (SemaphoreFullException) { }
+            }
+        }
     }
 
     /// <summary>Read-only seekable view over a fully cached remote file for local tag inspection.</summary>

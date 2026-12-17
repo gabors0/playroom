@@ -60,10 +60,10 @@ internal static class SyncChecks
                 $"drift thresholds in direction {direction}");
         }
 
-        CheckDiagnostics();
+        await CheckDiagnosticsAsync();
     }
 
-    private static void CheckDiagnostics()
+    private static async Task CheckDiagnosticsAsync()
     {
         var stats = new TransferStats();
         var empty = stats.Snapshot(10_000);
@@ -81,12 +81,18 @@ internal static class SyncChecks
               active.RecentLatencyMs == 70 && active.LastLatencyMs == 100,
             "transfer stats compute sliding download speed and average/last latency");
 
-        stats.RecordFailure();
-        stats.RecordTimeout();
-        var aged = stats.Snapshot(18_000);
+        stats.RecordFailure(12_000);
+        stats.RecordTimeout(12_500);
+        var withRecentErrors = stats.Snapshot(30_000);
+        Check(withRecentErrors.Failures == 1 && withRecentErrors.Timeouts == 1 &&
+              withRecentErrors.RecentFailures == 1 && withRecentErrors.RecentTimeouts == 1,
+            "recent error counters include failures and timeouts within 30 s");
+
+        var aged = stats.Snapshot(45_000);
         Check(aged.RecentBytesPerSecond == 0 && aged.Failures == 1 && aged.Timeouts == 1 &&
+              aged.RecentFailures == 0 && aged.RecentTimeouts == 0 &&
               aged.RecentLatencyMs == 70,
-            "transfer speed decays after the sliding window while retaining error counters");
+            "transfer speed and recent errors decay after their windows while retaining lifetime totals");
 
         var needed = SyncDiagnostics.AverageBytesPerSecondNeeded(60L * 1024 * 1024, TimeSpan.FromSeconds(120));
         Check(needed is > 0 && Math.Abs(needed.Value - 512d * 1024) < 1 &&
@@ -131,20 +137,140 @@ internal static class SyncChecks
                 RecentLatencyMs: 180,
                 LastLatencyMs: 195,
                 Failures: 0,
-                Timeouts: 0),
+                Timeouts: 0,
+                BufferedAheadSeconds: 4.5,
+                BufferedAheadBytes: 2L * 1024 * 1024),
             SampledAtTickMs: 100_000);
 
         var slowHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot);
         Check(slowHint.IsWarning && slowHint.Text.Contains("Download is slower than this video needs") &&
               slowHint.Text.Contains("relayed through the host"),
-            "slow relayed video produces plain-language bitrate hint");
+            "slow relayed video with low buffer and pending fetches produces bitrate hint");
 
-        var timeoutHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        // healthy non-shrinking buffer does not blame download speed even when rate is below average bitrate
+        var plentyNotShrinking = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
         {
-            Transfer = slowVideoSnapshot.Transfer! with { Timeouts = 2 },
+            Transfer = slowVideoSnapshot.Transfer! with
+            {
+                BufferedAheadSeconds = 35,
+                BufferedAheadBytes = 20L * 1024 * 1024,
+                IsBufferShrinking = false,
+            },
         });
-        Check(timeoutHint.IsWarning && timeoutHint.Text.Contains("timing out"),
-            "timeouts take priority in diagnostic hint");
+        Check(!plentyNotShrinking.IsWarning && !plentyNotShrinking.Text.Contains("slower"),
+            "non-shrinking healthy buffer does not blame download speed");
+
+        // shrinking buffer with pending fetches does blame download speed
+        var shrinkingHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        {
+            Transfer = slowVideoSnapshot.Transfer! with
+            {
+                BufferedAheadSeconds = 35,
+                BufferedAheadBytes = 20L * 1024 * 1024,
+                IsBufferShrinking = true,
+            },
+        });
+        Check(shrinkingHint.IsWarning && shrinkingHint.Text.Contains("Download is slower than this video needs"),
+            "shrinking buffer with pending fetches warns about download speed");
+
+        // full read-ahead window (playing or paused) never blames speed or says not downloading, and marks speed as buffer-limited
+        var fullWindowTransfer = slowVideoSnapshot.Transfer! with
+        {
+            BufferedAheadSeconds = 128,
+            BufferedAheadBytes = 64L * 1024 * 1024,
+            IsReadAheadWindowFull = true,
+            PendingFetches = 0,
+            RecentBytesPerSecond = 200d * 1024,
+        };
+        var fullPlayingHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with { Transfer = fullWindowTransfer });
+        Check(!fullPlayingHint.IsWarning &&
+              fullPlayingHint.Text.Contains("Read-ahead window is full") &&
+              !fullPlayingHint.Text.Contains("slower") &&
+              !fullPlayingHint.Text.Contains("Not downloading") &&
+              SyncDiagnostics.FormatRecentSpeed(fullWindowTransfer).Contains("limited by full buffer"),
+            "full read-ahead window while playing explains buffer cap and marks speed as limited by full buffer");
+
+        var fullPausedHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        {
+            Playback = basePlayback with { IsPlaying = false },
+            Transfer = fullWindowTransfer with { RecentBytesPerSecond = 0 },
+        });
+        Check(!fullPausedHint.IsWarning &&
+              fullPausedHint.Text.Contains("Read-ahead window is full") &&
+              !fullPausedHint.Text.Contains("Not downloading"),
+            "full read-ahead window while paused does not say not downloading");
+
+        // recent timeouts trigger warning; old (>30s) lifetime timeouts keep totals visible without permanent warning
+        var recentTimeoutHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        {
+            Transfer = fullWindowTransfer with { Timeouts = 2, RecentTimeouts = 1 },
+        });
+        Check(recentTimeoutHint.IsWarning && recentTimeoutHint.Text.Contains("timing out"),
+            "recent timeouts take priority in diagnostic hint");
+
+        var oldTimeoutTransfer = fullWindowTransfer with { Timeouts = 2, RecentTimeouts = 0 };
+        var oldTimeoutHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with { Transfer = oldTimeoutTransfer });
+        Check(!oldTimeoutHint.IsWarning &&
+              oldTimeoutHint.Text.Contains("Read-ahead window is full") &&
+              SyncDiagnostics.FormatErrors(oldTimeoutTransfer).Contains("2 timeouts"),
+            "old lifetime timeout stays visible in totals without masking healthy hint");
+
+        var recentFailureHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        {
+            Transfer = fullWindowTransfer with { Failures = 1, RecentFailures = 1 },
+        });
+        Check(recentFailureHint.IsWarning && recentFailureHint.Text.Contains("failed to download"),
+            "recent failures trigger warning hint");
+
+        // active and recent stalls with plenty buffered ahead point to decoding or player, not download
+        var plentyStall = new StallEventInfo(
+            AtTickMs: 95_000,
+            PlaybackPositionMs: 64_000,
+            DurationMs: 2_300,
+            IsActive: true,
+            IsLocal: false,
+            BufferedAheadSeconds: 120,
+            BufferedAheadBytes: 60L * 1024 * 1024,
+            IsReadAheadWindowFull: true,
+            ReachedEnd: false,
+            RecentBytesPerSecond: 300d * 1024,
+            FetchLatencyMs: 35,
+            RecentFailures: 0,
+            RecentTimeouts: 0);
+        var activeDecoderStallHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        {
+            Playback = basePlayback with { Stalls = new StallSummary(1, 0, true, plentyStall) },
+            Transfer = fullWindowTransfer,
+        });
+        Check(activeDecoderStallHint.IsWarning &&
+              activeDecoderStallHint.Text.Contains("Download is not the cause") &&
+              activeDecoderStallHint.Text.Contains("decoding"),
+            "active stall with plenty buffered ahead points to decoding/player");
+
+        var recentDecoderStallHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        {
+            Playback = basePlayback with { Stalls = new StallSummary(1, 2_300, false, plentyStall with { IsActive = false }) },
+            Transfer = fullWindowTransfer,
+        });
+        Check(recentDecoderStallHint.IsWarning &&
+              recentDecoderStallHint.Text.Contains("Download was not the cause") &&
+              recentDecoderStallHint.Text.Contains("decoding"),
+            "recent stall with plenty buffered ahead points to decoding/player after recovery");
+
+        // stall with tiny buffer does NOT claim download is not the cause
+        var lowBufferStall = plentyStall with
+        {
+            IsActive = false,
+            IsReadAheadWindowFull = false,
+            BufferedAheadSeconds = 0.5,
+            BufferedAheadBytes = 256 * 1024,
+        };
+        var lowBufferStallHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
+        {
+            Playback = basePlayback with { Stalls = new StallSummary(1, 2_300, false, lowBufferStall) },
+        });
+        Check(lowBufferStallHint.Text.Contains("Download is slower"),
+            "stall with low buffer still blames slow download instead of decoder");
 
         var driftHint = SyncDiagnostics.EvaluateHint(slowVideoSnapshot with
         {
@@ -161,20 +287,31 @@ internal static class SyncChecks
         Check(!healthyHint.IsWarning && healthyHint.Text.Contains("Fully cached and in sync"),
             "healthy cached playback reports in-sync hint");
 
-        var report = SyncDiagnostics.FormatReport(slowVideoSnapshot);
+        var report = SyncDiagnostics.FormatReport(slowVideoSnapshot with
+        {
+            Playback = basePlayback with { Stalls = new StallSummary(1, 2_300, false, plentyStall with { IsActive = false }) },
+            Transfer = fullWindowTransfer,
+        });
         Check(report.Contains("Playroom Sync Details") &&
               report.Contains("Connection: Internet (WebRTC direct)") &&
               report.Contains("Expected host position: 1:05.0") &&
               report.Contains("Local position: 1:04.9") &&
               report.Contains("Drift: -80 ms (behind)") &&
               report.Contains("Corrections: 1 (last: -920 ms (auto, 10s ago))") &&
+              report.Contains("Stalls: 1 (2.3 s total)") &&
+              report.Contains("Last stall: 1:04.0 (5s ago), 2.3 s") &&
+              report.Contains("buf 2m 00s") &&
+              report.Contains("lat 35 ms") &&
               report.Contains("Round trip: 44 ms (best 38 ms)") &&
               report.Contains("Host offset: +12345 ms (8 samples)") &&
               report.Contains("Source: Through host (from another member)") &&
               report.Contains("Cached: 40.0 MiB / 300.0 MiB (13%)") &&
-              report.Contains("Average bitrate needed: 4.19 Mbps (512.0 KiB/s)") &&
-              report.Contains("Hint: Download is slower than this video needs"),
-            "sync details report formats all sections and metrics accurately");
+              report.Contains("Buffered ahead: 2m 08s (64.0 MiB, window full)") &&
+              report.Contains("Recent speed: 200.0 KiB/s (1.64 Mbps) (limited by full buffer)") &&
+              report.Contains("Average bitrate needed: 4.19 Mbps (512.0 KiB/s)"),
+            "sync details report formats buffered ahead, full-buffer speed, stalls and all sections accurately");
+
+        await CheckBufferAheadAndStallRecordingAsync();
 
         // verify source attribution on RoomMedia without protocol changes
         var hostId = Guid.NewGuid();
@@ -199,6 +336,214 @@ internal static class SyncChecks
             _ => dummyPeer);
         Check(media.GetTransferSnapshot(fileFromMember.FileId)?.Source == TransferSourceKind.FromHost,
             "retained upload after uploader exit identified as FromHost");
+    }
+
+    private static async Task CheckBufferAheadAndStallRecordingAsync()
+    {
+        // 1. RoomMedia.GetBufferAhead and GetTransferSnapshot calculate contiguous buffered ahead and window-full state
+        const int block = MediaOffer.BlockSize;
+        var largeOffer = new MediaOffer(Guid.NewGuid(), 100L * block, ".mp4",
+            new TrackMetadata("Movie", null, null, TimeSpan.FromSeconds(100), "movie.mp4"));
+        var largeTrack = new RoomTrack(Guid.NewGuid(), largeOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false,
+            cacheCapacity: 64, largeFileThreshold: 32, readAheadChunks: 16))
+        {
+            var sender = new InstantChunkTransport(largeOffer);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            media.Apply(new(Queue: [largeTrack]), _ => peer);
+            await Until(() => media.IsChunkCached(largeOffer.FileId, 16),
+                "large read-ahead filled 16 chunks for buffer-ahead check");
+
+            var atStart = media.GetTransferSnapshot(largeOffer.FileId, positionSeconds: 0, durationSeconds: 100)!;
+            Check(atStart.BufferedAheadSeconds is >= 16.5 and <= 17.5 &&
+                  atStart.BufferedAheadBytes == 17L * block &&
+                  atStart.IsReadAheadWindowFull && !atStart.ReachedEnd,
+                $"full read-ahead window reports exact buffered ahead ({atStart.BufferedAheadSeconds:F1}s, {atStart.BufferedAheadBytes} B)");
+
+            var uncached = media.GetTransferSnapshot(largeOffer.FileId, positionSeconds: 60, durationSeconds: 100)!;
+            Check(uncached.BufferedAheadSeconds == 0 && uncached.BufferedAheadBytes == 0 && !uncached.IsReadAheadWindowFull,
+                "uncached position reports 0 buffered ahead and non-full window");
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // 2. PlayerViewModel records stalls while SyncDetails is closed, excludes start prep / seek / pause, and resets on track change or leave
+        var queue = new System.Collections.ObjectModel.ObservableCollection<QueueTrackViewModel>();
+        var engine = new FakeSyncPlayer();
+        using var player = new PlayerViewModel(queue, engine, action => action());
+        player.PreparingDebounceMs = 40;
+        player.EngineBufferingDebounceMs = 40;
+        player.PositionStallMs = 5000;
+        player.ManualSeekStallGraceMs = 400;
+
+        var track1 = new QueueTrackViewModel(
+            MediaSource.FromFile("/tmp/sample-1.mp4"),
+            new TrackMetadata("Film 1", null, null, TimeSpan.FromMinutes(10), "sample-1.mp4"),
+            "Owner");
+        var track2 = new QueueTrackViewModel(
+            MediaSource.FromFile("/tmp/sample-2.mp4"),
+            new TrackMetadata("Film 2", null, null, TimeSpan.FromMinutes(10), "sample-2.mp4"),
+            "Owner");
+        queue.Add(track1);
+        queue.Add(track2);
+
+        player.PlayTrack(track1);
+        engine.EmitPosition(TimeSpan.FromSeconds(30));
+
+        // manual seek suppresses false stall recording during seek rebuffer
+        player.Position = 60;
+        engine.EmitBuffering(true);
+        await Task.Delay(70);
+        player.EvaluateBuffering();
+        engine.EmitBuffering(false);
+        Check(player.GetSyncSnapshot(track1).EffectiveStalls.Count == 0,
+            "manual seek buffering is excluded from stall history");
+
+        // wait past manual seek grace, then pause -> paused never records a stall
+        await Task.Delay(420);
+        player.PlayPauseCommand.Execute(null);
+        engine.EmitBuffering(true);
+        await Task.Delay(70);
+        player.EvaluateBuffering();
+        Check(player.GetSyncSnapshot(track1).EffectiveStalls.Count == 0,
+            "paused state is excluded from stall history");
+
+        // resume and trigger a genuine mid-playback stall (SyncDetails is not open at all)
+        player.PlayPauseCommand.Execute(null);
+        engine.EmitPosition(TimeSpan.FromSeconds(65));
+        engine.EmitBuffering(true);
+        await Task.Delay(70);
+        player.EvaluateBuffering();
+        var during = player.GetSyncSnapshot(track1).EffectiveStalls;
+        Check(player.IsBuffering && during.Count == 1 && during.IsCurrentlyStalled &&
+              during.LastStall is { IsActive: true, PlaybackPositionMs: 65_000, BufferedAheadSeconds: > 500 },
+            "mid-playback stall recorded automatically while SyncDetails is closed");
+
+        await Task.Delay(60);
+        engine.EmitBuffering(false);
+        var after = player.GetSyncSnapshot(track1).EffectiveStalls;
+        Check(!player.IsBuffering && after.Count == 1 && !after.IsCurrentlyStalled &&
+              after.TotalStalledMs >= 40 && after.LastStall is { IsActive: false, DurationMs: >= 40 },
+            $"stall end updates count, duration and total stalled time ({after.TotalStalledMs} ms)");
+
+        // changing track resets stall history
+        player.PlayTrack(track2);
+        Check(player.GetSyncSnapshot(track2).EffectiveStalls.Count == 0 &&
+              player.GetSyncSnapshot(track2).EffectiveStalls.LastStall is null,
+            "changing item resets stall history");
+
+        // leaving room (clearing Session) resets stall history
+        engine.EmitPosition(TimeSpan.FromSeconds(10));
+        engine.EmitBuffering(true);
+        await Task.Delay(70);
+        player.EvaluateBuffering();
+        engine.EmitBuffering(false);
+        Check(player.GetSyncSnapshot(track2).EffectiveStalls.Count == 1, "second track recorded its own stall");
+        player.Session = null;
+        Check(player.GetSyncSnapshot(track2).EffectiveStalls.Count == 0,
+            "leaving room resets stall history");
+
+        // ordinary start preparation (waiting for scheduled host deadline) is excluded from stall history
+        using var prepHost = RoomSession.Create("Owner", "Prep room", "", port: 0);
+        prepHost.Start();
+        var prepTrack = new QueueTrackViewModel(
+            MediaSource.FromFile("/tmp/sample-1.mp4"),
+            new TrackMetadata("Prep film", null, null, TimeSpan.FromMinutes(10), "sample-1.mp4"),
+            "Owner");
+        queue.Clear();
+        queue.Add(prepTrack);
+        player.Session = prepHost;
+        player.PreparingDebounceMs = 30;
+        player.ApplyPlayback(new Playback(prepTrack.Id, true, 0, prepHost.Sync.NowMs + 350));
+        await Task.Delay(80);
+        player.EvaluateBuffering();
+        Check(player.IsBuffering && player.GetSyncSnapshot(prepTrack).EffectiveStalls.Count == 0,
+            "ordinary start preparation buffering is excluded from stall history");
+        player.Session = null;
+    }
+
+    private sealed class InstantChunkTransport(MediaOffer offer) : IRoomTransport
+    {
+        private readonly System.Threading.Channels.Channel<RoomPacket> _replies =
+            System.Threading.Channels.Channel.CreateUnbounded<RoomPacket>();
+
+        public Task SendAsync<T>(T message)
+        {
+            if (message is RoomPacket { Request: { } req })
+            {
+                var bytes = new byte[offer.LengthOf(req.Index)];
+                _replies.Writer.TryWrite(new(Data: new ChunkData(req.RequestId, bytes)));
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public void Control() => _replies.Writer.TryWrite(new(Update: new RoomUpdate()));
+
+        public async Task<T> ReceiveAsync<T>(CancellationToken cancellation = default) where T : class =>
+            (T)(object)await _replies.Reader.ReadAsync(cancellation);
+
+        public void Dispose() => _replies.Writer.TryComplete();
+    }
+
+    private sealed class FakeSyncPlayer : IMediaPlayer
+    {
+        public bool IsAvailable => true;
+        public string? UnavailableReason => null;
+        public bool IsPlaying { get; private set; }
+        public TimeSpan Position { get; private set; }
+        public TimeSpan Duration { get; private set; } = TimeSpan.FromMinutes(10);
+
+        public event Action<TimeSpan>? PositionChanged;
+        public event Action<TimeSpan>? DurationChanged;
+        public event Action<bool>? PlaybackStateChanged;
+        public event Action<bool>? BufferingChanged;
+        public event Action? MediaEnded { add { } remove { } }
+        public event Action<string>? PlaybackError { add { } remove { } }
+        public event Action<int, bool>? ExternalAudioChanged { add { } remove { } }
+
+        public void EmitPosition(TimeSpan pos)
+        {
+            Position = pos;
+            PositionChanged?.Invoke(pos);
+        }
+
+        public void EmitBuffering(bool buffering) => BufferingChanged?.Invoke(buffering);
+
+        public bool Play(MediaSource source, TimeSpan? startPosition = null)
+        {
+            Position = startPosition ?? TimeSpan.Zero;
+            IsPlaying = true;
+            DurationChanged?.Invoke(Duration);
+            PlaybackStateChanged?.Invoke(true);
+            return true;
+        }
+
+        public void Pause()
+        {
+            IsPlaying = false;
+            PlaybackStateChanged?.Invoke(false);
+        }
+
+        public void Resume()
+        {
+            IsPlaying = true;
+            PlaybackStateChanged?.Invoke(true);
+        }
+
+        public void Stop()
+        {
+            IsPlaying = false;
+            Position = TimeSpan.Zero;
+            PlaybackStateChanged?.Invoke(false);
+        }
+
+        public void Seek(TimeSpan position) => Position = position;
+        public void SetVolume(int volume) { }
+        public void SetMute(bool isMuted) { }
+        public void Dispose() { }
     }
 
     private sealed class NullTransport : IRoomTransport

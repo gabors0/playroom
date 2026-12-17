@@ -28,6 +28,10 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
     private bool _subscribed;
     private bool _copyTimerSubscribed;
     private SyncDetailsSnapshot? _lastSnapshot;
+    private Guid _prevSampleFileId;
+    private long _prevSampleTickMs;
+    private double _prevBufferedAheadSeconds;
+    private long _prevBufferedAheadBytes;
 
     internal SyncDetailsViewModel(
         Func<RoomSession?> getSession,
@@ -155,6 +159,28 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _lastCorrectionText, value);
     }
 
+    private string _stallsText = "0";
+    public string StallsText
+    {
+        get => _stallsText;
+        private set => SetProperty(ref _stallsText, value);
+    }
+
+    private string _lastStallText = string.Empty;
+    public string LastStallText
+    {
+        get => _lastStallText;
+        private set
+        {
+            if (SetProperty(ref _lastStallText, value))
+            {
+                OnPropertyChanged(nameof(HasLastStall));
+            }
+        }
+    }
+
+    public bool HasLastStall => _lastStallText.Length > 0;
+
     private string _roundTripText = "—";
     public string RoundTripText
     {
@@ -188,6 +214,13 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
     {
         get => _cachedText;
         private set => SetProperty(ref _cachedText, value);
+    }
+
+    private string _bufferedAheadText = "—";
+    public string BufferedAheadText
+    {
+        get => _bufferedAheadText;
+        private set => SetProperty(ref _bufferedAheadText, value);
     }
 
     private string _downloadSpeedText = "—";
@@ -315,6 +348,8 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         _selectedTrack = null;
         _followCurrent = true;
         _lastSnapshot = null;
+        _prevSampleFileId = Guid.Empty;
+        _prevSampleTickMs = 0;
         IsOpen = false;
     }
 
@@ -357,9 +392,40 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         var nowTickMs = Environment.TickCount64;
         var isCurrent = track is not null && ReferenceEquals(track, _player.CurrentTrack);
         var playback = _player.GetSyncSnapshot(track);
+        var positionSeconds = isCurrent && playback.LocalPositionMs is { } posMs
+            ? Math.Max(0, posMs / 1000d)
+            : 0;
+        var durationSeconds = track?.Duration.TotalSeconds ?? 0;
         var transfer = track is not null && session is not null
-            ? session.Media.GetTransferSnapshot(track.FileId, nowTickMs)
+            ? session.Media.GetTransferSnapshot(track.FileId, nowTickMs, positionSeconds, durationSeconds)
             : null;
+        if (track is not null && transfer is not null)
+        {
+            var shrinking = false;
+            if (track.FileId == _prevSampleFileId && playback.IsPlaying && !playback.IsPreparing &&
+                !transfer.IsReadAheadWindowFull && !transfer.ReachedEnd &&
+                nowTickMs - _prevSampleTickMs is >= 400 and <= 5000)
+            {
+                shrinking = durationSeconds > 0
+                    ? transfer.BufferedAheadSeconds < _prevBufferedAheadSeconds - 0.35
+                    : transfer.BufferedAheadBytes < _prevBufferedAheadBytes - MediaOffer.BlockSize;
+            }
+
+            _prevSampleFileId = track.FileId;
+            _prevSampleTickMs = nowTickMs;
+            _prevBufferedAheadSeconds = transfer.BufferedAheadSeconds;
+            _prevBufferedAheadBytes = transfer.BufferedAheadBytes;
+            if (shrinking)
+            {
+                transfer = transfer with { IsBufferShrinking = true };
+            }
+        }
+        else
+        {
+            _prevSampleFileId = Guid.Empty;
+            _prevSampleTickMs = 0;
+        }
+
         long? fileSize = transfer?.FileSizeBytes;
         var clock = session?.Clock;
 
@@ -419,6 +485,7 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         CanSyncNow = _canSyncTrack(track);
         ConnectionText = SyncDiagnostics.FormatConnectionKind(snapshot.ConnectionKind);
 
+        var stalls = snapshot.Playback.EffectiveStalls;
         ShowPlaybackRows = snapshot.Playback.HasTimeline;
         if (!snapshot.Playback.HasTimeline)
         {
@@ -430,17 +497,25 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
             DriftText = "—";
             CorrectionsText = "0";
             LastCorrectionText = "None";
+            StallsText = "0";
+            LastStallText = string.Empty;
         }
         else
         {
             PlaybackStateText = snapshot.Playback.IsPreparing
                 ? "Preparing"
-                : snapshot.Playback.IsPlaying ? "Playing" : "Paused";
+                : stalls.IsCurrentlyStalled
+                    ? "Buffering"
+                    : snapshot.Playback.IsPlaying ? "Playing" : "Paused";
             ExpectedPositionText = SyncDiagnostics.FormatPosition(snapshot.Playback.ExpectedPositionMs);
             LocalPositionText = SyncDiagnostics.FormatPosition(snapshot.Playback.LocalPositionMs);
             DriftText = SyncDiagnostics.FormatDrift(snapshot.Playback.DriftMs, snapshot.Playback.IsPreparing);
             CorrectionsText = snapshot.Playback.CorrectionCount.ToString(CultureInfo.InvariantCulture);
             LastCorrectionText = SyncDiagnostics.FormatLastCorrection(snapshot.Playback.LastCorrection, snapshot.SampledAtTickMs);
+            StallsText = SyncDiagnostics.FormatStallSummary(stalls, snapshot.SampledAtTickMs);
+            LastStallText = stalls.LastStall is not null
+                ? SyncDiagnostics.FormatLastStall(stalls.LastStall, snapshot.SampledAtTickMs)
+                : string.Empty;
         }
 
         RoundTripText = SyncDiagnostics.FormatRoundTrip(
@@ -453,9 +528,8 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         {
             TransferSourceText = SyncDiagnostics.FormatTransferSource(transfer.Source);
             CachedText = SyncDiagnostics.FormatCached(transfer);
-            DownloadSpeedText = transfer.Source == TransferSourceKind.Local
-                ? "—"
-                : SyncDiagnostics.FormatSpeed(transfer.RecentBytesPerSecond);
+            BufferedAheadText = SyncDiagnostics.FormatBufferedAhead(transfer, snapshot.Duration);
+            DownloadSpeedText = SyncDiagnostics.FormatRecentSpeed(transfer);
             PendingFetchesText = SyncDiagnostics.FormatPendingFetches(transfer);
             FetchLatencyText = SyncDiagnostics.FormatFetchLatency(transfer);
             TransferErrorsText = SyncDiagnostics.FormatErrors(transfer);
@@ -539,7 +613,9 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
 
     private void OnPlayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(PlayerViewModel.CurrentTrack) or nameof(PlayerViewModel.IsPlaying))
+        if (e.PropertyName is nameof(PlayerViewModel.CurrentTrack) or
+            nameof(PlayerViewModel.IsPlaying) or
+            nameof(PlayerViewModel.IsBuffering))
         {
             Refresh();
         }

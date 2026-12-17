@@ -48,6 +48,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     internal int EngineBufferingDebounceMs { get; set; } = 400;
     internal int PositionStallMs { get; set; } = 1200;
     internal int BufferDisplayIntervalMs { get; set; } = 250;
+    internal int ManualSeekStallGraceMs { get; set; } = 1500;
 
     private readonly DispatcherTimer _bufferingTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private bool _isBuffering;
@@ -60,6 +61,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private long _lastProgressTickMs;
     private TimeSpan _lastObservedEnginePosition;
     private bool _hasObservedEnginePosition;
+    private long _manualSeekSuppressUntilMs;
+    private int _stallCount;
+    private long _totalStalledMs;
+    private long _activeStallStartTickMs;
+    private StallEventInfo? _lastStall;
 
     internal RoomSession? Session
     {
@@ -71,6 +77,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _syncCorrectionCount = 0;
             _lastSyncCorrection = null;
             _consecutiveDriftCorrections = 0;
+            ResetBufferingState();
+            ResetStallHistory();
             _session = value;
             RefreshBufferedPosition(force: true);
         }
@@ -168,6 +176,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             }
 
             ResetBufferingState();
+            ResetStallHistory();
             RefreshBufferedPosition(force: true);
         }
     }
@@ -206,9 +215,15 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _isBuffering, value))
             {
-                if (!value)
+                var now = Environment.TickCount64;
+                if (value)
                 {
-                    _lastBufferingClearedMs = Environment.TickCount64;
+                    TryBeginStallRecord(now);
+                }
+                else
+                {
+                    _lastBufferingClearedMs = now;
+                    EndStallRecord(now);
                 }
 
                 OnPropertyChanged(nameof(NowPlayingText));
@@ -684,6 +699,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return PlaybackSyncSnapshot.Empty;
         }
 
+        var stalls = new StallSummary(_stallCount, _totalStalledMs, _activeStallStartTickMs > 0, _lastStall);
         if (Session is not { } session || _roomPlayback is not { } state || state.TrackId != track.Id)
         {
             return new PlaybackSyncSnapshot(
@@ -696,7 +712,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 LocalPositionMs: (long)Math.Round(Position * 1000),
                 DriftMs: null,
                 CorrectionCount: _syncCorrectionCount,
-                LastCorrection: _lastSyncCorrection);
+                LastCorrection: _lastSyncCorrection,
+                Stalls: stalls);
         }
 
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, track.Duration);
@@ -714,13 +731,79 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             LocalPositionMs: localMs,
             DriftMs: driftMs,
             CorrectionCount: _syncCorrectionCount,
-            LastCorrection: _lastSyncCorrection);
+            LastCorrection: _lastSyncCorrection,
+            Stalls: stalls);
     }
 
     private void RecordSyncCorrection(long driftMs, bool manual)
     {
         _syncCorrectionCount++;
         _lastSyncCorrection = new SyncCorrectionInfo(driftMs, Environment.TickCount64, manual);
+    }
+
+    // records real playback stalls even while Sync details is closed, excluding start prep, manual seeks and pauses
+    private void TryBeginStallRecord(long now)
+    {
+        if (CurrentTrack is not { } track || !IsPlaying || _isSeeking || _pendingStart is not null ||
+            !_hasLoadedCurrentTrack || now < _manualSeekSuppressUntilMs || _activeStallStartTickMs > 0)
+        {
+            return;
+        }
+
+        var posMs = (long)Math.Max(0, _mediaPlayer.Position.TotalMilliseconds);
+        var posSec = posMs / 1000d;
+        var durSec = DurationSeconds;
+        var transfer = Session is { } session
+            ? session.Media.GetTransferSnapshot(track.FileId, now, posSec, durSec)
+            : null;
+        var isLocal = !track.IsRemote || transfer?.Source == TransferSourceKind.Local;
+        var bufferedSec = isLocal
+            ? Math.Max(0, durSec - posSec)
+            : transfer?.BufferedAheadSeconds ?? 0;
+        var bufferedBytes = transfer?.BufferedAheadBytes ?? 0;
+
+        _stallCount++;
+        _activeStallStartTickMs = now;
+        _lastStall = new StallEventInfo(
+            AtTickMs: now,
+            PlaybackPositionMs: posMs,
+            DurationMs: 0,
+            IsActive: true,
+            IsLocal: isLocal,
+            BufferedAheadSeconds: bufferedSec,
+            BufferedAheadBytes: bufferedBytes,
+            IsReadAheadWindowFull: isLocal || transfer?.IsReadAheadWindowFull == true,
+            ReachedEnd: isLocal || transfer?.ReachedEnd == true,
+            RecentBytesPerSecond: transfer?.RecentBytesPerSecond ?? 0,
+            FetchLatencyMs: transfer?.RecentLatencyMs ?? transfer?.LastLatencyMs,
+            RecentFailures: transfer?.RecentFailures ?? 0,
+            RecentTimeouts: transfer?.RecentTimeouts ?? 0);
+    }
+
+    private void EndStallRecord(long now)
+    {
+        if (_activeStallStartTickMs <= 0)
+        {
+            return;
+        }
+
+        var durationMs = Math.Max(0, now - _activeStallStartTickMs);
+        _totalStalledMs += durationMs;
+        if (_lastStall is { } active)
+        {
+            _lastStall = active with { DurationMs = durationMs, IsActive = false };
+        }
+
+        _activeStallStartTickMs = 0;
+    }
+
+    private void ResetStallHistory()
+    {
+        _stallCount = 0;
+        _totalStalledMs = 0;
+        _activeStallStartTickMs = 0;
+        _lastStall = null;
+        _manualSeekSuppressUntilMs = 0;
     }
 
     internal void ReplaceLocalVideo(QueueTrackViewModel replacement)
@@ -755,6 +838,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
         ResetBufferingState();
+        ResetStallHistory();
         _mediaPlayer.Stop();
         IsPlaying = false;
         CurrentTrack = null;
@@ -792,6 +876,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private void CommitSeek(double targetSeconds)
     {
+        _manualSeekSuppressUntilMs = Environment.TickCount64 + ManualSeekStallGraceMs;
         ResetBufferingState();
         if (Session is not null)
         {

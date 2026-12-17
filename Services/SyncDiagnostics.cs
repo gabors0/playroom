@@ -18,6 +18,32 @@ internal enum TransferSourceKind
 /// <summary>One recorded local timeline realignment.</summary>
 internal readonly record struct SyncCorrectionInfo(long DriftMs, long AtTickMs, bool Manual);
 
+/// <summary>Snapshot of the most recent playback stall and transfer state when it began.</summary>
+internal sealed record StallEventInfo(
+    long AtTickMs,
+    long PlaybackPositionMs,
+    long DurationMs,
+    bool IsActive,
+    bool IsLocal,
+    double BufferedAheadSeconds,
+    long BufferedAheadBytes,
+    bool IsReadAheadWindowFull,
+    bool ReachedEnd,
+    double RecentBytesPerSecond,
+    long? FetchLatencyMs,
+    int RecentFailures,
+    int RecentTimeouts);
+
+/// <summary>Aggregated stall history for the current item, recorded even while Sync details is closed.</summary>
+internal sealed record StallSummary(
+    int Count,
+    long TotalStalledMs,
+    bool IsCurrentlyStalled,
+    StallEventInfo? LastStall)
+{
+    public static StallSummary Empty { get; } = new(0, 0, false, null);
+}
+
 /// <summary>Point-in-time playback alignment data for the inspected item.</summary>
 internal sealed record PlaybackSyncSnapshot(
     bool IsCurrentTrack,
@@ -29,8 +55,11 @@ internal sealed record PlaybackSyncSnapshot(
     long? LocalPositionMs,
     long? DriftMs,
     int CorrectionCount,
-    SyncCorrectionInfo? LastCorrection)
+    SyncCorrectionInfo? LastCorrection,
+    StallSummary? Stalls = null)
 {
+    public StallSummary EffectiveStalls => Stalls ?? StallSummary.Empty;
+
     public static PlaybackSyncSnapshot Empty { get; } = new(
         IsCurrentTrack: false,
         HasTimeline: false,
@@ -41,7 +70,8 @@ internal sealed record PlaybackSyncSnapshot(
         LocalPositionMs: null,
         DriftMs: null,
         CorrectionCount: 0,
-        LastCorrection: null);
+        LastCorrection: null,
+        Stalls: StallSummary.Empty);
 }
 
 /// <summary>Point-in-time transfer stats sampled from a fixed-size sliding window.</summary>
@@ -50,7 +80,16 @@ internal readonly record struct TransferStatsSnapshot(
     long? RecentLatencyMs,
     long? LastLatencyMs,
     int Failures,
-    int Timeouts);
+    int Timeouts,
+    int RecentFailures = 0,
+    int RecentTimeouts = 0);
+
+/// <summary>Contiguous buffered-ahead estimate at the playhead.</summary>
+internal readonly record struct BufferAheadInfo(
+    double Seconds,
+    long Bytes,
+    bool IsWindowFull,
+    bool ReachedEnd);
 
 /// <summary>Point-in-time cache and transfer state for one room file.</summary>
 internal sealed record TransferItemSnapshot(
@@ -64,7 +103,14 @@ internal sealed record TransferItemSnapshot(
     long? RecentLatencyMs,
     long? LastLatencyMs,
     int Failures,
-    int Timeouts);
+    int Timeouts,
+    int RecentFailures = 0,
+    int RecentTimeouts = 0,
+    double BufferedAheadSeconds = 0,
+    long BufferedAheadBytes = 0,
+    bool IsReadAheadWindowFull = false,
+    bool ReachedEnd = false,
+    bool IsBufferShrinking = false);
 
 /// <summary>Plain-language diagnostic hint derived from live sync numbers.</summary>
 internal readonly record struct SyncHint(string Text, bool IsWarning);
@@ -93,15 +139,23 @@ internal sealed class TransferStats
     internal const long BucketMs = 500;
     internal const int BucketCount = 10;
     internal const long WindowMs = BucketMs * BucketCount;
+    internal const long RecentErrorWindowMs = 30_000;
     private const int LatencyCapacity = 16;
+    private const int ErrorHistoryCapacity = 32;
 
     private readonly object _gate = new();
     private readonly long[] _bucketStarts = new long[BucketCount];
     private readonly long[] _bucketBytes = new long[BucketCount];
     private readonly long[] _latencies = new long[LatencyCapacity];
+    private readonly long[] _failureTicks = new long[ErrorHistoryCapacity];
+    private readonly long[] _timeoutTicks = new long[ErrorHistoryCapacity];
     private int _latencyCursor;
     private int _latencyCount;
     private long _lastLatencyMs = -1;
+    private int _failureCursor;
+    private int _failureCount;
+    private int _timeoutCursor;
+    private int _timeoutCount;
     private int _failures;
     private int _timeouts;
 
@@ -140,19 +194,33 @@ internal sealed class TransferStats
         }
     }
 
-    public void RecordFailure()
+    public void RecordFailure(long? nowMs = null)
     {
+        var tick = nowMs ?? Environment.TickCount64;
         lock (_gate)
         {
             _failures++;
+            _failureTicks[_failureCursor] = tick;
+            _failureCursor = (_failureCursor + 1) % ErrorHistoryCapacity;
+            if (_failureCount < ErrorHistoryCapacity)
+            {
+                _failureCount++;
+            }
         }
     }
 
-    public void RecordTimeout()
+    public void RecordTimeout(long? nowMs = null)
     {
+        var tick = nowMs ?? Environment.TickCount64;
         lock (_gate)
         {
             _timeouts++;
+            _timeoutTicks[_timeoutCursor] = tick;
+            _timeoutCursor = (_timeoutCursor + 1) % ErrorHistoryCapacity;
+            if (_timeoutCount < ErrorHistoryCapacity)
+            {
+                _timeoutCount++;
+            }
         }
     }
 
@@ -194,19 +262,89 @@ internal sealed class TransferStats
                 averageLatency = (long)Math.Round(sum / (double)_latencyCount);
             }
 
+            var recentFailures = CountRecent(_failureTicks, _failureCount, nowMs);
+            var recentTimeouts = CountRecent(_timeoutTicks, _timeoutCount, nowMs);
             long? lastLatency = _lastLatencyMs >= 0 ? _lastLatencyMs : null;
-            return new TransferStatsSnapshot(speed, averageLatency, lastLatency, _failures, _timeouts);
+            return new TransferStatsSnapshot(
+                speed, averageLatency, lastLatency, _failures, _timeouts, recentFailures, recentTimeouts);
         }
+    }
+
+    private static int CountRecent(long[] ticks, int count, long nowMs)
+    {
+        var recent = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var tick = ticks[i];
+            if (tick > 0 && nowMs >= tick && nowMs - tick <= RecentErrorWindowMs)
+            {
+                recent++;
+            }
+        }
+
+        return recent;
     }
 }
 
 /// <summary>Calculations, hints and privacy-safe plain-text formatting for sync diagnostics.</summary>
 internal static class SyncDiagnostics
 {
+    internal const double LowBufferSecondsThreshold = 10.0;
+    internal const long LowBufferBytesThreshold = 2L * 1024 * 1024;
+    internal const long PlentyBufferBytesThreshold = 4L * 1024 * 1024;
+    internal const long RecentStallHintWindowMs = 30_000;
+
     public static double? AverageBytesPerSecondNeeded(long? fileSizeBytes, TimeSpan duration) =>
         fileSizeBytes is > 0 && duration > TimeSpan.Zero
             ? fileSizeBytes.Value / duration.TotalSeconds
             : null;
+
+    public static bool IsBufferLow(TransferItemSnapshot transfer, TimeSpan duration)
+    {
+        if (transfer.Source == TransferSourceKind.Local ||
+            transfer.CachedPercent >= 100 ||
+            transfer.IsReadAheadWindowFull ||
+            transfer.ReachedEnd)
+        {
+            return false;
+        }
+
+        return duration > TimeSpan.Zero
+            ? transfer.BufferedAheadSeconds < LowBufferSecondsThreshold
+            : transfer.BufferedAheadBytes < LowBufferBytesThreshold;
+    }
+
+    public static bool HasPlentyBuffered(TransferItemSnapshot? transfer, TimeSpan duration)
+    {
+        if (transfer is null)
+        {
+            return false;
+        }
+
+        if (transfer.Source == TransferSourceKind.Local ||
+            transfer.CachedPercent >= 100 ||
+            transfer.IsReadAheadWindowFull ||
+            transfer.ReachedEnd)
+        {
+            return true;
+        }
+
+        return duration > TimeSpan.Zero
+            ? transfer.BufferedAheadSeconds >= LowBufferSecondsThreshold
+            : transfer.BufferedAheadBytes >= PlentyBufferBytesThreshold;
+    }
+
+    public static bool HasPlentyBufferedAtStall(StallEventInfo stall, TimeSpan duration)
+    {
+        if (stall.IsLocal || stall.IsReadAheadWindowFull || stall.ReachedEnd)
+        {
+            return true;
+        }
+
+        return duration > TimeSpan.Zero
+            ? stall.BufferedAheadSeconds >= LowBufferSecondsThreshold
+            : stall.BufferedAheadBytes >= PlentyBufferBytesThreshold;
+    }
 
     public static SyncHint EvaluateHint(SyncDetailsSnapshot snapshot)
     {
@@ -216,32 +354,54 @@ internal static class SyncDiagnostics
         }
 
         var needed = AverageBytesPerSecondNeeded(snapshot.FileSizeBytes, snapshot.Duration);
-        if (snapshot.Transfer is { Source: not TransferSourceKind.Local } transfer && transfer.CachedPercent < 100)
+        var stalls = snapshot.Playback.EffectiveStalls;
+        var remoteIncomplete = snapshot.Transfer is { Source: not TransferSourceKind.Local, CachedPercent: < 100 }
+            ? snapshot.Transfer
+            : null;
+
+        // 1. Recent transfer errors (last 30 s) take priority without becoming permanent after an old error
+        if (remoteIncomplete is not null)
         {
-            if (transfer.Timeouts > 0)
+            if (remoteIncomplete.RecentTimeouts > 0)
             {
                 return new("Chunk requests are timing out. The host or uploader connection may be stalled.", true);
             }
 
-            if (transfer.Failures > 0)
+            if (remoteIncomplete.RecentFailures > 0)
             {
-                return new("Some chunks failed to download. Check the uploader's file and connection.", true);
+                return new("Some chunks failed to download recently. Check the uploader's file and connection.", true);
             }
+        }
 
-            if (needed is > 0 and var neededRate && transfer.RecentBytesPerSecond > 0 &&
-                transfer.RecentBytesPerSecond < neededRate * 0.95)
+        // 2. Active stall while plenty of data is buffered ahead points to decoding or the player, not download speed
+        if (stalls.IsCurrentlyStalled &&
+            (HasPlentyBuffered(snapshot.Transfer, snapshot.Duration) ||
+             (stalls.LastStall is { } activeStall && HasPlentyBufferedAtStall(activeStall, snapshot.Duration))))
+        {
+            return new("Playback stalled with plenty buffered ahead. Download is not the cause — check video decoding or the player.", true);
+        }
+
+        // 3. Only blame download speed when the read-ahead window is not full, requests are pending, and the buffer is low or shrinking
+        if (remoteIncomplete is not null && !remoteIncomplete.IsReadAheadWindowFull && !remoteIncomplete.ReachedEnd)
+        {
+            var lowBuffer = IsBufferLow(remoteIncomplete, snapshot.Duration);
+            if (remoteIncomplete.PendingFetches > 0 &&
+                (lowBuffer || remoteIncomplete.IsBufferShrinking) &&
+                needed is > 0 and var neededRate &&
+                remoteIncomplete.RecentBytesPerSecond > 0 &&
+                remoteIncomplete.RecentBytesPerSecond < neededRate * 0.95)
             {
                 var media = snapshot.IsVideo ? "video" : "track";
-                var via = transfer.Source == TransferSourceKind.RelayedThroughHost
+                var via = remoteIncomplete.Source == TransferSourceKind.RelayedThroughHost
                     ? " (relayed through the host)"
                     : "";
                 return new($"Download is slower than this {media} needs{via}.", true);
             }
 
-            if (transfer.PendingFetches > 0 && transfer.RecentBytesPerSecond <= 0 &&
-                (transfer.LastLatencyMs is >= 1000 || snapshot.Playback.IsPreparing))
+            if (remoteIncomplete.PendingFetches > 0 && remoteIncomplete.RecentBytesPerSecond <= 0 &&
+                (remoteIncomplete.LastLatencyMs is >= 1000 || snapshot.Playback.IsPreparing || lowBuffer))
             {
-                var origin = transfer.Source switch
+                var origin = remoteIncomplete.Source switch
                 {
                     TransferSourceKind.RelayedThroughHost => "relayed through the host from another member",
                     TransferSourceKind.FromMember => "from another member",
@@ -249,18 +409,9 @@ internal static class SyncDiagnostics
                 };
                 return new($"Waiting on chunks {origin}.", true);
             }
-
-            if (transfer.PendingFetches == 0 && transfer.RecentBytesPerSecond <= 0)
-            {
-                return new("Not downloading right now. Use Sync now to cache it ahead of playback.", false);
-            }
-
-            if (needed is > 0 and var okRate && transfer.RecentBytesPerSecond >= okRate)
-            {
-                return new("Downloading faster than playback needs.", false);
-            }
         }
 
+        // 4. Playback sync and clock warnings
         if (snapshot.Playback is { HasTimeline: true, DriftMs: { } drift } && Math.Abs(drift) > 750)
         {
             return new("Player is out of sync with the host. Use Sync now to realign.", true);
@@ -275,6 +426,42 @@ internal static class SyncDiagnostics
             snapshot.SampledAtTickMs - last.AtTickMs <= 60_000)
         {
             return new("Repeated drift corrections detected. Check CPU load or connection stability.", true);
+        }
+
+        // 5. Recent stall with plenty buffered ahead (visible right after a freeze when the user opens Sync details)
+        if (!stalls.IsCurrentlyStalled &&
+            stalls.LastStall is { } lastStall &&
+            snapshot.SampledAtTickMs >= lastStall.AtTickMs &&
+            snapshot.SampledAtTickMs - lastStall.AtTickMs <= RecentStallHintWindowMs &&
+            HasPlentyBufferedAtStall(lastStall, snapshot.Duration))
+        {
+            return new("Last stall happened with plenty buffered ahead. Download was not the cause — check video decoding or the player.", true);
+        }
+
+        // 6. Healthy / informational transfer states
+        if (remoteIncomplete is not null)
+        {
+            if (remoteIncomplete.IsReadAheadWindowFull)
+            {
+                return snapshot.Playback is { HasTimeline: true, IsPlaying: true }
+                    ? new("Read-ahead window is full; download speed is limited by the full buffer, not the connection.", false)
+                    : new("Read-ahead window is full; downloading is paused until playback advances.", false);
+            }
+
+            if (remoteIncomplete.ReachedEnd)
+            {
+                return new("Buffered through the end of the file ahead of the playhead.", false);
+            }
+
+            if (remoteIncomplete.PendingFetches == 0 && remoteIncomplete.RecentBytesPerSecond <= 0)
+            {
+                return new("Not downloading right now. Use Sync now to cache it ahead of playback.", false);
+            }
+
+            if (needed is > 0 and var okRate && remoteIncomplete.RecentBytesPerSecond >= okRate)
+            {
+                return new("Downloading faster than playback needs.", false);
+            }
         }
 
         if (snapshot.Transfer is { Source: TransferSourceKind.Local })
@@ -506,17 +693,130 @@ internal static class SyncDiagnostics
             : string.Create(CultureInfo.InvariantCulture, $"{avg} ms");
     }
 
+    public static string FormatBufferedAhead(TransferItemSnapshot transfer, TimeSpan duration)
+    {
+        if (transfer.Source == TransferSourceKind.Local)
+        {
+            return duration > TimeSpan.Zero
+                ? $"{FormatSpanCompact(transfer.BufferedAheadSeconds)} ({FormatBytes(transfer.BufferedAheadBytes)}, local)"
+                : $"{FormatBytes(transfer.BufferedAheadBytes)} (local)";
+        }
+
+        var sizeText = FormatBytes(transfer.BufferedAheadBytes);
+        var suffix = transfer.IsReadAheadWindowFull && transfer.CachedPercent < 100
+            ? ", window full"
+            : transfer.ReachedEnd && transfer.CachedPercent < 100
+                ? ", to end"
+                : "";
+        return duration > TimeSpan.Zero
+            ? $"{FormatSpanCompact(transfer.BufferedAheadSeconds)} ({sizeText}{suffix})"
+            : $"{sizeText}{suffix}";
+    }
+
+    public static string FormatRecentSpeed(TransferItemSnapshot transfer)
+    {
+        if (transfer.Source == TransferSourceKind.Local)
+        {
+            return "—";
+        }
+
+        var baseSpeed = FormatSpeed(transfer.RecentBytesPerSecond);
+        if (transfer.IsReadAheadWindowFull && transfer.CachedPercent < 100)
+        {
+            return $"{baseSpeed} (limited by full buffer)";
+        }
+
+        return baseSpeed;
+    }
+
     public static string FormatErrors(TransferItemSnapshot transfer)
     {
         var failures = transfer.Failures == 1 ? "1 failure" : $"{transfer.Failures} failures";
         var timeouts = transfer.Timeouts == 1 ? "1 timeout" : $"{transfer.Timeouts} timeouts";
-        return $"{failures}, {timeouts}";
+        var recentTotal = transfer.RecentFailures + transfer.RecentTimeouts;
+        return recentTotal > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{failures}, {timeouts} ({recentTotal} in last 30s)")
+            : $"{failures}, {timeouts}";
+    }
+
+    public static string FormatStallSummary(StallSummary stalls, long sampledAtTickMs)
+    {
+        if (stalls.Count == 0)
+        {
+            return "0";
+        }
+
+        var liveTotalMs = stalls.TotalStalledMs;
+        if (stalls.IsCurrentlyStalled && stalls.LastStall is { } active)
+        {
+            liveTotalMs += Math.Max(0, sampledAtTickMs - active.AtTickMs);
+        }
+
+        var totalText = FormatSpanCompact(liveTotalMs / 1000d);
+        return stalls.IsCurrentlyStalled
+            ? string.Create(CultureInfo.InvariantCulture, $"{stalls.Count} ({totalText} total, active)")
+            : string.Create(CultureInfo.InvariantCulture, $"{stalls.Count} ({totalText} total)");
+    }
+
+    public static string FormatLastStall(StallEventInfo? stall, long sampledAtTickMs)
+    {
+        if (stall is not { } info)
+        {
+            return "None";
+        }
+
+        var ageText = FormatAgo(sampledAtTickMs - info.AtTickMs);
+        var durationMs = info.IsActive ? Math.Max(0, sampledAtTickMs - info.AtTickMs) : info.DurationMs;
+        var durationText = info.IsActive
+            ? $"{FormatSpanCompact(durationMs / 1000d)} ongoing"
+            : FormatSpanCompact(durationMs / 1000d);
+        var bufText = string.Create(CultureInfo.InvariantCulture, $"buf {FormatSpanCompact(info.BufferedAheadSeconds)}");
+        var speedText = info.IsLocal ? "local" : FormatRateBytesPerSec(info.RecentBytesPerSecond);
+        var latText = info.IsLocal || info.FetchLatencyMs is not { } lat
+            ? "lat —"
+            : string.Create(CultureInfo.InvariantCulture, $"lat {lat} ms");
+        var errText = (info.RecentFailures, info.RecentTimeouts) switch
+        {
+            (0, 0) => "0 err",
+            ( > 0, 0) => string.Create(CultureInfo.InvariantCulture, $"{info.RecentFailures} fail"),
+            (0, > 0) => string.Create(CultureInfo.InvariantCulture, $"{info.RecentTimeouts} timeout"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"{info.RecentFailures} fail/{info.RecentTimeouts} timeout"),
+        };
+        return $"{FormatPosition(info.PlaybackPositionMs)} ({ageText}), {durationText} · {bufText}, {speedText}, {latText}, {errText}";
+    }
+
+    private static string FormatSpanCompact(double seconds)
+    {
+        var clamped = Math.Max(0, seconds);
+        if (clamped < 60)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{clamped:0.0} s");
+        }
+
+        var totalSeconds = (int)Math.Floor(clamped);
+        if (totalSeconds < 3600)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{totalSeconds / 60}m {totalSeconds % 60:00}s");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{totalSeconds / 3600}h {(totalSeconds % 3600) / 60:00}m");
+    }
+
+    private static string FormatAgo(long elapsedMs)
+    {
+        var ageSeconds = Math.Max(0, elapsedMs / 1000);
+        return ageSeconds switch
+        {
+            0 => "just now",
+            < 60 => string.Create(CultureInfo.InvariantCulture, $"{ageSeconds}s ago"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"{ageSeconds / 60}m {ageSeconds % 60}s ago"),
+        };
     }
 
     // produces a privacy-safe plain-text report omitting file paths, room codes, passwords, IPs and member names
     public static string FormatReport(SyncDetailsSnapshot snapshot)
     {
-        var sb = new StringBuilder(512);
+        var sb = new StringBuilder(640);
         sb.AppendLine("Playroom Sync Details");
         sb.AppendLine($"Connection: {FormatConnectionKind(snapshot.ConnectionKind)}");
         sb.AppendLine($"Role: {snapshot.Role}");
@@ -531,6 +831,7 @@ internal static class SyncDiagnostics
             sb.AppendLine($"Scope: {scope} ({mediaType})");
         }
 
+        var stalls = snapshot.Playback.EffectiveStalls;
         sb.AppendLine();
         sb.AppendLine("Playback");
         if (!snapshot.Playback.HasTimeline)
@@ -543,13 +844,20 @@ internal static class SyncDiagnostics
         {
             var state = snapshot.Playback.IsPreparing
                 ? "Preparing"
-                : snapshot.Playback.IsPlaying ? "Playing" : "Paused";
+                : stalls.IsCurrentlyStalled
+                    ? "Buffering"
+                    : snapshot.Playback.IsPlaying ? "Playing" : "Paused";
             sb.AppendLine($"  State: {state}");
             sb.AppendLine($"  Expected host position: {FormatPosition(snapshot.Playback.ExpectedPositionMs)}");
             sb.AppendLine($"  Local position: {FormatPosition(snapshot.Playback.LocalPositionMs)}");
             sb.AppendLine($"  Drift: {FormatDrift(snapshot.Playback.DriftMs, snapshot.Playback.IsPreparing)}");
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
                 $"  Corrections: {snapshot.Playback.CorrectionCount} (last: {FormatLastCorrection(snapshot.Playback.LastCorrection, snapshot.SampledAtTickMs)})"));
+            sb.AppendLine($"  Stalls: {FormatStallSummary(stalls, snapshot.SampledAtTickMs)}");
+            if (stalls.LastStall is not null)
+            {
+                sb.AppendLine($"  Last stall: {FormatLastStall(stalls.LastStall, snapshot.SampledAtTickMs)}");
+            }
         }
 
         sb.AppendLine();
@@ -563,7 +871,8 @@ internal static class SyncDiagnostics
             sb.AppendLine("Transfer");
             sb.AppendLine($"  Source: {FormatTransferSource(transfer.Source)}");
             sb.AppendLine($"  Cached: {FormatCached(transfer)}");
-            sb.AppendLine($"  Recent speed: {(transfer.Source == TransferSourceKind.Local ? "—" : FormatSpeed(transfer.RecentBytesPerSecond))}");
+            sb.AppendLine($"  Buffered ahead: {FormatBufferedAhead(transfer, snapshot.Duration)}");
+            sb.AppendLine($"  Recent speed: {FormatRecentSpeed(transfer)}");
             sb.AppendLine($"  Pending fetches: {FormatPendingFetches(transfer)}");
             sb.AppendLine($"  Recent fetch latency: {FormatFetchLatency(transfer)}");
             sb.AppendLine($"  Errors: {FormatErrors(transfer)}");

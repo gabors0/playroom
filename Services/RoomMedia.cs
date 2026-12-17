@@ -181,6 +181,74 @@ internal sealed class RoomMedia : IDisposable
         }
     }
 
+    // estimates contiguous cached seconds and bytes ahead of the playhead, and whether the read-ahead window is full
+    internal BufferAheadInfo GetBufferAhead(Guid fileId, double positionSeconds, double durationSeconds)
+    {
+        if (!_files.TryGetValue(fileId, out var entry))
+        {
+            return default;
+        }
+
+        var file = entry.File;
+        var effectiveDuration = durationSeconds > 0 ? durationSeconds : file.Metadata.Duration.TotalSeconds;
+        var clampedPos = effectiveDuration > 0 ? Math.Clamp(positionSeconds, 0, effectiveDuration) : 0;
+
+        if (entry.Local is not null)
+        {
+            var remainingSec = effectiveDuration > 0 ? Math.Max(0, effectiveDuration - clampedPos) : 0;
+            var remainingBytes = effectiveDuration > 0
+                ? (long)Math.Round(file.Size * (remainingSec / effectiveDuration))
+                : file.Size;
+            return new BufferAheadInfo(
+                remainingSec,
+                Math.Clamp(remainingBytes, 0, file.Size),
+                IsWindowFull: true,
+                ReachedEnd: true);
+        }
+
+        var startChunk = effectiveDuration > 0
+            ? ChunkForPosition(file, (long)(clampedPos * 1000), TimeSpan.FromSeconds(effectiveDuration))
+            : Math.Clamp(Volatile.Read(ref entry.Cursor), 0, Math.Max(0, file.ChunkCount - 1));
+        var endChunk = _cache.ContiguousEnd(fileId, startChunk, file.ChunkCount - 1);
+        if (endChunk < 0)
+        {
+            return default;
+        }
+
+        var reachedEnd = endChunk >= file.ChunkCount - 1;
+        var startByte = effectiveDuration > 0
+            ? Math.Min(file.Size, (long)Math.Round(file.Size * (clampedPos / effectiveDuration)))
+            : Math.Min(file.Size, (long)startChunk * file.ChunkSize);
+        var endByte = reachedEnd
+            ? file.Size
+            : Math.Min(file.Size, (long)(endChunk + 1) * file.ChunkSize);
+        var aheadBytes = Math.Max(0, endByte - startByte);
+
+        double aheadSec = 0;
+        if (effectiveDuration > 0)
+        {
+            var endSec = reachedEnd
+                ? effectiveDuration
+                : Math.Clamp(effectiveDuration * ((double)endByte / file.Size), clampedPos, effectiveDuration);
+            aheadSec = Math.Max(0, endSec - clampedPos);
+        }
+
+        var large = file.ChunkCount > _largeFileThreshold;
+        bool isWindowFull;
+        if (large)
+        {
+            var targetEnd = Math.Min(file.ChunkCount - 1, startChunk + _readAheadChunks);
+            var fullThreshold = Math.Max(startChunk, targetEnd - 2);
+            isWindowFull = endChunk >= fullThreshold && (startChunk < 2 || _cache.Contains(fileId, 0));
+        }
+        else
+        {
+            isWindowFull = reachedEnd && _cache.Count(fileId) >= file.ChunkCount;
+        }
+
+        return new BufferAheadInfo(aheadSec, aheadBytes, isWindowFull, reachedEnd);
+    }
+
     // maps contiguous cached chunks from the playhead to an approximate time in seconds
     internal double GetBufferedEndSeconds(Guid fileId, double positionSeconds, double durationSeconds)
     {
@@ -646,8 +714,9 @@ internal sealed class RoomMedia : IDisposable
         return preempted && !stop.IsCancellationRequested && !entry.Stop.IsCancellationRequested;
     }
 
-    // reads live cache, transfer speed, latency and error counters for one queued room file
-    public TransferItemSnapshot? GetTransferSnapshot(Guid fileId, long? nowMs = null)
+    // reads live cache, buffered-ahead, transfer speed, latency and error counters for one queued room file
+    public TransferItemSnapshot? GetTransferSnapshot(Guid fileId, long? nowMs = null,
+        double positionSeconds = 0, double durationSeconds = 0)
     {
         if (_disposed || !_files.TryGetValue(fileId, out var entry))
         {
@@ -662,6 +731,9 @@ internal sealed class RoomMedia : IDisposable
             totalPending += item.Fetches.Count;
         }
 
+        var effectiveDuration = durationSeconds > 0 ? durationSeconds : file.Metadata.Duration.TotalSeconds;
+        var ahead = GetBufferAhead(fileId, positionSeconds, effectiveDuration);
+
         if (entry.Local is not null)
         {
             return new TransferItemSnapshot(
@@ -675,7 +747,13 @@ internal sealed class RoomMedia : IDisposable
                 RecentLatencyMs: null,
                 LastLatencyMs: null,
                 Failures: 0,
-                Timeouts: 0);
+                Timeouts: 0,
+                RecentFailures: 0,
+                RecentTimeouts: 0,
+                BufferedAheadSeconds: ahead.Seconds,
+                BufferedAheadBytes: ahead.Bytes,
+                IsReadAheadWindowFull: true,
+                ReachedEnd: true);
         }
 
         var cachedChunks = _cache.Count(fileId);
@@ -693,7 +771,13 @@ internal sealed class RoomMedia : IDisposable
             RecentLatencyMs: stats.RecentLatencyMs,
             LastLatencyMs: stats.LastLatencyMs,
             Failures: stats.Failures,
-            Timeouts: stats.Timeouts);
+            Timeouts: stats.Timeouts,
+            RecentFailures: stats.RecentFailures,
+            RecentTimeouts: stats.RecentTimeouts,
+            BufferedAheadSeconds: ahead.Seconds,
+            BufferedAheadBytes: ahead.Bytes,
+            IsReadAheadWindowFull: ahead.IsWindowFull,
+            ReachedEnd: ahead.ReachedEnd);
     }
 
     private TransferSourceKind ResolveSource(Entry entry)

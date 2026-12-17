@@ -237,7 +237,8 @@ internal static class BufferingChecks
 
             // verify spinner and buffered seek bar across in-window (T) and fullscreen (F) video modes
             var fsOverlay = window.FindControl<Border>("FullscreenBufferingOverlay");
-            var inlineOverlay = window.FindControl<Border>("InlineBufferingOverlay");
+            var inlineOverlay = window.GetVisualDescendants().OfType<Border>()
+                .FirstOrDefault(b => b.Name == "InlineBufferingOverlay");
             vm.Player.EngineBufferingDebounceMs = 50;
             engine.EmitBuffering(true);
             await Until(() => vm.Player.IsBuffering, "buffering activated for video mode check");

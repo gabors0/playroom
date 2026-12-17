@@ -395,22 +395,27 @@ internal static class StreamingChecks
         // 2. Latency measures the request itself, not waiting for a background slot
         var holdOffer = new MediaOffer(Guid.NewGuid(), 20L * block, ".mp4",
             new TrackMetadata("Held", null, null, TimeSpan.FromSeconds(20), "held.mp4"));
+        var spacerOffer = new MediaOffer(Guid.NewGuid(), 4L * block, ".mp4",
+            new TrackMetadata("Spacer", null, null, TimeSpan.FromSeconds(4), "spacer.mp4"));
         var waitOffer = new MediaOffer(Guid.NewGuid(), 4L * block, ".mp4",
             new TrackMetadata("Queued", null, null, TimeSpan.FromSeconds(4), "queued.mp4"));
+        var memberId = Guid.NewGuid();
         var holdTrack = new RoomTrack(Guid.NewGuid(), holdOffer, Guid.NewGuid(), "sender");
+        var spacerTrack = new RoomTrack(Guid.NewGuid(), spacerOffer, memberId, "local");
         var waitTrack = new RoomTrack(Guid.NewGuid(), waitOffer, Guid.NewGuid(), "sender");
-        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false))
+        using (var media = new RoomMedia(memberId, hosting: false))
         {
+            media.Register([new LocalTrack("unused-spacer.mp4", spacerOffer, DateTime.UnixEpoch)]);
+            // hold chunks 10..13 so slow-start reaches window 4 before saturating all 4 background slots
             var sender = new MultiOfferSender([holdOffer, waitOffer], replyDelayMs: 10);
-            sender.Hold(holdOffer.FileId, [2, 3, 4, 5]);
+            sender.Hold(holdOffer.FileId, [10, 11, 12, 13]);
             using var peer = new MediaPeer(sender, media);
             var reader = peer.ReceiveControlAsync();
-            // saturate all 4 background slots with held prefetch chunks on holdTrack
-            media.Apply(new(Queue: [holdTrack]), _ => peer);
+            // saturate all 4 background slots with held prefetch chunks on holdTrack while waitTrack sits uncached
+            media.Apply(new(Queue: [holdTrack, spacerTrack, waitTrack]), _ => peer);
             await Until(() => sender.HeldCount == 4, "prefetch saturated all 4 background slots");
 
-            // add waitTrack without changing active track, and queue Sync now while slots are saturated
-            media.Apply(new(Queue: [holdTrack, waitTrack]), _ => peer);
+            // queue Sync now while all 4 background slots are saturated for 250 ms
             Check(media.SyncNow(waitOffer.FileId), "Sync now queued while background slots are full");
             await Task.Delay(250);
             sender.ReleaseAll();

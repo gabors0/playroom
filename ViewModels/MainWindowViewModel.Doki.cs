@@ -190,7 +190,7 @@ public partial class MainWindowViewModel
 
     internal void InitializeDoki()
     {
-        DokiThemes = DokiThemeService.LoadCatalog();
+        DokiThemes = SortDokiThemes(DokiThemeService.LoadCatalog());
         _selectedDokiTheme = string.IsNullOrWhiteSpace(_settings.DokiThemeId)
             ? null
             : DokiThemes.FirstOrDefault(t => string.Equals(t.Id, _settings.DokiThemeId, StringComparison.OrdinalIgnoreCase));
@@ -256,21 +256,26 @@ public partial class MainWindowViewModel
         _ = RefreshBackgroundImageAsync();
     }
 
+    private static DokiTheme[] SortDokiThemes(IEnumerable<DokiTheme> themes) => themes
+        .OrderBy(t => t.Name, StringComparer.InvariantCultureIgnoreCase)
+        .ThenBy(t => t.Group, StringComparer.InvariantCultureIgnoreCase)
+        .ThenBy(t => t.Id, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
     private void RefreshDokiThemes()
     {
         var search = DokiFilter.Trim();
         if (search.Length == 0)
         {
-            FilteredDokiThemes = DokiThemes.ToArray();
+            FilteredDokiThemes = SortDokiThemes(DokiThemes);
             return;
         }
 
         bool Matches(string text) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
             text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) >= 0;
 
-        FilteredDokiThemes = DokiThemes
-            .Where(t => Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group))
-            .ToArray();
+        FilteredDokiThemes = SortDokiThemes(DokiThemes
+            .Where(t => Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group)));
     }
 
     private async Task DownloadDokiArtworkAsync()

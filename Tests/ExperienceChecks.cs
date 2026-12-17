@@ -21,6 +21,19 @@ internal static class ExperienceChecks
     {
         var settings = new JsonSettingsService(Path.Combine(directory.FullName, "appearance.json"));
         var sampleBg = CreateTestPng(directory, "custom-bg.png");
+        static bool IsAlphabetical(IReadOnlyList<DokiTheme> list)
+        {
+            for (var i = 1; i < list.Count; i++)
+            {
+                var cmp = StringComparer.InvariantCultureIgnoreCase.Compare(list[i - 1].Name, list[i].Name);
+                if (cmp == 0)
+                    cmp = StringComparer.InvariantCultureIgnoreCase.Compare(list[i - 1].Group, list[i].Group);
+                if (cmp > 0) return false;
+            }
+            return true;
+        }
+
+        string selectedDokiId;
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
@@ -48,15 +61,22 @@ internal static class ExperienceChecks
             Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 && !vm.CanCustomizeAccent,
                 "inline color circle activates preset and updates selection indicator");
 
-            // test Doki theme catalog, filter, selection, and local custom background image
+            // test Doki theme catalog, alphabetical ordering, filter, selection, and local custom background image
             Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
                 "embedded Doki Theme catalog loaded");
+            Check(IsAlphabetical(vm.DokiThemes) && IsAlphabetical(vm.FilteredDokiThemes),
+                "Doki themes are sorted alphabetically when unfiltered");
+            vm.DokiFilter = "re zero";
+            Check(vm.FilteredDokiThemes.Length >= 3 && IsAlphabetical(vm.FilteredDokiThemes),
+                "Doki filter keeps results sorted alphabetically");
             vm.DokiFilter = "zero two";
             Check(vm.FilteredDokiThemes.Length > 0 &&
+                  IsAlphabetical(vm.FilteredDokiThemes) &&
                   vm.FilteredDokiThemes.All(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase) ||
                       t.DisplayName.Contains("Zero Two", StringComparison.OrdinalIgnoreCase)),
-                "Doki filter narrows themes by character");
+                "Doki filter narrows themes by character in alphabetical order");
             var doki = vm.FilteredDokiThemes[0];
+            selectedDokiId = doki.Id;
             vm.SelectedDokiTheme = doki;
             Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork && vm.Presets.All(p => !p.IsSelected),
                 "Doki theme selected without auto-downloading artwork and clears palette circle indicator");
@@ -69,8 +89,11 @@ internal static class ExperienceChecks
         Check(restored.Preset.Name == "Aurora" &&
             restored.ThemePreference == ThemePreference.Black &&
             restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48" &&
-            restored.HasDokiTheme && restored.HasCustomBackground,
-            "theme, AMOLED black, accent, Doki theme, and custom background survive restart");
+            restored.HasDokiTheme && restored.SelectedDokiTheme?.Id == selectedDokiId &&
+            restored.FilteredDokiThemes.Contains(restored.SelectedDokiTheme) &&
+            IsAlphabetical(restored.FilteredDokiThemes) &&
+            restored.HasCustomBackground,
+            "theme, AMOLED black, accent, sorted Doki theme selection, and custom background survive restart");
         restored.ClearCustomBackgroundCommand.Execute(null);
         Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage, "clearing custom background removes image");
         restored.UseDefaultThemeCommand.Execute(null);

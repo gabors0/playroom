@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using playroom.Models;
 using playroom.Services;
 
@@ -21,6 +22,48 @@ public partial class MainWindowViewModel
     private string _hostAddress = RoomAddress.ThisComputer;
     private string _hostPort = RoomAddress.DefaultPort.ToString();
     private readonly Dictionary<Guid, RoomMemberViewModel> _members = new();
+    private readonly DispatcherTimer _bufferRecoveryTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private bool _pauseOnBuffer;
+    private bool _isWaitingForBuffer;
+    private Guid[] _waitingBufferMemberIds = [];
+    private Guid _reportedBufferingTrackId;
+    private long _localBufferReportBlockedUntilMs;
+
+    // room-wide toggle; only members who CanControlPlayback can change it, everyone sees it
+    public bool PauseOnBuffer
+    {
+        get => _pauseOnBuffer;
+        set
+        {
+            if (_session is not null && CanControlPlayback && value != _pauseOnBuffer)
+            {
+                _session.Request(new(RoomAction.SetPauseOnBuffer, Flag: value));
+            }
+
+            OnPropertyChanged(nameof(PauseOnBuffer));
+        }
+    }
+
+    public bool IsWaitingForBuffer => _isWaitingForBuffer;
+
+    public string WaitingForBufferText
+    {
+        get
+        {
+            if (!_isWaitingForBuffer)
+            {
+                return string.Empty;
+            }
+
+            var names = _waitingBufferMemberIds
+                .Select(id => _members.TryGetValue(id, out var member) ? member.Name : null)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .ToArray();
+            return names.Length > 0
+                ? $"Waiting for {string.Join(", ", names)}…"
+                : "Waiting for buffering…";
+        }
+    }
 
     public string JoinPasswordDraft
     {
@@ -305,6 +348,11 @@ public partial class MainWindowViewModel
                 _ = UpdateCoverAsync(item);
             }
         }
+
+        if (_isWaitingForBuffer && Player.CurrentTrack?.FileId == fileId)
+        {
+            CheckLocalBufferRecovery();
+        }
     }
 
     private void OnMemberBuffered(Guid memberId, BufferState state)
@@ -363,6 +411,11 @@ public partial class MainWindowViewModel
             Player.ApplyPlayback(update.Playback);
         }
 
+        if (update.Buffering is { } buffering)
+        {
+            ApplyBufferingUpdate(buffering);
+        }
+
         if (update.Message is { } message)
         {
             ChatMessages.Add(new ChatMessageViewModel(message.Sender, message.Body,
@@ -414,6 +467,133 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanSeek));
         _removeTrackCommand.NotifyCanExecuteChanged();
         _clearQueueCommand.NotifyCanExecuteChanged();
+        if (_isWaitingForBuffer)
+        {
+            NotifyRoomBufferingProperties();
+        }
+    }
+
+    private void ApplyBufferingUpdate(RoomBuffering buffering)
+    {
+        var wasWaiting = _isWaitingForBuffer;
+        _pauseOnBuffer = buffering.PauseOnBuffer;
+        _isWaitingForBuffer = buffering.Waiting;
+        _waitingBufferMemberIds = buffering.WaitingMembers;
+        NotifyRoomBufferingProperties();
+
+        if (_session is null)
+        {
+            _bufferRecoveryTimer.Stop();
+            return;
+        }
+
+        var localWaiting = _isWaitingForBuffer && _waitingBufferMemberIds.Contains(_session.Welcome.MemberId);
+        if (localWaiting)
+        {
+            if (Player.CurrentTrack is { IsRemote: true } track)
+            {
+                _session.Media.SetPositionHint(track.FileId, TimeSpan.FromSeconds(Player.Position), track.Duration);
+            }
+
+            if (!_bufferRecoveryTimer.IsEnabled)
+            {
+                _bufferRecoveryTimer.Start();
+            }
+
+            CheckLocalBufferRecovery();
+        }
+        else
+        {
+            _bufferRecoveryTimer.Stop();
+            if (!_isWaitingForBuffer)
+            {
+                if (wasWaiting && Player.IsPlaying)
+                {
+                    // brief local cooldown after auto-resume or manual override to avoid rapid pause loops
+                    _localBufferReportBlockedUntilMs = Environment.TickCount64 + 3000;
+                }
+
+                _reportedBufferingTrackId = Guid.Empty;
+            }
+        }
+    }
+
+    private void OnLocalBufferingChanged()
+    {
+        if (_session is null || !_pauseOnBuffer || Player.CurrentTrack is not { } track || !track.Source.IsVideo)
+        {
+            return;
+        }
+
+        if (Player.IsBuffering)
+        {
+            if (!Player.IsPlaying || !track.IsRemote || Environment.TickCount64 < _localBufferReportBlockedUntilMs ||
+                _reportedBufferingTrackId == track.Id)
+            {
+                return;
+            }
+
+            // do not trigger a room-wide pause if 5 s ahead (or EOF) is already cached locally
+            if (_session.Media.HasBufferedAhead(track.FileId, TimeSpan.FromSeconds(Player.Position),
+                    track.Duration, requiredSeconds: 5.0))
+            {
+                return;
+            }
+
+            _reportedBufferingTrackId = track.Id;
+            _session.Request(new(RoomAction.SetBuffering, track.Id, Flag: true));
+        }
+        else if (_reportedBufferingTrackId == track.Id && !_isWaitingForBuffer)
+        {
+            _reportedBufferingTrackId = Guid.Empty;
+            _session.Request(new(RoomAction.SetBuffering, track.Id, Flag: false));
+        }
+    }
+
+    private void CheckLocalBufferRecovery()
+    {
+        if (_session is null || !_isWaitingForBuffer || !_waitingBufferMemberIds.Contains(_session.Welcome.MemberId))
+        {
+            _bufferRecoveryTimer.Stop();
+            return;
+        }
+
+        if (Player.CurrentTrack is not { } track)
+        {
+            _bufferRecoveryTimer.Stop();
+            return;
+        }
+
+        // recover strictly from data cached ahead of the paused playhead (capped inside read-ahead, or EOF)
+        if (_session.Media.HasBufferedAhead(track.FileId, TimeSpan.FromSeconds(Player.Position),
+                track.Duration, requiredSeconds: 5.0))
+        {
+            _bufferRecoveryTimer.Stop();
+            _reportedBufferingTrackId = Guid.Empty;
+            _session.Request(new(RoomAction.SetBuffering, track.Id, Flag: false));
+        }
+    }
+
+    private void NotifyRoomBufferingProperties()
+    {
+        Player.RoomWaitingText = WaitingForBufferText;
+        OnPropertyChanged(nameof(PauseOnBuffer));
+        OnPropertyChanged(nameof(IsWaitingForBuffer));
+        OnPropertyChanged(nameof(WaitingForBufferText));
+        OnPropertyChanged(nameof(ShowVideoBufferingOverlay));
+        OnPropertyChanged(nameof(VideoBufferingOverlayText));
+        OnPropertyChanged(nameof(ShowVideoPausedText));
+    }
+
+    private void ResetRoomBufferingState()
+    {
+        _bufferRecoveryTimer.Stop();
+        _pauseOnBuffer = false;
+        _isWaitingForBuffer = false;
+        _waitingBufferMemberIds = [];
+        _reportedBufferingTrackId = Guid.Empty;
+        _localBufferReportBlockedUntilMs = 0;
+        NotifyRoomBufferingProperties();
     }
 
     private async void OnDisconnected(string reason, bool retry)
@@ -472,6 +652,7 @@ public partial class MainWindowViewModel
     private void DetachSession()
     {
         CancelImport();
+        ResetRoomBufferingState();
         _members.Clear();
         Player.Session = null;
         if (_session is not null)

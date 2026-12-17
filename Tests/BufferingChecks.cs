@@ -16,6 +16,8 @@ internal static class BufferingChecks
     public static async Task RunAsync(DirectoryInfo directory)
     {
         await CheckPlayerBufferingStateAsync(directory);
+        CheckHostedRoomPauseOnBuffer();
+        await CheckPausedBufferRecoveryWithoutDeadlockAsync(directory);
     }
 
     private static async Task CheckPlayerBufferingStateAsync(DirectoryInfo directory)
@@ -125,6 +127,267 @@ internal static class BufferingChecks
         {
             window.Close();
         }
+    }
+
+    private static void CheckHostedRoomPauseOnBuffer()
+    {
+        var now = 10_000L;
+        var room = new HostedRoom("Owner", "Movie night", "", clock: () => now);
+        var owner = room.OwnerId;
+        var admin = Guid.NewGuid();
+        var member = Guid.NewGuid();
+        var guest = Guid.NewGuid();
+
+        room.Join(admin, new("Admin", "", null, RoomSession.Protocol));
+        room.Apply(owner, new(RoomAction.SetRole, admin, Role: RoomRole.Admin), _ => false);
+        room.Join(member, new("Member", "", null, RoomSession.Protocol));
+        room.Apply(owner, new(RoomAction.SetRole, member, Role: RoomRole.Member), _ => false);
+        room.Join(guest, new("Guest", "", null, RoomSession.Protocol));
+
+        // off by default
+        var snap = room.Snapshot(guest);
+        Check(snap.Buffering is { PauseOnBuffer: false, Waiting: false, WaitingMembers.Length: 0 },
+            "pause-on-buffer is off by default in room snapshot");
+
+        // permissions: Guest and Member cannot toggle; Admin and Owner can
+        Check(room.Apply(guest, new(RoomAction.SetPauseOnBuffer, Flag: true), _ => false).Error is not null,
+            "guest denied SetPauseOnBuffer");
+        Check(room.Apply(member, new(RoomAction.SetPauseOnBuffer, Flag: true), _ => false).Error is not null,
+            "member denied SetPauseOnBuffer");
+        var toggled = room.Apply(admin, new(RoomAction.SetPauseOnBuffer, Flag: true), _ => false);
+        Check(toggled.Error is null && toggled.Buffering is { PauseOnBuffer: true, Waiting: false },
+            "admin enabled SetPauseOnBuffer");
+
+        // add an audio track and two video tracks
+        var audioOffer = new MediaOffer(Guid.NewGuid(), 1024 * 1024, ".mp3",
+            new TrackMetadata("Song", null, null, TimeSpan.FromMinutes(3), "song.mp3"));
+        var videoOffer1 = new MediaOffer(Guid.NewGuid(), 50L * 1024 * 1024, ".mp4",
+            new TrackMetadata("Film 1", null, null, TimeSpan.FromMinutes(10), "film1.mp4"));
+        var videoOffer2 = new MediaOffer(Guid.NewGuid(), 50L * 1024 * 1024, ".mkv",
+            new TrackMetadata("Film 2", null, null, TimeSpan.FromMinutes(10), "film2.mkv"));
+        var added = room.Apply(owner, new(RoomAction.Add, Tracks: [audioOffer, videoOffer1, videoOffer2]), _ => false);
+        var audioTrack = added.Queue![0];
+        var video1 = added.Queue[1];
+        var video2 = added.Queue[2];
+
+        // audio track ignores buffering reports
+        room.Apply(owner, new(RoomAction.Play, audioTrack.Id), _ => false);
+        var audioBuf = room.Apply(guest, new(RoomAction.SetBuffering, audioTrack.Id, Flag: true), _ => false);
+        Check(audioBuf.Playback is null && audioBuf.Buffering is null,
+            "audio playback ignores pause-on-buffer reports");
+
+        // start video 1
+        room.Apply(owner, new(RoomAction.Play, video1.Id), _ => false);
+        now += 1000;
+
+        // wrong/stale track ID is ignored
+        var wrongTrack = room.Apply(guest, new(RoomAction.SetBuffering, video2.Id, Flag: true), _ => false);
+        Check(wrongTrack.Playback is null && wrongTrack.Buffering is null,
+            "buffering report for non-current track is ignored");
+
+        // guest (lowest role) reports buffering -> pauses for everyone
+        var autoPause = room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        Check(autoPause.Playback is { Playing: false } &&
+              autoPause.Buffering is { PauseOnBuffer: true, Waiting: true } &&
+              autoPause.Buffering.WaitingMembers.SequenceEqual([guest]),
+            "guest buffering report auto-pauses video for everyone");
+
+        // second member also buffers -> added to waiting list
+        var secondBuf = room.Apply(member, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        Check(secondBuf.Playback is null &&
+              secondBuf.Buffering is { Waiting: true } &&
+              secondBuf.Buffering.WaitingMembers.ToHashSet().SetEquals([guest, member]),
+            "additional buffering member joins waiting list");
+
+        // first member clears -> still paused waiting for second member
+        var firstClear = room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: false), _ => false);
+        Check(firstClear.Playback is null &&
+              firstClear.Buffering is { Waiting: true } &&
+              firstClear.Buffering.WaitingMembers.SequenceEqual([member]),
+            "clearing one of two buffering members keeps room paused");
+
+        // second member clears -> auto-resumes for everyone
+        var allClear = room.Apply(member, new(RoomAction.SetBuffering, video1.Id, Flag: false), _ => false);
+        Check(allClear.Playback is { Playing: true } &&
+              allClear.Buffering is { PauseOnBuffer: true, Waiting: false, WaitingMembers.Length: 0 },
+            "auto-resumes once last buffering member clears");
+
+        // anti-loop cooldown immediately after auto-resume
+        var tooSoon = room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        Check(tooSoon.Playback is null && tooSoon.Buffering is null,
+            "rapid buffering report during post-resume cooldown does not re-pause");
+
+        // advance past cooldown -> auto-pause works again
+        now += HostedRoom.AutoPauseCooldownMs + 50;
+        var pausedAgain = room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        Check(pausedAgain.Playback is { Playing: false } && pausedAgain.Buffering is { Waiting: true },
+            "buffering auto-pauses again after cooldown elapses");
+
+        // manual pause while auto-paused must NOT be undone by auto-resume
+        var manualPause = room.Apply(owner, new(RoomAction.Pause), _ => false);
+        Check(manualPause.Playback is { Playing: false } &&
+              manualPause.Buffering is { Waiting: false, WaitingMembers.Length: 0 },
+            "manual pause clears auto-pause waiting state");
+        var lateClear = room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: false), _ => false);
+        Check(lateClear.Playback is null && lateClear.Buffering is null,
+            "clearing buffering after manual pause does not auto-resume");
+        var reportWhilePaused = room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        Check(reportWhilePaused.Playback is null && reportWhilePaused.Buffering is null,
+            "buffering report while manually paused is ignored");
+
+        // manual resume overrides waiting and sets override cooldown
+        room.Apply(owner, new(RoomAction.Resume), _ => false);
+        now += 1000;
+        room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        var overrideResume = room.Apply(admin, new(RoomAction.Resume), _ => false);
+        Check(overrideResume.Playback is { Playing: true } &&
+              overrideResume.Buffering is { Waiting: false, WaitingMembers.Length: 0 },
+            "manual resume overrides buffering wait");
+        var blockedAfterOverride = room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        Check(blockedAfterOverride.Playback is null && blockedAfterOverride.Buffering is null,
+            "manual override suppresses immediate re-pause");
+
+        // leaving / disconnecting / being kicked removes member from waiting list and resumes
+        now += HostedRoom.ManualOverrideCooldownMs + 50;
+        room.Apply(guest, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        var left = room.Leave(guest, _ => false, interrupted: true);
+        Check(left.Playback is { Playing: true } &&
+              left.Buffering is { Waiting: false, WaitingMembers.Length: 0 },
+            "disconnecting buffering member stops counting and resumes room");
+
+        now += HostedRoom.AutoPauseCooldownMs + 50;
+        room.Apply(member, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        var kicked = room.Apply(owner, new(RoomAction.Kick, member), _ => false);
+        Check(kicked.Playback is { Playing: true } &&
+              kicked.Buffering is { Waiting: false, WaitingMembers.Length: 0 },
+            "kicking buffering member stops counting and resumes room");
+
+        // track change clears buffering state while preserving PauseOnBuffer setting
+        var guest2 = Guid.NewGuid();
+        room.Join(guest2, new("Guest 2", "", null, RoomSession.Protocol));
+        now += HostedRoom.AutoPauseCooldownMs + 50;
+        room.Apply(guest2, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        var skipped = room.Apply(owner, new(RoomAction.Next), _ => false);
+        Check(skipped.Playback?.TrackId == video2.Id &&
+              skipped.Buffering is { PauseOnBuffer: true, Waiting: false, WaitingMembers.Length: 0 },
+            "track change clears buffering wait while keeping setting enabled");
+
+        // turning PauseOnBuffer off while waiting clears waiting and resumes
+        room.Apply(owner, new(RoomAction.Play, video2.Id), _ => false);
+        room.Apply(guest2, new(RoomAction.SetBuffering, video2.Id, Flag: true), _ => false);
+        var disabled = room.Apply(owner, new(RoomAction.SetPauseOnBuffer, Flag: false), _ => false);
+        Check(disabled.Playback is { Playing: true } &&
+              disabled.Buffering is { PauseOnBuffer: false, Waiting: false, WaitingMembers.Length: 0 },
+            "disabling PauseOnBuffer while waiting clears wait and resumes");
+    }
+
+    private static async Task CheckPausedBufferRecoveryWithoutDeadlockAsync(DirectoryInfo directory)
+    {
+        // verify HasBufferedAhead caps required chunks inside read-ahead window and handles EOF cleanly
+        const int block = MediaOffer.BlockSize;
+        // extreme bitrate: 100 chunks (12.8 MiB) in 5 s -> 5 s would need 100 chunks, far exceeding readAhead=16
+        var highBitrate = new MediaOffer(Guid.NewGuid(), 100L * block, ".mp4",
+            new TrackMetadata("High bitrate", null, null, TimeSpan.FromSeconds(5), "huge.mp4"));
+        var track = new RoomTrack(Guid.NewGuid(), highBitrate, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false,
+            cacheCapacity: 64, largeFileThreshold: 32, readAheadChunks: 16))
+        {
+            var sender = new FakeChunkTransport(highBitrate);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            media.Apply(new(Queue: [track]), _ => peer);
+            // even while paused, read-ahead fills up to 16 chunks, which satisfies the capped 5s threshold (<= 8 chunks)
+            await Until(() => media.HasBufferedAhead(highBitrate.FileId, TimeSpan.Zero, highBitrate.Metadata.Duration, 5.0),
+                "high-bitrate recovery threshold is capped inside read-ahead window so paused recovery cannot deadlock");
+
+            // near EOF (4.9 s -> chunk 98): only chunks 98..99 exist and must satisfy recovery without deadlock
+            media.SetPositionHint(highBitrate.FileId, TimeSpan.FromSeconds(4.9), highBitrate.Metadata.Duration);
+            await Until(() => media.HasBufferedAhead(highBitrate.FileId, TimeSpan.FromSeconds(4.9), highBitrate.Metadata.Duration, 5.0),
+                "recovery near end of file completes at EOF without deadlock");
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // live host + guest room check: guest stalls on remote video, room auto-pauses with name, recovers while paused
+        var hostEngine = new FakeBufferingPlayer();
+        var guestEngine = new FakeBufferingPlayer();
+        using var hostVm = new MainWindowViewModel(() => { }, hostEngine,
+            new JsonSettingsService(Path.Combine(directory.FullName, "pob-host.json")));
+        using var guestVm = new MainWindowViewModel(() => { }, guestEngine,
+            new JsonSettingsService(Path.Combine(directory.FullName, "pob-guest.json")));
+        guestVm.Player.EngineBufferingDebounceMs = 80;
+        guestVm.Player.PositionStallMs = 5000;
+
+        hostVm.UserName = "Host";
+        guestVm.UserName = "Alice";
+        using var hostSession = RoomSession.Create("Host", "Buffer room", "", port: 0);
+        hostVm.EnterRoom(hostSession);
+        using var guestSession = await RoomSession.JoinAsync("Alice", "", null, hostSession.Port, CancellationToken.None);
+        guestVm.EnterRoom(guestSession);
+        await Until(() => hostVm.CurrentRoom?.Members.Count == 2 && guestVm.CurrentRoom?.Members.Count == 2,
+            "host and guest joined pause-on-buffer room");
+
+        // guest cannot toggle; host enables PauseOnBuffer and guest sees it
+        guestVm.PauseOnBuffer = true;
+        Check(!guestVm.PauseOnBuffer, "guest cannot toggle PauseOnBuffer");
+        hostVm.PauseOnBuffer = true;
+        await Until(() => hostVm.PauseOnBuffer && guestVm.PauseOnBuffer,
+            "host enabled PauseOnBuffer and guest observed setting");
+
+        // add a synthetic video file (~2 MiB) so guest receives a remote video
+        var videoPath = Path.Combine(directory.FullName, "sync-video.mp4");
+        await File.WriteAllBytesAsync(videoPath, new byte[2 * 1024 * 1024]);
+        var videoOffer = new MediaOffer(Guid.NewGuid(), 2 * 1024 * 1024, ".mp4",
+            new TrackMetadata("Sync film", null, null, TimeSpan.FromMinutes(1), "sync-video.mp4"));
+        hostSession.AddTracks([new LocalTrack(videoPath, videoOffer, File.GetLastWriteTimeUtc(videoPath))]);
+        await Until(() => guestVm.Queue.Count == 1, "guest received remote video in queue");
+
+        hostVm.Player.PlayTrack(hostVm.Queue[0]);
+        await Until(() => hostVm.Player.IsPlaying && guestVm.Player.IsPlaying,
+            "host and guest playing remote video");
+
+        // verify guest can report buffering directly and recovers automatically once 5s cached while paused
+        var sawAutoPause = false;
+        var sawWaitingName = false;
+        hostVm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainWindowViewModel.IsWaitingForBuffer)
+                or nameof(MainWindowViewModel.WaitingForBufferText))
+            {
+                if (hostVm.IsWaitingForBuffer && !hostVm.Player.IsPlaying) sawAutoPause = true;
+                if (hostVm.WaitingForBufferText.Contains("Alice")) sawWaitingName = true;
+            }
+        };
+
+        guestSession.Request(new(RoomAction.SetBuffering, guestVm.Queue[0].Id, Flag: true));
+        await Until(() => sawAutoPause && sawWaitingName &&
+                          !hostVm.IsWaitingForBuffer && hostVm.Player.IsPlaying && guestVm.Player.IsPlaying,
+            "room auto-paused with buffering member name and auto-resumed once cached while paused");
+
+        guestVm.LeaveRoomCommand.Execute(null);
+        hostVm.LeaveRoomCommand.Execute(null);
+    }
+
+    private sealed class FakeChunkTransport(MediaOffer offer) : IRoomTransport
+    {
+        private readonly System.Threading.Channels.Channel<RoomPacket> _replies =
+            System.Threading.Channels.Channel.CreateUnbounded<RoomPacket>();
+
+        public Task SendAsync<T>(T message)
+        {
+            var req = ((RoomPacket)(object)message!).Request!;
+            var bytes = new byte[offer.LengthOf(req.Index)];
+            _replies.Writer.TryWrite(new(Data: new ChunkData(req.RequestId, bytes)));
+            return Task.CompletedTask;
+        }
+
+        public void Control() => _replies.Writer.TryWrite(new(Update: new RoomUpdate()));
+
+        public async Task<T> ReceiveAsync<T>(CancellationToken cancellation = default) where T : class =>
+            (T)(object)await _replies.Reader.ReadAsync(cancellation);
+
+        public void Dispose() => _replies.Writer.TryComplete();
     }
 
     private sealed class FakeBufferingPlayer : IMediaPlayer

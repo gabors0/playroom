@@ -330,6 +330,7 @@ public partial class MainWindowViewModel
         session.Updated += ApplyUpdate;
         session.Disconnected += OnDisconnected;
         session.Media.Progress += OnCacheProgress;
+        session.Media.ActiveCacheChanged += OnActiveCacheChanged;
         session.Media.Error += ShowStatusError;
         session.MemberBuffered += OnMemberBuffered;
         session.Start();
@@ -349,9 +350,25 @@ public partial class MainWindowViewModel
             }
         }
 
-        if (_isWaitingForBuffer && Player.CurrentTrack?.FileId == fileId)
+        if (Player.CurrentTrack?.FileId == fileId)
         {
-            CheckLocalBufferRecovery();
+            Player.RefreshBufferedPosition(force: percent >= 100);
+            if (_isWaitingForBuffer)
+            {
+                CheckLocalBufferRecovery();
+            }
+        }
+    }
+
+    private void OnActiveCacheChanged(Guid fileId)
+    {
+        if (Player.CurrentTrack?.FileId == fileId)
+        {
+            Player.RefreshBufferedPosition(force: false);
+            if (_isWaitingForBuffer)
+            {
+                CheckLocalBufferRecovery();
+            }
         }
     }
 
@@ -660,6 +677,7 @@ public partial class MainWindowViewModel
             _session.Updated -= ApplyUpdate;
             _session.Disconnected -= OnDisconnected;
             _session.Media.Progress -= OnCacheProgress;
+            _session.Media.ActiveCacheChanged -= OnActiveCacheChanged;
             _session.Media.Error -= ShowStatusError;
             _session.MemberBuffered -= OnMemberBuffered;
             _session.Dispose();

@@ -52,14 +52,25 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
         }
     }
 
-    public async Task<byte[]> FetchAsync(MediaOffer file, int index, CancellationToken cancellation)
+    public async Task<byte[]> FetchAsync(MediaOffer file, int index, CancellationToken cancellation,
+        TransferStats? stats = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, cancellation);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        await _outbound.WaitAsync(timeout.Token).ConfigureAwait(false);
+        try
+        {
+            await _outbound.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!_closed.IsCancellationRequested && !cancellation.IsCancellationRequested)
+        {
+            stats?.RecordTimeout();
+            throw;
+        }
+
         var request = new ChunkRequest(Guid.NewGuid(), file.FileId, index);
         var reply = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[request.RequestId] = reply;
+        var started = Environment.TickCount64;
         try
         {
             await SendAsync(new(Request: request)).ConfigureAwait(false);
@@ -69,7 +80,20 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
                 throw new IOException("The sender could not provide this audio chunk.");
             }
 
+            var now = Environment.TickCount64;
+            stats?.RecordSuccess(bytes.Length, Math.Max(0, now - started), now);
             return bytes;
+        }
+        catch (OperationCanceledException) when (!_closed.IsCancellationRequested && !cancellation.IsCancellationRequested)
+        {
+            stats?.RecordTimeout();
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && RoomSession.IsConnectionError(ex) &&
+                                   !_closed.IsCancellationRequested && !cancellation.IsCancellationRequested)
+        {
+            stats?.RecordFailure();
+            throw;
         }
         finally
         {

@@ -25,6 +25,8 @@ internal sealed class RoomMedia : IDisposable
     private readonly bool _hosting;
     private RoomTrack[] _queue = [];
     private Guid _playing;
+    private Guid _hostId;
+    private HashSet<Guid>? _presentMembers;
     private CancellationTokenSource? _prefetch;
     private CancellationTokenSource? _prefetchNext;
     private readonly object _trimGate = new();
@@ -328,8 +330,114 @@ internal sealed class RoomMedia : IDisposable
         return false;
     }
 
+    // reads live cache, transfer speed, latency and error counters for one queued room file
+    public TransferItemSnapshot? GetTransferSnapshot(Guid fileId, long? nowMs = null)
+    {
+        if (_disposed || !_files.TryGetValue(fileId, out var entry))
+        {
+            return null;
+        }
+
+        var file = entry.File;
+        var source = ResolveSource(entry);
+        var totalPending = 0;
+        foreach (var item in _files.Values)
+        {
+            totalPending += item.Fetches.Count;
+        }
+
+        if (entry.Local is not null)
+        {
+            return new TransferItemSnapshot(
+                Source: TransferSourceKind.Local,
+                FileSizeBytes: file.Size,
+                CachedBytes: file.Size,
+                CachedPercent: 100,
+                RecentBytesPerSecond: 0,
+                PendingFetches: 0,
+                TotalPendingFetches: totalPending,
+                RecentLatencyMs: null,
+                LastLatencyMs: null,
+                Failures: 0,
+                Timeouts: 0);
+        }
+
+        var cachedChunks = _cache.Count(fileId);
+        var cachedBytes = CachedSizeBytes(file, cachedChunks);
+        var percent = (int)(100L * cachedChunks / file.ChunkCount);
+        var stats = entry.Stats.Snapshot(nowMs ?? Environment.TickCount64);
+        return new TransferItemSnapshot(
+            Source: source,
+            FileSizeBytes: file.Size,
+            CachedBytes: cachedBytes,
+            CachedPercent: percent,
+            RecentBytesPerSecond: stats.RecentBytesPerSecond,
+            PendingFetches: entry.Fetches.Count,
+            TotalPendingFetches: totalPending,
+            RecentLatencyMs: stats.RecentLatencyMs,
+            LastLatencyMs: stats.LastLatencyMs,
+            Failures: stats.Failures,
+            Timeouts: stats.Timeouts);
+    }
+
+    private TransferSourceKind ResolveSource(Entry entry)
+    {
+        if (entry.Local is not null)
+        {
+            return TransferSourceKind.Local;
+        }
+
+        if (_hosting)
+        {
+            return TransferSourceKind.FromMember;
+        }
+
+        var hostId = _hostId;
+        var present = Volatile.Read(ref _presentMembers);
+        if (hostId == Guid.Empty || entry.UploaderId == hostId ||
+            (present is not null && !present.Contains(entry.UploaderId)))
+        {
+            return TransferSourceKind.FromHost;
+        }
+
+        return TransferSourceKind.RelayedThroughHost;
+    }
+
+    private long CachedSizeBytes(MediaOffer file, int cachedChunks)
+    {
+        if (cachedChunks <= 0)
+        {
+            return 0;
+        }
+
+        if (cachedChunks >= file.ChunkCount)
+        {
+            return file.Size;
+        }
+
+        var bytes = (long)cachedChunks * file.ChunkSize;
+        var lastIndex = file.ChunkCount - 1;
+        if (_cache.Contains(file.FileId, lastIndex))
+        {
+            bytes -= file.ChunkSize - file.LengthOf(lastIndex);
+        }
+
+        return Math.Clamp(bytes, 0, file.Size);
+    }
+
     public void Apply(RoomUpdate update, Func<Guid, MediaPeer?> findPeer)
     {
+        if (update.Members is { } members)
+        {
+            var owner = members.FirstOrDefault(m => m.Role == RoomRole.Owner);
+            if (owner is not null)
+            {
+                _hostId = owner.Id;
+            }
+
+            Volatile.Write(ref _presentMembers, members.Select(m => m.Id).ToHashSet());
+        }
+
         if (update.RejectedFiles is { } rejected)
         {
             foreach (var id in rejected)
@@ -376,12 +484,12 @@ internal sealed class RoomMedia : IDisposable
                         throw new InvalidDataException("Unknown upload.");
                     }
 
-                    _files[file.FileId] = new Entry(track.Id, file, original, null);
+                    _files[file.FileId] = new Entry(track.Id, file, track.UploaderId, original, null);
                 }
                 else
                 {
                     var peer = findPeer(track.UploaderId) ?? throw new InvalidDataException("Missing uploader.");
-                    _files[file.FileId] = new Entry(track.Id, file, null, peer);
+                    _files[file.FileId] = new Entry(track.Id, file, track.UploaderId, null, peer);
                 }
             }
 
@@ -573,7 +681,7 @@ internal sealed class RoomMedia : IDisposable
                 return cached;
             }
 
-            var bytes = await entry.Peer!.FetchAsync(entry.File, index, entry.Stop.Token);
+            var bytes = await entry.Peer!.FetchAsync(entry.File, index, entry.Stop.Token, entry.Stats);
             Guid evicted;
             lock (_trimGate)
             {
@@ -655,14 +763,16 @@ internal sealed class RoomMedia : IDisposable
     }
 
     /// <summary>One local original or remote cache entry, valid only while queued.</summary>
-    private sealed class Entry(Guid trackId, MediaOffer file, LocalTrack? local, MediaPeer? peer)
+    private sealed class Entry(Guid trackId, MediaOffer file, Guid uploaderId, LocalTrack? local, MediaPeer? peer)
     {
         public Guid TrackId { get; } = trackId;
         public MediaOffer File { get; } = file;
+        public Guid UploaderId { get; } = uploaderId;
         public LocalTrack? Local { get; } = local;
         public MediaPeer? Peer { get; } = peer;
         public CancellationTokenSource Stop { get; } = new();
         public ConcurrentDictionary<int, Lazy<Task<byte[]>>> Fetches { get; } = new();
+        public TransferStats Stats { get; } = new();
         public int Cursor;
         public int CacheVersion;
         public int Percent;

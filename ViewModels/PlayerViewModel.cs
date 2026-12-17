@@ -39,6 +39,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private Playback? _roomPlayback;
     private CancellationTokenSource? _pendingStart;
     private long _nextCorrectionMs;
+    private int _syncCorrectionCount;
+    private SyncCorrectionInfo? _lastSyncCorrection;
 
     internal RoomSession? Session
     {
@@ -47,6 +49,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         {
             CancelStart();
             _roomPlayback = null;
+            _syncCorrectionCount = 0;
+            _lastSyncCorrection = null;
             _session = value;
         }
     }
@@ -123,6 +127,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             {
                 _position = 0;
                 _hasLoadedCurrentTrack = false;
+                _syncCorrectionCount = 0;
+                _lastSyncCorrection = null;
                 OnPropertyChanged(nameof(HasCurrentTrack));
                 OnPropertyChanged(nameof(HasVideo));
                 // reset the thumb before a shorter range can write a clamped position back
@@ -368,9 +374,14 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         {
             // seeking a paused track updates its engine without starting playback
             var drift = (long)_mediaPlayer.Position.TotalMilliseconds - state.PositionMs;
-            if (_hasLoadedCurrentTrack && (wasPaused && !resume || PlaybackSync.NeedsCorrection(drift, true)))
+            var pausedSeek = wasPaused && !resume;
+            if (_hasLoadedCurrentTrack && (pausedSeek || PlaybackSync.NeedsCorrection(drift, true)))
             {
                 SeekEngine(Position);
+                if (!pausedSeek)
+                {
+                    RecordSyncCorrection(drift, manual: false);
+                }
             }
             else if (!_hasLoadedCurrentTrack)
             {
@@ -425,6 +436,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (!resume || PlaybackSync.NeedsCorrection(drift, onCommand: true))
             {
                 SeekEngine(target / 1000d);
+                if (resume)
+                {
+                    RecordSyncCorrection(drift, manual: false);
+                }
             }
 
             SetPositionFromPlayer(target / 1000d);
@@ -486,6 +501,9 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         if (!state.Playing)
         {
+            var pausedLocalMs = _hasLoadedCurrentTrack
+                ? (long)_mediaPlayer.Position.TotalMilliseconds
+                : (long)Math.Round(Position * 1000);
             if (_hasLoadedCurrentTrack)
             {
                 if (_mediaPlayer.IsPlaying)
@@ -498,6 +516,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
             IsPlaying = false;
             SetPositionFromPlayer(targetSeconds);
+            RecordSyncCorrection(pausedLocalMs - expectedMs, manual: true);
             return true;
         }
 
@@ -507,6 +526,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return true;
         }
 
+        var localMs = (long)_mediaPlayer.Position.TotalMilliseconds;
         _nextCorrectionMs = Environment.TickCount64 + 2000;
         SeekEngine(targetSeconds);
         SetPositionFromPlayer(targetSeconds);
@@ -516,7 +536,55 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         IsPlaying = true;
+        RecordSyncCorrection(localMs - expectedMs, manual: true);
         return true;
+    }
+
+    // reads live playback alignment counters for the sync details panel
+    internal PlaybackSyncSnapshot GetSyncSnapshot(QueueTrackViewModel? track)
+    {
+        if (track is null || !ReferenceEquals(track, CurrentTrack))
+        {
+            return PlaybackSyncSnapshot.Empty;
+        }
+
+        if (Session is not { } session || _roomPlayback is not { } state || state.TrackId != track.Id)
+        {
+            return new PlaybackSyncSnapshot(
+                IsCurrentTrack: true,
+                HasTimeline: false,
+                IsPlaying: IsPlaying,
+                IsPreparing: _pendingStart is not null,
+                HasLoadedEngine: _hasLoadedCurrentTrack,
+                ExpectedPositionMs: null,
+                LocalPositionMs: (long)Math.Round(Position * 1000),
+                DriftMs: null,
+                CorrectionCount: _syncCorrectionCount,
+                LastCorrection: _lastSyncCorrection);
+        }
+
+        var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, track.Duration);
+        var localMs = _hasLoadedCurrentTrack
+            ? (long)_mediaPlayer.Position.TotalMilliseconds
+            : (long)Math.Round(Position * 1000);
+        long? driftMs = _hasLoadedCurrentTrack && _pendingStart is null ? localMs - expectedMs : null;
+        return new PlaybackSyncSnapshot(
+            IsCurrentTrack: true,
+            HasTimeline: true,
+            IsPlaying: state.Playing,
+            IsPreparing: _pendingStart is not null,
+            HasLoadedEngine: _hasLoadedCurrentTrack,
+            ExpectedPositionMs: expectedMs,
+            LocalPositionMs: localMs,
+            DriftMs: driftMs,
+            CorrectionCount: _syncCorrectionCount,
+            LastCorrection: _lastSyncCorrection);
+    }
+
+    private void RecordSyncCorrection(long driftMs, bool manual)
+    {
+        _syncCorrectionCount++;
+        _lastSyncCorrection = new SyncCorrectionInfo(driftMs, Environment.TickCount64, manual);
     }
 
     internal void ReplaceLocalVideo(QueueTrackViewModel replacement)
@@ -543,6 +611,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     {
         CancelStart();
         _roomPlayback = null;
+        _syncCorrectionCount = 0;
+        _lastSyncCorrection = null;
         _loadVersion++;
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
@@ -820,6 +890,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                     var target = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration) / 1000d;
                     SeekEngine(target);
                     SetPositionFromPlayer(target);
+                    RecordSyncCorrection(drift, manual: false);
                     return;
                 }
             }

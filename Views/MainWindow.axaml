@@ -360,6 +360,9 @@
                                                     <MenuItem Tag="SyncNow"
                                                               Header="Sync now"
                                                               Click="OnQueueItemSyncNowClick" />
+                                                    <MenuItem Tag="SyncDetails"
+                                                              Header="Sync details"
+                                                              Click="OnQueueItemSyncDetailsClick" />
                                                 </ContextMenu>
                                             </Grid.ContextMenu>
                                             <TextBlock Grid.Column="0"
@@ -1574,7 +1577,7 @@
                     BorderBrush="{DynamicResource SemiColorBorder}"
                     BorderThickness="0 1 0 1"
                     Background="{DynamicResource PlayroomToolbarBackground}">
-                <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+                <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto">
                     <!-- transport buttons -->
                     <Border Grid.Column="0"
                             BorderBrush="{DynamicResource SemiColorBorder}"
@@ -1714,6 +1717,28 @@
                                        TextAlignment="Right"
                                        VerticalAlignment="Center" />
                         </StackPanel>
+                    </Border>
+
+                    <!-- sync details toggle -->
+                    <Border Grid.Column="5"
+                            IsVisible="{Binding IsInNetworkedRoom}"
+                            BorderBrush="{DynamicResource SemiColorBorder}"
+                            BorderThickness="1 0 0 0">
+                        <Button x:Name="SyncDetailsButton"
+                                Theme="{DynamicResource BorderlessButton}"
+                                Focusable="False"
+                                Margin="4 0 6 0"
+                                Padding="6"
+                                MinHeight="0"
+                                MinWidth="0"
+                                VerticalAlignment="Center"
+                                Command="{Binding ToggleSyncDetailsCommand}"
+                                ToolTip.Tip="Sync details"
+                                ToolTip.Placement="Top"
+                                ToolTip.VerticalOffset="-10">
+                            <PathIcon Width="15" Height="15"
+                                      Data="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 1.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Zm0 6a.75.75 0 0 1 .75.75v5.5a.75.75 0 0 1-1.5 0v-5.5A.75.75 0 0 1 12 9.5Zm0-3.25a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z" />
+                        </Button>
                     </Border>
                 </Grid>
             </Border>
@@ -2019,6 +2044,234 @@
                     </Panel>
                 </ThemeVariantScope>
             </Panel>
+
+            <!-- live sync details panel -->
+            <Border x:Name="SyncDetailsPanel"
+                    Grid.Row="0"
+                    ZIndex="8"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="12"
+                    Width="352"
+                    MaxHeight="420"
+                    CornerRadius="10"
+                    Padding="12"
+                    Background="{DynamicResource PlayroomModalBackground}"
+                    BorderBrush="{DynamicResource SemiColorBorder}"
+                    BorderThickness="1"
+                    IsVisible="{Binding SyncDetails.IsOpen}">
+                <Grid RowDefinitions="Auto,*,Auto"
+                      RowSpacing="8">
+                    <!-- header -->
+                    <Grid Grid.Row="0"
+                          ColumnDefinitions="*,Auto,Auto"
+                          ColumnSpacing="6">
+                        <StackPanel Grid.Column="0"
+                                    Spacing="1"
+                                    VerticalAlignment="Center">
+                            <TextBlock Text="Sync details"
+                                       FontSize="13"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding SyncDetails.ScopeText}"
+                                       FontSize="11"
+                                       Classes="muted"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding SyncDetails.ItemTitle}"
+                                       IsVisible="{Binding SyncDetails.HasItemTitle}"
+                                       FontSize="11"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Theme="{DynamicResource BorderlessButton}"
+                                Content="Current"
+                                FontSize="11"
+                                Padding="6 2"
+                                MinHeight="0"
+                                MinWidth="0"
+                                VerticalAlignment="Top"
+                                IsVisible="{Binding SyncDetails.CanFollowCurrent}"
+                                Command="{Binding SyncDetails.FollowCurrentCommand}"
+                                ToolTip.Tip="Switch back to the currently playing item" />
+                        <Button Grid.Column="2"
+                                Theme="{DynamicResource BorderlessButton}"
+                                Padding="4"
+                                MinHeight="0"
+                                MinWidth="0"
+                                VerticalAlignment="Top"
+                                Command="{Binding SyncDetails.CloseCommand}"
+                                ToolTip.Tip="Close (Esc)">
+                            <PathIcon Data="{StaticResource DismissRegular}"
+                                      Width="12" Height="12" />
+                        </Button>
+                    </Grid>
+
+                    <!-- live metrics -->
+                    <ScrollViewer Grid.Row="1"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="8">
+                            <!-- plain-language hint -->
+                            <Border IsVisible="{Binding SyncDetails.HasHint}"
+                                    Background="{DynamicResource SemiColorFill0}"
+                                    BorderBrush="{DynamicResource SemiColorBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="8 6">
+                                <Panel>
+                                    <TextBlock Text="{Binding SyncDetails.HintText}"
+                                               IsVisible="{Binding !SyncDetails.IsWarningHint}"
+                                               FontSize="11"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding SyncDetails.HintText}"
+                                               IsVisible="{Binding SyncDetails.IsWarningHint}"
+                                               Foreground="{DynamicResource SemiColorWarning}"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap" />
+                                </Panel>
+                            </Border>
+
+                            <!-- connection -->
+                            <Grid ColumnDefinitions="Auto,*"
+                                  ColumnSpacing="8">
+                                <TextBlock Grid.Column="0" Text="Connection" FontSize="11" Classes="muted" />
+                                <TextBlock Grid.Column="1" Text="{Binding SyncDetails.ConnectionText}"
+                                           FontSize="11" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+
+                            <!-- playback -->
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Playback" FontSize="11" FontWeight="SemiBold" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="State" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.PlaybackStateText}"
+                                               FontSize="11" TextAlignment="Right" />
+                                </Grid>
+                                <StackPanel Spacing="2" IsVisible="{Binding SyncDetails.ShowPlaybackRows}">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Grid.Column="0" Text="Expected host" FontSize="11" Classes="muted" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SyncDetails.ExpectedPositionText}"
+                                                   FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Grid.Column="0" Text="Local player" FontSize="11" Classes="muted" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SyncDetails.LocalPositionText}"
+                                                   FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Grid.Column="0" Text="Drift" FontSize="11" Classes="muted" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SyncDetails.DriftText}"
+                                                   FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Grid.Column="0" Text="Corrections" FontSize="11" Classes="muted" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SyncDetails.CorrectionsText}"
+                                                   FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Grid.Column="0" Text="Last correction" FontSize="11" Classes="muted" />
+                                        <TextBlock Grid.Column="1" Text="{Binding SyncDetails.LastCorrectionText}"
+                                                   FontSize="11" FontFeatures="tnum" TextAlignment="Right"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- clock -->
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Clock" FontSize="11" FontWeight="SemiBold" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Round trip" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.RoundTripText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Host offset" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.ClockOffsetText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- transfer -->
+                            <StackPanel Spacing="2" IsVisible="{Binding SyncDetails.ShowTransferSection}">
+                                <TextBlock Text="Transfer" FontSize="11" FontWeight="SemiBold" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Source" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.TransferSourceText}"
+                                               FontSize="11" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Cached" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.CachedText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Download speed" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.DownloadSpeedText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Pending fetches" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.PendingFetchesText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Fetch latency" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.FetchLatencyText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Failures / timeouts" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.TransferErrorsText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- media -->
+                            <StackPanel Spacing="2" IsVisible="{Binding SyncDetails.ShowMediaSection}">
+                                <TextBlock Text="Media" FontSize="11" FontWeight="SemiBold" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="File size" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.FileSizeText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="Bitrate needed" FontSize="11" Classes="muted" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncDetails.BitrateNeededText}"
+                                               FontSize="11" FontFeatures="tnum" TextAlignment="Right" />
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- footer actions -->
+                    <Grid Grid.Row="2"
+                          ColumnDefinitions="Auto,*,Auto"
+                          ColumnSpacing="8">
+                        <Button Grid.Column="0"
+                                Content="Sync now"
+                                FontSize="11"
+                                Padding="8 4"
+                                MinHeight="0"
+                                IsVisible="{Binding SyncDetails.CanSyncNow}"
+                                Command="{Binding SyncDetails.SyncNowCommand}" />
+                        <Button Grid.Column="2"
+                                FontSize="11"
+                                Padding="8 4"
+                                MinHeight="0"
+                                Click="OnCopySyncDetailsClick">
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="5"
+                                        VerticalAlignment="Center">
+                                <PathIcon Width="12" Height="12"
+                                          Data="{StaticResource CopyRegular}" />
+                                <TextBlock Text="{Binding SyncDetails.CopyButtonText}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Border>
 
             <!-- find music modal -->
             <Panel Grid.RowSpan="3"

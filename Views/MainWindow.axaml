@@ -344,12 +344,22 @@
                                               Background="Transparent">
                                             <Grid.ContextMenu>
                                                 <ContextMenu Opening="OnQueueMenuOpening">
-                                                    <MenuItem Header="Play"
+                                                    <MenuItem Tag="Play"
+                                                              Header="Play"
                                                               Click="OnQueueItemPlayClick" />
-                                                    <MenuItem Header="Move up" Click="OnQueueItemMoveUpClick" />
-                                                    <MenuItem Header="Move down" Click="OnQueueItemMoveDownClick" />
-                                                    <MenuItem Header="Remove from queue"
+                                                    <MenuItem Tag="MoveUp"
+                                                              Header="Move up"
+                                                              Click="OnQueueItemMoveUpClick" />
+                                                    <MenuItem Tag="MoveDown"
+                                                              Header="Move down"
+                                                              Click="OnQueueItemMoveDownClick" />
+                                                    <MenuItem Tag="Remove"
+                                                              Header="Remove from queue"
                                                               Click="OnQueueItemRemoveClick" />
+                                                    <Separator Tag="SyncSeparator" />
+                                                    <MenuItem Tag="SyncNow"
+                                                              Header="Sync now"
+                                                              Click="OnQueueItemSyncNowClick" />
                                                 </ContextMenu>
                                             </Grid.ContextMenu>
                                             <TextBlock Grid.Column="0"

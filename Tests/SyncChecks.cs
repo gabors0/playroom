@@ -103,6 +103,21 @@ internal static class SyncChecks
             Check(changes == beforeDrift && host.Player.IsPlaying && host.Player.Position > 8,
                 "drift corrections stay local and leave the host playing");
 
+            // manual sync realigns even below the automatic drift threshold, for any role, without room commands
+            var previousRole = host.CurrentRoom!.Members[1].Role;
+            host.CurrentRoom.Members[1].SelectedRole = RoomRole.Guest;
+            await Until(() => !client.CanControlPlayback && !client.CanEditQueue, "client demoted to guest for manual sync");
+            Check(client.CanSyncTrack(client.Player.CurrentTrack),
+                "guest can run Sync now on the current item");
+            Check(host.CanSyncTrack(host.Player.CurrentTrack),
+                "host can run Sync now on the current local item");
+            var beforeManual = changes;
+            await CheckManualSyncAsync(client, engine, playing, owner.Clock, -500);
+            Check(changes == beforeManual && host.Player.IsPlaying,
+                "manual sync stays local and sends no room commands");
+            host.CurrentRoom.Members[1].SelectedRole = previousRole;
+            await Until(() => client.CurrentRoom?.LocalMember?.Role == previousRole, "client role restored");
+
             // a late playing command on an already-loaded track must not stay paused after pause-seek-resume
             var late = playing with { PositionMs = 10_000, AtMs = session.Sync.NowMs - 200 };
             client.Player.ApplyPlayback(late);
@@ -145,6 +160,44 @@ internal static class SyncChecks
             await observed.Task.WaitAsync(TimeSpan.FromSeconds(3));
             var error = await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Check(Math.Abs(error) < 250, $"corrected {offset} ms drift to {error} ms during playback");
+        }
+        finally
+        {
+            engine.PositionChanged -= Measure;
+        }
+    }
+
+    private static async Task CheckManualSyncAsync(MainWindowViewModel client, LibVlcMediaPlayer engine,
+        Playback state, RoomClock clock, int offset)
+    {
+        var observed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovered = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long syncedAt = 0;
+        void Measure(TimeSpan sample)
+        {
+            var now = clock.NowMs;
+            var error = (long)sample.TotalMilliseconds - state.PositionAt(now);
+            var start = Volatile.Read(ref syncedAt);
+            if (start == 0 && Math.Abs(error - offset) < 200)
+            {
+                observed.TrySetResult(now);
+            }
+
+            if (start != 0 && now - start > 100 && Math.Abs(error) < 250)
+            {
+                recovered.TrySetResult(error);
+            }
+        }
+
+        engine.PositionChanged += Measure;
+        try
+        {
+            engine.Seek(TimeSpan.FromMilliseconds(state.PositionAt(clock.NowMs) + offset));
+            await observed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Volatile.Write(ref syncedAt, clock.NowMs);
+            client.SyncTrackNow(client.Queue[0]);
+            var error = await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(Math.Abs(error) < 250, $"manual sync corrected {offset} ms sub-threshold drift to {error} ms");
         }
         finally
         {

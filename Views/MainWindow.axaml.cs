@@ -506,7 +506,52 @@ public partial class MainWindow : Window
 
     private void OnQueueMenuOpening(object? sender, CancelEventArgs e)
     {
-        e.Cancel = _viewModel?.CanEditQueue != true;
+        if (_viewModel is null || sender is not ContextMenu menu ||
+            (menu.DataContext ?? menu.PlacementTarget?.DataContext) is not QueueTrackViewModel track)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        var canPlay = _viewModel.CanControlPlayback;
+        var canEdit = _viewModel.CanEditQueue;
+        var showSyncNow = _viewModel.IsInNetworkedRoom;
+        var canSyncNow = showSyncNow && _viewModel.CanSyncTrack(track);
+        var hasTopItems = canPlay || canEdit;
+        var hasVisibleItem = false;
+
+        foreach (var item in menu.Items)
+        {
+            if (item is MenuItem menuItem)
+            {
+                switch (menuItem.Tag as string)
+                {
+                    case "Play":
+                        menuItem.IsVisible = canPlay;
+                        break;
+                    case "MoveUp":
+                    case "MoveDown":
+                    case "Remove":
+                        menuItem.IsVisible = canEdit;
+                        break;
+                    case "SyncNow":
+                        menuItem.IsVisible = showSyncNow;
+                        menuItem.IsEnabled = canSyncNow;
+                        break;
+                }
+
+                if (menuItem.IsVisible)
+                {
+                    hasVisibleItem = true;
+                }
+            }
+            else if (item is Separator { Tag: "SyncSeparator" } separator)
+            {
+                separator.IsVisible = hasTopItems && showSyncNow;
+            }
+        }
+
+        e.Cancel = !hasVisibleItem;
     }
 
     private void OnQueueItemPlayClick(object? sender, RoutedEventArgs e)
@@ -538,6 +583,14 @@ public partial class MainWindow : Window
         if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
         {
             _viewModel.RemoveTrackCommand.Execute(track);
+        }
+    }
+
+    private void OnQueueItemSyncNowClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel.SyncTrackNow(track);
         }
     }
 

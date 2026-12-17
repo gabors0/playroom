@@ -28,6 +28,11 @@ internal sealed class RoomMedia : IDisposable
     private CancellationTokenSource? _prefetch;
     private CancellationTokenSource? _prefetchNext;
     private readonly object _trimGate = new();
+    private readonly object _syncGate = new();
+    private readonly LinkedList<Guid> _syncOrder = new();
+    private readonly CancellationTokenSource _syncStop = new();
+    private bool _syncRunning;
+    private int _activeDemandReads;
     private bool _disposed;
 
     public event Action<Guid, int, bool>? Progress;
@@ -137,17 +142,190 @@ internal sealed class RoomMedia : IDisposable
         Volatile.Write(ref entry.Cursor, target);
         return Task.Run(async () =>
         {
-            // these requests share in-flight transfers with prefetch and the range proxy
-            var header = ReadAsync(entry, 0, cancellation);
-            if (target > 0)
+            Interlocked.Increment(ref _activeDemandReads);
+            try
             {
-                await Task.WhenAll(header, ReadAsync(entry, target, cancellation));
+                // these requests share in-flight transfers with prefetch and the range proxy
+                var header = ReadAsync(entry, 0, cancellation);
+                if (target > 0)
+                {
+                    await Task.WhenAll(header, ReadAsync(entry, target, cancellation));
+                }
+                else
+                {
+                    await header;
+                }
             }
-            else
+            finally
             {
-                await header;
+                Interlocked.Decrement(ref _activeDemandReads);
             }
         }, cancellation);
+    }
+
+    // checks whether an explicit local download would fetch missing chunks for this remote item
+    public bool CanSync(Guid fileId) =>
+        !_disposed &&
+        _files.TryGetValue(fileId, out var entry) &&
+        entry.Local is null &&
+        _cache.Count(fileId) < entry.File.ChunkCount;
+
+    // prioritizes downloading one remote track on demand without starving playback demand reads
+    public bool SyncNow(Guid fileId)
+    {
+        if (!CanSync(fileId))
+        {
+            return false;
+        }
+
+        var startWorker = false;
+        lock (_syncGate)
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (_syncOrder.Find(fileId) is { } existing)
+            {
+                _syncOrder.Remove(existing);
+            }
+
+            _syncOrder.AddFirst(fileId);
+            if (!_syncRunning)
+            {
+                _syncRunning = true;
+                startWorker = true;
+            }
+        }
+
+        if (startWorker)
+        {
+            _ = Task.Run(RunExplicitSyncAsync);
+        }
+
+        return true;
+    }
+
+    private async Task RunExplicitSyncAsync()
+    {
+        while (true)
+        {
+            Guid fileId;
+            lock (_syncGate)
+            {
+                if (_disposed || _syncOrder.First is null)
+                {
+                    _syncRunning = false;
+                    return;
+                }
+
+                fileId = _syncOrder.First.Value;
+            }
+
+            var preempted = false;
+            if (_files.TryGetValue(fileId, out var entry) && entry.Local is null)
+            {
+                preempted = await SyncEntryAsync(entry, _syncStop.Token);
+            }
+
+            if (!preempted)
+            {
+                lock (_syncGate)
+                {
+                    _syncOrder.Remove(fileId);
+                }
+            }
+        }
+    }
+
+    private async Task<bool> SyncEntryAsync(Entry entry, CancellationToken stop)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, entry.Stop.Token);
+        var token = linked.Token;
+        var fileId = entry.File.FileId;
+        var startVersion = Volatile.Read(ref entry.CacheVersion);
+        var count = entry.File.ChunkCount;
+        var budget = Math.Min(count, _cache.Capacity);
+        var fetched = 0;
+
+        bool IsPreempted()
+        {
+            lock (_syncGate)
+            {
+                return _syncOrder.First?.Value != fileId;
+            }
+        }
+
+        async Task<(bool Continue, bool Preempted)> FetchChunkAsync(int index)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref entry.CacheVersion) != startVersion)
+            {
+                return (false, false);
+            }
+
+            while (Volatile.Read(ref _activeDemandReads) > 0)
+            {
+                if (IsPreempted())
+                {
+                    return (false, true);
+                }
+
+                await Task.Delay(25, token);
+            }
+
+            if (IsPreempted())
+            {
+                return (false, true);
+            }
+
+            if (_cache.Contains(fileId, index))
+            {
+                return (true, false);
+            }
+
+            await ReadAsync(entry, index, token);
+            fetched++;
+            return (true, false);
+        }
+
+        try
+        {
+            for (var i = 0; i < Math.Min(2, count); i++)
+            {
+                var (keepGoing, preempted) = await FetchChunkAsync(i);
+                if (preempted) return true;
+                if (!keepGoing) return false;
+            }
+
+            if (count <= 2)
+            {
+                return false;
+            }
+
+            var bodyCount = count - 2;
+            var start = Math.Clamp(Volatile.Read(ref entry.Cursor), 2, count - 1);
+            for (var step = 0; step < bodyCount && fetched < budget && _cache.Count(fileId) < count; step++)
+            {
+                var chunk = 2 + ((start - 2 + step) % bodyCount);
+                var (keepGoing, preempted) = await FetchChunkAsync(chunk);
+                if (preempted) return true;
+                if (!keepGoing) return false;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (IsTransferError(ex))
+        {
+            if (!token.IsCancellationRequested)
+            {
+                Post(() => Error?.Invoke("Unable to download this item right now. Check the uploader."));
+            }
+        }
+
+        return false;
     }
 
     public void Apply(RoomUpdate update, Func<Guid, MediaPeer?> findPeer)
@@ -167,6 +345,11 @@ internal sealed class RoomMedia : IDisposable
             {
                 if (_files.TryRemove(id, out var removed))
                 {
+                    lock (_syncGate)
+                    {
+                        _syncOrder.Remove(id);
+                    }
+
                     removed.Stop.Cancel();
                     LinkImport.Discard(removed.Local?.Import);
                     _cache.Remove(id);
@@ -256,6 +439,12 @@ internal sealed class RoomMedia : IDisposable
             throw new IOException("Track removed.");
         }
 
+        var demand = entry.Local is null && !_cache.Contains(id, index);
+        if (demand)
+        {
+            Interlocked.Increment(ref _activeDemandReads);
+        }
+
         try
         {
             var bytes = await ReadAsync(entry, index, token);
@@ -270,6 +459,13 @@ internal sealed class RoomMedia : IDisposable
             }
 
             throw;
+        }
+        finally
+        {
+            if (demand)
+            {
+                Interlocked.Decrement(ref _activeDemandReads);
+            }
         }
     }
 
@@ -442,6 +638,7 @@ internal sealed class RoomMedia : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _syncStop.Cancel();
         _prefetch?.Cancel();
         _prefetchNext?.Cancel();
         _proxy.Dispose();

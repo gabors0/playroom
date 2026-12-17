@@ -30,43 +30,90 @@ public partial class MainWindowViewModel
     private bool _internetJoin;
     private bool _showVideoLarge;
     private Bitmap? _cover;
+    private byte[]? _coverBytes;
+    private string? _coverMimeType;
     private int _coverVersion;
+    private int _coverRevision;
     public Bitmap? Cover => _cover;
     public bool HasCover => _cover != null;
+    internal byte[]? CoverBytes => _coverBytes;
+    internal string? CoverMimeType => _coverMimeType;
+    internal int CoverRevision => _coverRevision;
+    internal event Action? CoverChanged;
 
     private async Task UpdateCoverAsync(QueueTrackViewModel? track)
     {
         var version = ++_coverVersion;
         var old = _cover;
         _cover = null;
+        _coverBytes = null;
+        _coverMimeType = null;
+        _coverRevision++;
         OnPropertyChanged(nameof(Cover));
         OnPropertyChanged(nameof(HasCover));
+        CoverChanged?.Invoke();
         old?.Dispose();
-        if (track?.Source is not { IsLocalFile: true, IsVideo: false } source) return;
-        var cover = await Task.Run(() =>
+        if (track is null) return;
+
+        var session = _session;
+        var result = await Task.Run(() =>
         {
             try
             {
-                using var media = TagLib.File.Create(source.Location);
-                var art = media.Tag.Pictures.FirstOrDefault();
-                if (art?.Data.Count is not (> 0 and <= 4194304)) return null;
-                using var bytes = new MemoryStream(art.Data.Data, writable: false);
-                return Bitmap.DecodeToWidth(bytes, 224);
+                byte[]? raw = null;
+                string? mime = null;
+                if (track.Source.IsLocalFile)
+                {
+                    using var media = TagLib.File.Create(track.Source.Location);
+                    var art = media.Tag.Pictures.FirstOrDefault();
+                    if (art?.Data.Count is > 0 and <= 4194304)
+                    {
+                        raw = art.Data.Data;
+                        mime = art.MimeType;
+                    }
+                }
+                else if (track.CachedPercent >= 100 && session?.Media.TryReadCachedArtwork(track.FileId) is { } cached)
+                {
+                    raw = cached.Bytes;
+                    mime = cached.MimeType;
+                }
+
+                if (raw is null) return ((Bitmap?)null, (byte[]?)null, (string?)null);
+
+                Bitmap? bitmap = null;
+                if (!track.Source.IsVideo)
+                {
+                    try
+                    {
+                        using var bytes = new MemoryStream(raw, writable: false);
+                        bitmap = Bitmap.DecodeToWidth(bytes, 224);
+                    }
+                    catch (Exception)
+                    {
+                        // keep raw bytes for OS media art even if UI decode fails (e.g. headless)
+                    }
+                }
+
+                return (bitmap, raw, mime);
             }
             catch (Exception)
             {
                 // a missing or damaged cover must never interrupt playback
-                return null;
+                return ((Bitmap?)null, (byte[]?)null, (string?)null);
             }
         });
         if (version != _coverVersion)
         {
-            cover?.Dispose();
+            result.Item1?.Dispose();
             return;
         }
-        _cover = cover;
+        _cover = result.Item1;
+        _coverBytes = result.Item2;
+        _coverMimeType = result.Item3;
+        _coverRevision++;
         OnPropertyChanged(nameof(Cover));
         OnPropertyChanged(nameof(HasCover));
+        CoverChanged?.Invoke();
     }
 
     public ICommand ImportCommand { get; private set; } = null!;

@@ -27,6 +27,20 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // local audio playback over the queue
     public PlayerViewModel Player { get; }
 
+    // OS media transport controls and sleep inhibition
+    private readonly OsMediaController _osMedia;
+
+    internal bool IsOsMediaActive => _osMedia.IsActive;
+
+    internal void AttachOsMediaWindow(nint windowHandle, Action? raiseWindow) =>
+        _osMedia.AttachWindow(windowHandle, raiseWindow);
+
+    public string WindowTitle => Player.CurrentTrack is null
+        ? "playroom"
+        : Player.IsPlaying
+            ? $"{Player.CurrentTrack.DisplayTitle} — playroom"
+            : $"{Player.CurrentTrack.DisplayTitle} (Paused) — playroom";
+
     // stores and applies the selected theme
     private ThemePreference _themePreference;
 
@@ -303,6 +317,19 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ICommand RemoveTrackCommand => _removeTrackCommand;
 
     public ICommand ClearQueueCommand => _clearQueueCommand;
+    public ICommand ConfirmClearQueueCommand { get; }
+    public ICommand CancelClearQueueCommand { get; }
+
+    private bool _isClearQueuePending;
+    public bool IsClearQueuePending
+    {
+        get => _isClearQueuePending;
+        private set => SetProperty(ref _isClearQueuePending, value);
+    }
+
+    public string ClearQueueMessage =>
+        $"Remove {(Queue.Count == 1 ? "1 track" : $"all {Queue.Count} tracks")}" +
+        (IsInNetworkedRoom ? " and stop playback for everyone?" : " and stop playback?");
 
     public MainWindowViewModel()
         : this(static () => { }, new NullMediaPlayer())
@@ -315,7 +342,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
     }
 
-    internal MainWindowViewModel(Action exitApp, IMediaPlayer? mediaPlayer, JsonSettingsService settingsService)
+    internal MainWindowViewModel(
+        Action exitApp,
+        IMediaPlayer? mediaPlayer,
+        JsonSettingsService settingsService,
+        IOsMediaBackend? osMediaBackend = null,
+        ISleepInhibitor? sleepInhibitor = null)
     {
         _settingsService = settingsService;
         _settings = _settingsService.Load();
@@ -340,6 +372,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 if (!Player.HasVideo) ShowVideoLarge = false;
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
+                OnPropertyChanged(nameof(WindowTitle));
                 _ = UpdateCoverAsync(Player.CurrentTrack);
             }
             if (args.PropertyName == nameof(PlayerViewModel.HasVideo))
@@ -347,18 +380,34 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 if (!Player.HasVideo) ShowVideoLarge = false;
                 OnPropertyChanged(nameof(ShowInlineVideo));
             }
+            if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
+            {
+                OnPropertyChanged(nameof(WindowTitle));
+            }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
             }
         };
 
+        _osMedia = new OsMediaController(
+            this,
+            osMediaBackend ?? new NullOsMediaBackend(),
+            sleepInhibitor ?? new NullSleepInhibitor());
+
         ExitCommand = new RelayCommand(exitApp);
         _sendChatMessageCommand = new RelayCommand(SendChatMessage,
             () => IsInNetworkedRoom && !IsConnecting && !string.IsNullOrWhiteSpace(ChatDraft));
         _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
-        _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
+        _clearQueueCommand = new RelayCommand(() =>
+        {
+            if (!CanEditQueue || !HasQueueTracks) return;
+            OnPropertyChanged(nameof(ClearQueueMessage));
+            IsClearQueuePending = true;
+        }, () => CanEditQueue && HasQueueTracks);
+        ConfirmClearQueueCommand = new RelayCommand(ConfirmClearQueue);
+        CancelClearQueueCommand = new RelayCommand(() => IsClearQueuePending = false);
         CreateRoomCommand = new RelayCommand(CreateRoom);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
         JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
@@ -379,6 +428,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Queue.CollectionChanged += (_, _) =>
         {
+            // only clear the queue that the user reviewed
+            IsClearQueuePending = false;
             OnPropertyChanged(nameof(CacheDetails));
             OnPropertyChanged(nameof(HasQueueTracks));
             OnPropertyChanged(nameof(IsQueueEmptyInRoom));
@@ -482,6 +533,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         Player.Stop();
+        _osMedia.Dispose();
         CloseConnection();
         ClearSoloImports();
         _statusErrorTimer.Stop();
@@ -494,6 +546,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         DisposeDoki();
         _cover?.Dispose();
         _cover = null;
+        _coverBytes = null;
+        _coverMimeType = null;
         _coverVersion++;
     }
 
@@ -669,8 +723,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import.Import);
     }
 
-    private void ClearQueue()
+    private void ConfirmClearQueue()
     {
+        if (!IsClearQueuePending) return;
+        IsClearQueuePending = false;
         if (!CanEditQueue || Queue.Count == 0)
         {
             return;

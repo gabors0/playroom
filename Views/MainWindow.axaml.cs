@@ -29,11 +29,20 @@ public partial class MainWindow : Window
     private MainWindowViewModel? _viewModel;
     private bool? _isWideLayout;
     private WindowState _preFullscreenWindowState = WindowState.Normal;
+    private readonly DispatcherTimer _fullscreenIdle = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    private static readonly Cursor HiddenCursor = new(StandardCursorType.None);
+    private IPointer? _fullscreenPointer;
 
     public MainWindow()
     {
         InitializeComponent();
         InitializeStudio();
+
+        _fullscreenIdle.Tick += OnFullscreenIdle;
+        FullscreenVideoOverlay.AddHandler(PointerMovedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
+        FullscreenVideoOverlay.AddHandler(PointerPressedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
+        FullscreenVideoOverlay.AddHandler(PointerReleasedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
+        FullscreenVideoOverlay.AddHandler(PointerWheelChangedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
 
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel);
@@ -60,10 +69,38 @@ public partial class MainWindow : Window
     private void OnWindowOpened(object? sender, EventArgs e)
     {
         ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint);
+        AttachOsMedia();
+    }
+
+    private void AttachOsMedia()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        _viewModel.AttachOsMediaWindow(handle, RaiseWindowFromOs);
+    }
+
+    private void RaiseWindowFromOs()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        Activate();
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _fullscreenIdle.Stop();
         DetachViewModel();
     }
 
@@ -82,6 +119,7 @@ public partial class MainWindow : Window
             if (_isWideLayout is not null)
             {
                 ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
+                AttachOsMedia();
             }
         }
     }
@@ -102,6 +140,14 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.IsClearQueuePending) && _viewModel?.IsClearQueuePending == true)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_viewModel?.IsClearQueuePending == true) CancelClearQueueButton.Focus();
+            }, DispatcherPriority.Input);
+        }
+
         if (e.PropertyName is nameof(MainWindowViewModel.Preset)
             or nameof(MainWindowViewModel.ThemePreference)
             or nameof(MainWindowViewModel.AccentMode)
@@ -139,11 +185,48 @@ public partial class MainWindow : Window
                 ? WindowState.Normal
                 : WindowState;
             WindowState = WindowState.FullScreen;
+            FullscreenVideoOverlay.Focus();
+            ShowFullscreenControls();
         }
-        else if (WindowState == WindowState.FullScreen)
+        else
         {
-            WindowState = _preFullscreenWindowState;
+            _fullscreenIdle.Stop();
+            _fullscreenPointer = null;
+            FullscreenVideoOverlay.Cursor = null;
+            if (WindowState == WindowState.FullScreen) WindowState = _preFullscreenWindowState;
         }
+    }
+
+    private void OnFullscreenInput(object? sender, PointerEventArgs e)
+    {
+        _fullscreenPointer = e.Pointer;
+        ShowFullscreenControls();
+    }
+
+    private void ShowFullscreenControls()
+    {
+        if (_viewModel?.ShowVideoLarge != true) return;
+        _fullscreenIdle.Stop();
+        FullscreenVideoOverlay.Cursor = null;
+        FullscreenControls.IsVisible = true;
+        _fullscreenIdle.Start();
+    }
+
+    private void OnFullscreenIdle(object? sender, EventArgs e)
+    {
+        // keep an active drag or quality popup usable even when the pointer is stationary
+        if (FullscreenQuality.IsDropDownOpen ||
+            _fullscreenPointer?.Captured is Visual captured && FullscreenControls.IsVisualAncestorOf(captured))
+            return;
+
+        _fullscreenIdle.Stop();
+        if (FullscreenControls.IsKeyboardFocusWithin) FullscreenVideoOverlay.Focus();
+        foreach (var control in FullscreenControls.GetVisualDescendants().OfType<Control>())
+        {
+            if (ToolTip.GetIsOpen(control)) ToolTip.SetIsOpen(control, false);
+        }
+        FullscreenControls.IsVisible = false;
+        FullscreenVideoOverlay.Cursor = HiddenCursor;
     }
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -309,6 +392,9 @@ public partial class MainWindow : Window
 
     private void OnPlayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(PlayerViewModel.CurrentTrack) or nameof(PlayerViewModel.IsPlaying))
+            ShowFullscreenControls();
+
         if (e.PropertyName == nameof(PlayerViewModel.CurrentTrack) && _viewModel?.Player.CurrentTrack is { } track)
         {
             Dispatcher.UIThread.Post(() => ScrollQueueToTrack(track), DispatcherPriority.Background);
@@ -550,12 +636,30 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnCancelClearQueue(object? sender, PointerPressedEventArgs e)
+    {
+        _viewModel?.CancelClearQueueCommand.Execute(null);
+        e.Handled = true;
+    }
+
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (_viewModel is null)
         {
             return;
         }
+
+        if (_viewModel.IsClearQueuePending)
+        {
+            if (e.Key == Key.Escape)
+            {
+                _viewModel.CancelClearQueueCommand.Execute(null);
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (_viewModel.ShowVideoLarge) ShowFullscreenControls();
 
         // hardware media and volume keys work anywhere
         if (e.Key == Key.Escape && (_viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
@@ -565,9 +669,11 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        // on Windows, SMTC handles global media keys even while the window is focused
+        var osHandlesMediaKeys = OperatingSystem.IsWindows() && _viewModel.IsOsMediaActive;
         switch (e.Key)
         {
-            case Key.MediaPlayPause:
+            case Key.MediaPlayPause when !osHandlesMediaKeys:
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PlayPauseCommand.Execute(null);
@@ -576,7 +682,23 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
-            case Key.MediaNextTrack:
+            case Key.MediaStop when !osHandlesMediaKeys:
+                if (_viewModel.CanControlPlayback)
+                {
+                    if (_viewModel.Player.Session is not null)
+                    {
+                        _viewModel.Player.Pause();
+                    }
+                    else
+                    {
+                        _viewModel.Player.Stop();
+                    }
+                }
+
+                e.Handled = true;
+                return;
+
+            case Key.MediaNextTrack when !osHandlesMediaKeys:
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.NextCommand.Execute(null);
@@ -585,7 +707,7 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
-            case Key.MediaPreviousTrack:
+            case Key.MediaPreviousTrack when !osHandlesMediaKeys:
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PreviousCommand.Execute(null);
@@ -839,7 +961,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
+        if (!_viewModel.IsClearQueuePending && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
         {
             e.Handled = true;
         }

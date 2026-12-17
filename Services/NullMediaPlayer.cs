@@ -48,6 +48,12 @@ public sealed class NullMediaPlayer : IMediaPlayer
         remove { }
     }
 
+    public event Action<int, bool>? ExternalAudioChanged
+    {
+        add { }
+        remove { }
+    }
+
     public bool Play(MediaSource source, TimeSpan? startPosition = null) => false;
 
     public void Pause()

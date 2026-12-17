@@ -18,6 +18,7 @@ playroom uses the following third-party open-source projects and themes.
 | **CommunityToolkit.Mvvm** | MIT | https://github.com/CommunityToolkit/dotnet |
 | **LibVLCSharp** / **VideoLAN LibVLC** | LGPL-2.1-or-later | https://code.videolan.org/videolan/LibVLCSharp |
 | **TagLibSharp** | LGPL-2.1 | https://github.com/mono/taglib-sharp |
+| **Tmds.DBus.Protocol** | MIT | https://github.com/tmds/Tmds.DBus |
 | **DataChannelDotnet** / **libdatachannel** | MPL-2.0 | https://github.com/paullouisageneau/libdatachannel |
 
 The Linux AppImage also bundles VLC 3, its plugins and their dependencies from Ubuntu 24.04. These include GPL-2.0-or-later components. Their source packages are available from https://packages.ubuntu.com/noble/vlc.

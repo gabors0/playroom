@@ -63,10 +63,17 @@ internal static class Program
                     await StreamingChecks.RunAsync();
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await OsMediaChecks.RunAsync(directory, path, shorter);
                     await StreamingChecks.PlayBeforeCompletionAsync(path);
                     await StreamingChecks.CheckUploaderExitAsync(path);
                     await LanChecks.CheckRoomAsync(vm, directory, path, lan: args is ["--lan"]);
                     await HostAsync(path, shorter);
+                }
+                else if (args is ["--os-media"])
+                {
+                    var path = CreateSilence(directory);
+                    var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await OsMediaChecks.RunAsync(directory, path, shorter);
                 }
                 else if (args is ["--missing-webrtc"])
                 {
@@ -218,6 +225,8 @@ internal static class Program
         await Until(() => Received("clear"), "client followed auto-advance");
         Check(_vm.StatusError.Length == 0 && _engine.IsPlaying, "host stayed playing on shorter track");
         _vm.ClearQueueCommand.Execute(null);
+        Check(_vm.IsClearQueuePending && _vm.Queue.Count == 2, "clear requires confirmation in a room");
+        _vm.ConfirmClearQueueCommand.Execute(null);
         await Until(() => Received("cleared"), "clear confirmed");
         await _vm.AddLocalFilesAsync([path]);
         Player.NextCommand.Execute(null);

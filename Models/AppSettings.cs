@@ -17,7 +17,8 @@ public sealed record AppSettings(
     bool ShowDokiArtwork = false,
     string CustomBackgroundPath = "",
     double BackgroundOpacity = 0.30,
-    bool AudioOnly = false)
+    bool AudioOnly = false,
+    bool SignalingDisabled = false)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
 }

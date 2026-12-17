@@ -29,6 +29,9 @@ public interface IMediaPlayer : IDisposable
 
     event Action<string>? PlaybackError;
 
+    // raised when the OS audio mixer (PipeWire/PulseAudio/WASAPI) changes stream volume or mute externally
+    event Action<int, bool>? ExternalAudioChanged;
+
     bool Play(MediaSource source, TimeSpan? startPosition = null);
 
     void Pause();

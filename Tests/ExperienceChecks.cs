@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using playroom.Views;
@@ -100,8 +101,120 @@ internal static class ExperienceChecks
         Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
             "UseDefaultThemeCommand restores Default preset and clears Doki theme");
         restored.ThemePreference = ThemePreference.System;
+        await CheckBackgroundSurfacesAsync(directory);
         await CheckVideoFullscreenAsync(directory);
         await CheckControlsAsync(directory);
+    }
+
+    private static async Task CheckBackgroundSurfacesAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bg-surfaces.json"));
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            static Color ResourceColor(Window w, string key)
+            {
+                Check(w.TryFindResource(key, w.ActualThemeVariant, out var value) && value is ISolidColorBrush brush,
+                    $"resource '{key}' resolves to a SolidColorBrush");
+                return ((ISolidColorBrush)value!).Color;
+            }
+
+            // without a background image, opaque surfaces and transparent tab/list backgrounds stay unchanged
+            vm.ThemePreference = ThemePreference.Dark;
+            window.UpdateLayout();
+            Check(ResourceColor(window, "PlayroomSurfaceBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomToolbarBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomCardBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomModalBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomTabStripBackground").A == 0x00 &&
+                  ResourceColor(window, "PlayroomListBackground").A == 0x00,
+                "without background image, all primary surfaces are opaque and tab/list slots stay transparent");
+
+            // exercise custom background across Light, Dark, Black AMOLED and Doki at low & high opacity
+            var sampleBg = CreateTestPng(directory, "surfaces-bg.png");
+            vm.SetCustomBackground(sampleBg);
+            await Until(() => vm.HasWindowBackgroundImage, "custom background image loaded for surface checks");
+            vm.CreateRoomCommand.Execute(null);
+            window.UpdateLayout();
+
+            var doki = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
+            var scenarios = new (string Label, ThemePreference Theme, DokiTheme? Doki, double Opacity)[]
+            {
+                ("Light 10%", ThemePreference.Light, null, 0.10),
+                ("Light 100%", ThemePreference.Light, null, 1.00),
+                ("Dark 30%", ThemePreference.Dark, null, 0.30),
+                ("Dark 100%", ThemePreference.Dark, null, 1.00),
+                ("AMOLED 30%", ThemePreference.Black, null, 0.30),
+                ("AMOLED 100%", ThemePreference.Black, null, 1.00),
+                ("Doki 30%", ThemePreference.Dark, doki, 0.30),
+                ("Doki 100%", ThemePreference.Dark, doki, 1.00),
+            };
+
+            byte? lowAlpha = null;
+            byte? highAlpha = null;
+            foreach (var s in scenarios)
+            {
+                vm.SelectedDokiTheme = s.Doki;
+                vm.ThemePreference = s.Theme;
+                vm.BackgroundOpacity = s.Opacity;
+                window.UpdateLayout();
+
+                var surface = ResourceColor(window, "PlayroomSurfaceBackground");
+                var toolbar = ResourceColor(window, "PlayroomToolbarBackground");
+                var tabStrip = ResourceColor(window, "PlayroomTabStripBackground");
+                var card = ResourceColor(window, "PlayroomCardBackground");
+                var list = ResourceColor(window, "PlayroomListBackground");
+                var modal = ResourceColor(window, "PlayroomModalBackground");
+                var fill0 = ResourceColor(window, "SemiColorFill0");
+                var fill1 = ResourceColor(window, "SemiColorFill1");
+
+                Check(surface.A == toolbar.A && toolbar.A == tabStrip.A && surface.A is >= 0x98 and <= 0xF2,
+                    $"{s.Label}: surface, toolbar and tab strip share one translucency ({surface.A})");
+                Check(card == list && card.A <= 0x20,
+                    $"{s.Label}: nested cards and lists use a light tint without stacking ({card.A})");
+                Check(modal.A >= 0xF0, $"{s.Label}: modals stay nearly opaque ({modal.A})");
+                Check(fill0.A is > 0 and <= 0x40 && fill1.A is > 0 and <= 0x40,
+                    $"{s.Label}: Semi control fills stay consistently translucent ({fill0.A}, {fill1.A})");
+
+                if (s.Label == "Dark 30%") lowAlpha = surface.A;
+                if (s.Label == "Dark 100%") highAlpha = surface.A;
+            }
+            Check(lowAlpha > highAlpha, $"higher background opacity lowers surface veil ({lowAlpha} -> {highAlpha})");
+
+            // verify TabControl header panel uses PlayroomTabStripBackground without painting behind tab content
+            var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+            var dockPanels = wideTabs.GetVisualDescendants().OfType<DockPanel>().First().Children.OfType<Panel>().ToList();
+            Check(dockPanels.Count >= 2 &&
+                  dockPanels[0].Background is ISolidColorBrush headerBrush &&
+                  headerBrush.Color == ResourceColor(window, "PlayroomTabStripBackground") &&
+                  dockPanels[1].Background is null,
+                "TabControl paints header strip with PlayroomTabStripBackground without stacking behind tab content");
+
+            // verify no PlayroomToolbarBackground border sits inside a PlayroomSurfaceBackground ancestor
+            var surfaceBrush = (ISolidColorBrush)window.FindResource("PlayroomSurfaceBackground")!;
+            var toolbarBrush = (ISolidColorBrush)window.FindResource("PlayroomToolbarBackground")!;
+            var toolbars = window.GetVisualDescendants().OfType<Border>()
+                .Where(b => ReferenceEquals(b.Background, toolbarBrush))
+                .ToList();
+            Check(toolbars.Count >= 4, $"found toolbar borders to audit ({toolbars.Count})");
+            foreach (var bar in toolbars)
+            {
+                var stacked = bar.GetVisualAncestors().OfType<Panel>().Any(p => ReferenceEquals(p.Background, surfaceBrush)) ||
+                              bar.GetVisualAncestors().OfType<Border>().Any(b => ReferenceEquals(b.Background, surfaceBrush)) ||
+                              bar.GetVisualAncestors().OfType<ScrollViewer>().Any(sv => ReferenceEquals(sv.Background, surfaceBrush));
+                Check(!stacked, "toolbar surface does not stack on PlayroomSurfaceBackground");
+            }
+
+            vm.ClearCustomBackgroundCommand.Execute(null);
+            vm.SelectedDokiTheme = null;
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static async Task CheckVideoFullscreenAsync(DirectoryInfo directory)

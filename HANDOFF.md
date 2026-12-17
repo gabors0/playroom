@@ -13,6 +13,15 @@ Temporary notes. Delete this file before merging to main.
 
 Every branch built with 0 warnings and passed the integration suite when it was finished. `feat/buffering` has not been tested together with the other two.
 
+## Merge plan
+
+Only `gabors0/test/guest-on-0.2` should be merged into `main`, after the to-dos below.
+
+- `feat/ui-polish` and `feat/sync-tools` are already fully included here as cherry-picked copies. Do not merge them as well: that would repeat the same changes and bring back conflicts that are already resolved. They are only kept as a backup or for releasing one separately.
+- `feat/buffering` should not be merged directly either. Bring over only its auto-pause commits (to-do 2).
+- The three feature branches can be deleted once auto-pause is here and this branch is merged.
+- Consider renaming this branch to something like `feat/0.3`, since it is no longer only a test.
+
 ## Status
 
 - The original stutter: large files loaded one 128 KiB chunk at a time, only 12 chunks (1.5 MiB) ahead. Now up to 4 at once, 64 MiB ahead.

@@ -61,6 +61,9 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private long _lastProgressTickMs;
     private TimeSpan _lastObservedEnginePosition;
     private bool _hasObservedEnginePosition;
+    // longest gap between position reports that still counts as normal playback
+    private const long PositionReportMs = 1000;
+    private PositionReport? _positionReport;
     private long _manualSeekSuppressUntilMs;
     private int _stallCount;
     private long _totalStalledMs;
@@ -479,6 +482,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
         var wasPaused = _roomPlayback is { Playing: false } previous && previous.TrackId == state.TrackId;
+        var enginePositionMs = EstimateEnginePositionMs();
         var resume = wasPaused && _roomPlayback?.PositionMs == state.PositionMs;
         _roomPlayback = state;
         if (_hasLoadedCurrentTrack)
@@ -491,6 +495,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             else if (_mediaPlayer.IsPlaying)
             {
                 _mediaPlayer.Pause();
+                _positionReport = null;
             }
         }
 
@@ -507,9 +512,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (_hasLoadedCurrentTrack && (pausedSeek || PlaybackSync.NeedsCorrection(drift, true)))
             {
                 SeekEngine(Position);
-                if (!pausedSeek)
+                // the seek also covers an outdated report, which is not a correction worth counting
+                if (!pausedSeek && PlaybackSync.NeedsCorrection(enginePositionMs - state.PositionMs, true))
                 {
-                    RecordSyncCorrection(drift, manual: false);
+                    RecordSyncCorrection(enginePositionMs - state.PositionMs, manual: false);
                 }
             }
             else if (!_hasLoadedCurrentTrack)
@@ -677,7 +683,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return true;
         }
 
-        var localMs = (long)_mediaPlayer.Position.TotalMilliseconds;
+        var localMs = EstimateEnginePositionMs();
         _nextCorrectionMs = Environment.TickCount64 + 2000;
         SeekEngine(targetSeconds);
         SetPositionFromPlayer(targetSeconds);
@@ -718,7 +724,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, track.Duration);
         var localMs = _hasLoadedCurrentTrack
-            ? (long)_mediaPlayer.Position.TotalMilliseconds
+            ? EstimateEnginePositionMs()
             : (long)Math.Round(Position * 1000);
         long? driftMs = _hasLoadedCurrentTrack && _pendingStart is null ? localMs - expectedMs : null;
         return new PlaybackSyncSnapshot(
@@ -886,6 +892,25 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         SeekEngine(targetSeconds);
     }
+
+    // LibVLC reports its position only every 250 to 500 ms, so add the time played since the last report
+    private long EstimateEnginePositionMs()
+    {
+        var position = _mediaPlayer.Position;
+        var positionMs = (long)position.TotalMilliseconds;
+        if (!_mediaPlayer.IsPlaying || _positionReport is not { } report || report.Position != position)
+        {
+            // paused, or moved by a seek that has not been reported yet
+            return positionMs;
+        }
+
+        // an engine that went quiet is stalled and must show up as falling behind
+        var age = Environment.TickCount64 - report.AtTickMs;
+        return age is >= 0 and <= PositionReportMs ? positionMs + age : positionMs;
+    }
+
+    /// <summary>Engine position together with the moment it was reported.</summary>
+    private sealed record PositionReport(TimeSpan Position, long AtTickMs);
 
     private void SeekEngine(double targetSeconds)
     {
@@ -1100,6 +1125,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     {
         var version = _loadVersion;
         var measured = Environment.TickCount64;
+        _positionReport = new(position, measured);
         _dispatchToUi(() =>
         {
             if (_disposed || version != _loadVersion || !_hasLoadedCurrentTrack || CurrentTrack is null ||

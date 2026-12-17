@@ -464,6 +464,17 @@ internal static class SyncChecks
         player.EvaluateBuffering();
         Check(player.IsBuffering && player.GetSyncSnapshot(prepTrack).EffectiveStalls.Count == 0,
             "ordinary start preparation buffering is excluded from stall history");
+
+        // LibVLC reports its position only every 250 to 500 ms, which must not show up as drift between reports
+        await Until(() => engine.IsPlaying && player.GetSyncSnapshot(prepTrack).DriftMs is not null, "prepared film started");
+        engine.EmitPosition(TimeSpan.FromMilliseconds(player.GetSyncSnapshot(prepTrack).ExpectedPositionMs!.Value - 100));
+        await Task.Delay(300);
+        var betweenReports = player.GetSyncSnapshot(prepTrack).DriftMs;
+        Check(betweenReports is > -140 and < -60,
+            $"drift stays steady between engine position reports ({betweenReports} ms)");
+        await Task.Delay(900);
+        var silent = player.GetSyncSnapshot(prepTrack).DriftMs;
+        Check(silent < -1000, $"an engine that stopped reporting still shows as behind ({silent} ms)");
         player.Session = null;
     }
 

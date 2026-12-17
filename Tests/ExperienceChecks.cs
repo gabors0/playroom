@@ -101,9 +101,61 @@ internal static class ExperienceChecks
         Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
             "UseDefaultThemeCommand restores Default preset and clears Doki theme");
         restored.ThemePreference = ThemePreference.System;
+        CheckRolePermissions();
         await CheckBackgroundSurfacesAsync(directory);
         await CheckVideoFullscreenAsync(directory);
         await CheckControlsAsync(directory);
+    }
+
+    private static void CheckRolePermissions()
+    {
+        foreach (var role in Enum.GetValues<RoomRole>())
+        {
+            var summary = role.PermissionsSummary();
+            Check(summary.Contains("control playback", StringComparison.OrdinalIgnoreCase) == role.CanControlPlayback(),
+                $"{role} summary matches CanControlPlayback");
+            Check(summary.Contains("edit queue", StringComparison.OrdinalIgnoreCase) == role.CanEditQueue(),
+                $"{role} summary matches CanEditQueue");
+            Check(summary.Contains("add tracks", StringComparison.OrdinalIgnoreCase) == role.CanAddMedia(),
+                $"{role} summary matches CanAddMedia");
+            Check(summary.Contains("manage members", StringComparison.OrdinalIgnoreCase) == role.CanManageMembers(),
+                $"{role} summary matches CanManageMembers");
+            var converted = RoomRoleConverters.PermissionsSummary.Convert(role, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture);
+            Check(Equals(converted, summary), $"{role} converter matches PermissionsSummary");
+        }
+        Check(RoomRole.Guest.PermissionsSummary().Contains("Listen", StringComparison.OrdinalIgnoreCase),
+            "Guest summary explains listen-only access");
+
+        var room = new RoomViewModel("Study room", RoomConnectionKind.JoinedWithCode, "ABCD-123", "", false);
+        var local = new RoomMemberViewModel("Alex", RoomRole.Guest, isLocal: true);
+        room.AddMember(local);
+        var summaryChanged = false;
+        room.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(RoomViewModel.LocalRoleSummary)) summaryChanged = true; };
+        Check(room.HasLocalMember && room.LocalRoleSummary.Contains("Guest") &&
+              room.LocalRoleSummary.Contains(RoomRole.Guest.PermissionsSummary()),
+            "RoomViewModel exposes local role summary");
+        local.Role = RoomRole.Member;
+        Check(summaryChanged && room.LocalRoleSummary.Contains("Member") &&
+              room.LocalRoleSummary.Contains(RoomRole.Member.PermissionsSummary()) &&
+              local.RoleTooltip.Contains(RoomRole.Member.PermissionsSummary()),
+            "local role summary and tooltip update live when role changes");
+
+        // HostedRoom denial messages name the needed role and action while keeping 'role'
+        var hosted = new HostedRoom("Host", "Room", "");
+        var guestId = Guid.NewGuid();
+        hosted.Join(guestId, new JoinRequest("Listener", "", null, RoomSession.Protocol));
+        var addDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Add), _ => false).Error ?? "";
+        var queueDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Clear), _ => false).Error ?? "";
+        var playDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Play), _ => false).Error ?? "";
+        var memberDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Kick, hosted.OwnerId), _ => false).Error ?? "";
+        Check(addDenied.Contains("role") && addDenied.Contains("Member") && addDenied.Contains("add"),
+            $"Add denial names required role ({addDenied})");
+        Check(queueDenied.Contains("role") && queueDenied.Contains("Admin") && queueDenied.Contains("queue"),
+            $"Queue edit denial names required role ({queueDenied})");
+        Check(playDenied.Contains("role") && playDenied.Contains("Admin") && playDenied.Contains("playback"),
+            $"Playback denial names required role ({playDenied})");
+        Check(memberDenied.Contains("role") && memberDenied.Contains("Owner") && memberDenied.Contains("members"),
+            $"Member management denial names required role ({memberDenied})");
     }
 
     private static async Task CheckBackgroundSurfacesAsync(DirectoryInfo directory)

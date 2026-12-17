@@ -238,7 +238,7 @@ internal sealed class HostedRoom
 
         if (!role.CanControlPlayback())
         {
-            return Denied();
+            return Denied(command.Action);
         }
 
         var index = _queue.FindIndex(track => track.Id == _playback.TrackId);
@@ -266,11 +266,27 @@ internal sealed class HostedRoom
             case RoomAction.Previous or RoomAction.Pause or RoomAction.Seek:
                 return new(Playback: _playback);
             default:
-                return Denied();
+                return Denied(command.Action);
         }
     }
 
-    private static RoomUpdate Denied() => new(Error: "Your role cannot perform this action.");
+    // names the roles and permission needed, derived directly from RoomRoleExtensions
+    private static RoomUpdate Denied(RoomAction action)
+    {
+        var message = action switch
+        {
+            RoomAction.SetRole or RoomAction.Kick =>
+                $"Only the {RoomRoleExtensions.AllowedRolesText(r => r.CanManageMembers())} role can manage members.",
+            RoomAction.Add =>
+                $"Requires the {RoomRoleExtensions.AllowedRolesText(r => r.CanAddMedia())} role to add tracks.",
+            RoomAction.MoveUp or RoomAction.MoveDown or RoomAction.Remove or RoomAction.Clear or RoomAction.ReplaceVideo =>
+                $"Requires the {RoomRoleExtensions.AllowedRolesText(r => r.CanEditQueue())} role to edit the queue.",
+            RoomAction.Play or RoomAction.Resume or RoomAction.Pause or RoomAction.Seek or RoomAction.Previous or RoomAction.Next =>
+                $"Requires the {RoomRoleExtensions.AllowedRolesText(r => r.CanControlPlayback())} role to control playback.",
+            _ => "Your role cannot perform this action.",
+        };
+        return new(Error: message);
+    }
 
     private RoomUpdate Select(int index, bool playing, long position = 0)
     {

@@ -18,6 +18,7 @@ internal static class BufferingChecks
         await CheckPlayerBufferingStateAsync(directory);
         CheckHostedRoomPauseOnBuffer();
         await CheckPausedBufferRecoveryWithoutDeadlockAsync(directory);
+        await CheckCooldownStallRecoveryAsync(directory);
         await CheckBufferedSeekBarAsync(directory);
     }
 
@@ -269,9 +270,54 @@ internal static class BufferingChecks
         now += HostedRoom.AutoPauseCooldownMs + 50;
         room.Apply(guest2, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
         var skipped = room.Apply(owner, new(RoomAction.Next), _ => false);
-        Check(skipped.Playback?.TrackId == video2.Id &&
+        Check(skipped.Playback?.TrackId == video2.Id && skipped.Playback.Playing &&
               skipped.Buffering is { PauseOnBuffer: true, Waiting: false, WaitingMembers.Length: 0 },
-            "track change clears buffering wait while keeping setting enabled");
+            "Next while auto-paused continues playback and clears waiting state");
+
+        // Previous while auto-paused continues playback and clears waiting state
+        room.Apply(guest2, new(RoomAction.SetBuffering, video2.Id, Flag: true), _ => false);
+        var wentBack = room.Apply(owner, new(RoomAction.Previous), _ => false);
+        Check(wentBack.Playback is { Playing: true } && wentBack.Playback.TrackId == video1.Id &&
+              wentBack.Buffering is { PauseOnBuffer: true, Waiting: false, WaitingMembers.Length: 0 },
+            "Previous while auto-paused continues playback and clears waiting state");
+
+        // Seek while auto-paused continues playback at the new position and clears waiting state
+        room.Apply(guest2, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        var sought = room.Apply(owner, new(RoomAction.Seek, video1.Id, PositionMs: 120_000), _ => false);
+        Check(sought.Playback is { Playing: true, PositionMs: 120_000 } &&
+              sought.Buffering is { PauseOnBuffer: true, Waiting: false, WaitingMembers.Length: 0 },
+            "Seek while auto-paused continues playback at new position and clears waiting state");
+
+        // stalls at the sought position can be reported immediately
+        var stallAfterSeek = room.Apply(guest2, new(RoomAction.SetBuffering, video1.Id, Flag: true), _ => false);
+        Check(stallAfterSeek.Playback is { Playing: false } && stallAfterSeek.Buffering is { Waiting: true },
+            "stall at new position after seek auto-pauses again");
+
+        // ReplaceVideo while auto-paused continues playback and clears waiting state
+        var videoOffer1Hq = new MediaOffer(Guid.NewGuid(), 80L * 1024 * 1024, ".mp4",
+            new TrackMetadata("Film 1 HQ", null, null, TimeSpan.FromMinutes(10), "film1-hq.mp4"));
+        var replaced = room.Apply(owner, new(RoomAction.ReplaceVideo, video1.Id, Tracks: [videoOffer1Hq]), _ => false);
+        var video1Hq = replaced.Queue![1];
+        Check(replaced.Playback is { Playing: true } && replaced.Playback.TrackId == video1Hq.Id &&
+              replaced.Buffering is { PauseOnBuffer: true, Waiting: false, WaitingMembers.Length: 0 },
+            "ReplaceVideo while auto-paused continues playback and clears waiting state");
+
+        // Seek, Previous, Next and ReplaceVideo during a real manual pause must stay paused
+        room.Apply(owner, new(RoomAction.Pause), _ => false);
+        var manualSeek = room.Apply(owner, new(RoomAction.Seek, video1Hq.Id, PositionMs: 60_000), _ => false);
+        Check(manualSeek.Playback is { Playing: false, PositionMs: 60_000 },
+            "Seek during manual pause stays paused");
+        var manualNext = room.Apply(owner, new(RoomAction.Next), _ => false);
+        Check(manualNext.Playback is { Playing: false } && manualNext.Playback.TrackId == video2.Id,
+            "Next during manual pause stays paused");
+        var manualPrev = room.Apply(owner, new(RoomAction.Previous), _ => false);
+        Check(manualPrev.Playback is { Playing: false } && manualPrev.Playback.TrackId == video1Hq.Id,
+            "Previous during manual pause stays paused");
+        var videoOffer1Sd = new MediaOffer(Guid.NewGuid(), 30L * 1024 * 1024, ".mp4",
+            new TrackMetadata("Film 1 SD", null, null, TimeSpan.FromMinutes(10), "film1-sd.mp4"));
+        var manualReplace = room.Apply(owner, new(RoomAction.ReplaceVideo, video1Hq.Id, Tracks: [videoOffer1Sd]), _ => false);
+        Check(manualReplace.Playback is { Playing: false },
+            "ReplaceVideo during manual pause stays paused");
 
         // turning PauseOnBuffer off while waiting clears waiting and resumes
         room.Apply(owner, new(RoomAction.Play, video2.Id), _ => false);
@@ -311,8 +357,8 @@ internal static class BufferingChecks
         }
 
         // live host + guest room check: guest stalls on remote video, room auto-pauses with name, recovers while paused
-        var hostEngine = new FakeBufferingPlayer();
-        var guestEngine = new FakeBufferingPlayer();
+        var hostEngine = new FakeBufferingPlayer { Duration = TimeSpan.FromSeconds(16) };
+        var guestEngine = new FakeBufferingPlayer { Duration = TimeSpan.FromSeconds(16) };
         using var hostVm = new MainWindowViewModel(() => { }, hostEngine,
             new JsonSettingsService(Path.Combine(directory.FullName, "pob-host.json")));
         using var guestVm = new MainWindowViewModel(() => { }, guestEngine,
@@ -368,6 +414,176 @@ internal static class BufferingChecks
 
         guestVm.LeaveRoomCommand.Execute(null);
         hostVm.LeaveRoomCommand.Execute(null);
+    }
+
+    private static async Task CheckCooldownStallRecoveryAsync(DirectoryInfo directory)
+    {
+        const int block = MediaOffer.BlockSize;
+        var hostEngine = new FakeBufferingPlayer { Duration = TimeSpan.FromSeconds(16) };
+        var guestEngine = new FakeBufferingPlayer { Duration = TimeSpan.FromSeconds(16) };
+        using var hostVm = new MainWindowViewModel(() => { }, hostEngine,
+            new JsonSettingsService(Path.Combine(directory.FullName, "cooldown-host.json")));
+        using var guestVm = new MainWindowViewModel(() => { }, guestEngine,
+            new JsonSettingsService(Path.Combine(directory.FullName, "cooldown-guest.json")));
+        guestVm.Player.EngineBufferingDebounceMs = 80;
+        guestVm.Player.PositionStallMs = 60_000;
+
+        hostVm.UserName = "Host";
+        guestVm.UserName = "Bob";
+        using var hostSession = RoomSession.Create("Host", "Cooldown room", "", port: 0);
+        hostVm.EnterRoom(hostSession);
+        hostVm.PauseOnBuffer = true;
+
+        // fake uploader peer supplies chunk 0 immediately (so playback starts) and holds chunks >= 1 until released
+        var videoOffer = new MediaOffer(Guid.NewGuid(), 16L * block, ".mp4",
+            new TrackMetadata("Cooldown film", null, null, TimeSpan.FromSeconds(16), "cooldown-video.mp4"));
+        var (uploaderHostSide, uploaderClientSide) = MemoryTransport.CreatePair();
+        hostSession.AcceptPeer(uploaderHostSide);
+
+        await uploaderClientSide.SendAsync(new JoinRequest("Uploader", "", null, RoomSession.Protocol));
+        var welcome = await uploaderClientSide.ReceiveAsync<RoomUpdate>();
+        var uploaderId = welcome.Welcome!.MemberId;
+        await Until(() => hostVm.CurrentRoom?.Members.Count == 2, "uploader joined cooldown room");
+        hostSession.Request(new(RoomAction.SetRole, uploaderId, Role: RoomRole.Member));
+
+        // drain updates and serve only chunk 0 immediately; hold chunks >= 1 until released
+        using var uploaderStop = new CancellationTokenSource();
+        var heldChunks = new System.Collections.Concurrent.ConcurrentQueue<ChunkRequest>();
+        var releaseChunks = 0;
+        var uploaderLoop = Task.Run(async () =>
+        {
+            try
+            {
+                while (!uploaderStop.IsCancellationRequested)
+                {
+                    var packet = await uploaderClientSide.ReceiveAsync<RoomPacket>(uploaderStop.Token);
+                    if (packet.Request is { } req)
+                    {
+                        if (req.Index == 0 || Volatile.Read(ref releaseChunks) != 0)
+                        {
+                            await uploaderClientSide.SendAsync(new RoomPacket(
+                                Data: new ChunkData(req.RequestId, new byte[videoOffer.LengthOf(req.Index)])));
+                        }
+                        else
+                        {
+                            heldChunks.Enqueue(req);
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+        });
+
+        try
+        {
+            await Until(() => hostVm.CurrentRoom!.Members.Any(m => m.Name == "Uploader" && m.Role == RoomRole.Member),
+                "uploader promoted to member");
+            await uploaderClientSide.SendAsync(new RoomPacket(
+                Command: new RoomCommand(RoomAction.Add, Tracks: [videoOffer])));
+            await Until(() => hostVm.Queue.Count == 1, "host received uploader video");
+
+            using var guestSession = await RoomSession.JoinAsync("Bob", "", null, hostSession.Port, CancellationToken.None);
+            guestVm.EnterRoom(guestSession);
+            await Until(() => hostVm.CurrentRoom?.Members.Count == 3 && guestVm.Queue.Count == 1 && guestVm.PauseOnBuffer,
+                "guest joined cooldown room with PauseOnBuffer enabled");
+
+            hostVm.Player.PlayTrack(hostVm.Queue[0]);
+            await Until(() => hostEngine.IsPlaying && guestEngine.IsPlaying && !guestVm.Player.IsBuffering,
+                "both playing before initial stall");
+
+            // 1. Initial stall -> room auto-pauses
+            guestEngine.EmitBuffering(true);
+            await Until(() => hostVm.IsWaitingForBuffer && !hostVm.Player.IsPlaying && !guestVm.Player.IsPlaying,
+                "initial guest stall auto-paused room");
+
+            // 2. Manual override resumes playback and starts both host (5s) and local (3s) cooldowns
+            hostVm.Player.Play();
+            await Until(() => !hostVm.IsWaitingForBuffer && hostEngine.IsPlaying && guestEngine.IsPlaying,
+                "manual override resumed room into cooldown");
+
+            // 3. Stall begins during BOTH cooldowns and persists without toggling IsBuffering again
+            guestEngine.EmitBuffering(true);
+            await Until(() => guestVm.Player.IsBuffering, "guest entered buffering state during cooldown");
+            await Task.Delay(500);
+            Check(!hostVm.IsWaitingForBuffer && hostVm.Player.IsPlaying,
+                "cooldown prevents immediate re-pause while stall starts");
+
+            // Once both client (3s) and host (5s) cooldowns elapse, the ongoing stall must auto-pause the room
+            await Until(() => hostVm.IsWaitingForBuffer && !hostVm.Player.IsPlaying && !guestVm.Player.IsPlaying,
+                "ongoing stall that began during cooldown auto-pauses once cooldown ends");
+
+            // 4. Release held chunks -> paused guest warms cache and room auto-resumes
+            Volatile.Write(ref releaseChunks, 1);
+            while (heldChunks.TryDequeue(out var req))
+            {
+                await uploaderClientSide.SendAsync(new RoomPacket(
+                    Data: new ChunkData(req.RequestId, new byte[videoOffer.LengthOf(req.Index)])));
+            }
+
+            await Until(() => !hostVm.IsWaitingForBuffer && hostVm.Player.IsPlaying && guestVm.Player.IsPlaying,
+                "releasing media lets paused guest recover and resume room");
+
+            guestVm.LeaveRoomCommand.Execute(null);
+            hostVm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            uploaderStop.Cancel();
+            uploaderClientSide.Dispose();
+            await uploaderLoop;
+        }
+    }
+
+    private sealed class MemoryTransport : IRoomTransport
+    {
+        private readonly System.Threading.Channels.Channel<byte[]> _incoming;
+        private readonly System.Threading.Channels.Channel<byte[]> _outgoing;
+
+        private MemoryTransport(
+            System.Threading.Channels.Channel<byte[]> incoming,
+            System.Threading.Channels.Channel<byte[]> outgoing)
+        {
+            _incoming = incoming;
+            _outgoing = outgoing;
+        }
+
+        public static (MemoryTransport A, MemoryTransport B) CreatePair()
+        {
+            var aToB = System.Threading.Channels.Channel.CreateUnbounded<byte[]>();
+            var bToA = System.Threading.Channels.Channel.CreateUnbounded<byte[]>();
+            return (new MemoryTransport(bToA, aToB), new MemoryTransport(aToB, bToA));
+        }
+
+        public Task SendAsync<T>(T message)
+        {
+            if (!_outgoing.Writer.TryWrite(RoomWire.Encode(message)))
+            {
+                throw new IOException("Memory transport closed.");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public async Task<T> ReceiveAsync<T>(CancellationToken cancellation = default) where T : class
+        {
+            try
+            {
+                var bytes = await _incoming.Reader.ReadAsync(cancellation);
+                return RoomWire.Decode<T>(bytes);
+            }
+            catch (System.Threading.Channels.ChannelClosedException ex)
+            {
+                throw new IOException("Memory transport closed.", ex);
+            }
+        }
+
+        public void Dispose()
+        {
+            _outgoing.Writer.TryComplete();
+            _incoming.Writer.TryComplete();
+        }
     }
 
     private static async Task CheckBufferedSeekBarAsync(DirectoryInfo directory)
@@ -510,7 +726,7 @@ internal static class BufferingChecks
         public string? UnavailableReason => null;
         public bool IsPlaying { get; private set; }
         public TimeSpan Position { get; private set; }
-        public TimeSpan Duration { get; private set; } = TimeSpan.FromMinutes(10);
+        public TimeSpan Duration { get; set; } = TimeSpan.FromMinutes(10);
 
         public event Action<TimeSpan>? PositionChanged;
         public event Action<TimeSpan>? DurationChanged;

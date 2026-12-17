@@ -221,9 +221,10 @@ internal sealed class HostedRoom
                     _queue.Any(t => t.File.FileId == replacement.FileId))
                     return new(Error: "The video changed before the new quality was ready.");
                 _queue[active] = new RoomTrack(Guid.NewGuid(), replacement, sender, member.Name);
+                var shouldPlayOnReplace = _playback.Playing || _pausedForBuffer;
                 var clearedOnReplace = ClearBufferingState();
                 _autoPauseBlockedUntilMs = 0;
-                return Select(active, _playback.Playing, _playback.PositionAt(_clock()))
+                return Select(active, shouldPlayOnReplace, _playback.PositionAt(_clock()))
                     with { Queue = [.. _queue], Buffering = clearedOnReplace ? CurrentBuffering() : null };
 
             case RoomAction.Add when role.CanAddMedia():
@@ -338,23 +339,31 @@ internal sealed class HostedRoom
                 var paused = Select(index, false, _playback.PositionAt(_clock()));
                 return clearedOnPause ? paused with { Buffering = CurrentBuffering() } : paused;
             case RoomAction.Seek when index >= 0 && command.Target == _playback.TrackId:
+                var shouldPlayOnSeek = _playback.Playing || _pausedForBuffer;
                 var clearedOnSeek = ClearBufferingState();
-                var sought = Select(index, _playback.Playing, command.PositionMs);
-                return clearedOnSeek ? sought with { Buffering = CurrentBuffering() } : sought;
-            case RoomAction.Previous when index >= 0:
-                var prevIndex = index == 0 || _playback.PositionAt(_clock()) > 3000 ? index : index - 1;
-                var clearedOnPrev = ClearBufferingState();
-                if (prevIndex != index)
+                if (clearedOnSeek)
                 {
                     _autoPauseBlockedUntilMs = 0;
                 }
 
-                var prev = Select(prevIndex, _playback.Playing);
+                var sought = Select(index, shouldPlayOnSeek, command.PositionMs);
+                return clearedOnSeek ? sought with { Buffering = CurrentBuffering() } : sought;
+            case RoomAction.Previous when index >= 0:
+                var prevIndex = index == 0 || _playback.PositionAt(_clock()) > 3000 ? index : index - 1;
+                var shouldPlayOnPrev = _playback.Playing || _pausedForBuffer;
+                var clearedOnPrev = ClearBufferingState();
+                if (clearedOnPrev || prevIndex != index)
+                {
+                    _autoPauseBlockedUntilMs = 0;
+                }
+
+                var prev = Select(prevIndex, shouldPlayOnPrev);
                 return clearedOnPrev ? prev with { Buffering = CurrentBuffering() } : prev;
             case RoomAction.Next:
+                var shouldPlayOnNext = _playback.Playing || _pausedForBuffer;
                 var clearedOnNext = ClearBufferingState();
                 _autoPauseBlockedUntilMs = 0;
-                var next = Select(index + 1, _playback.Playing);
+                var next = Select(index + 1, shouldPlayOnNext);
                 return clearedOnNext ? next with { Buffering = CurrentBuffering() } : next;
             case RoomAction.Ended when sender == OwnerId && command.Target == _playback.TrackId &&
                                        _playback.Playing:

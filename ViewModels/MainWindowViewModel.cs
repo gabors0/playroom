@@ -458,6 +458,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _copyFeedbackTimer.Tick += (_, _) => ClearCopyFeedback();
         _userNameSavedTimer.Tick += (_, _) => ClearUserNameSaved();
         _bufferRecoveryTimer.Tick += (_, _) => CheckLocalBufferRecovery();
+        _bufferReportRetryTimer.Tick += (_, _) => OnBufferReportRetryTick();
 
         if (_isLocalMode)
         {
@@ -554,6 +555,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _userNameSavedTimer.Stop();
         _cacheFeedbackTimer.Stop();
         _bufferRecoveryTimer.Stop();
+        _bufferReportRetryTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
         DisposeMatchItems();

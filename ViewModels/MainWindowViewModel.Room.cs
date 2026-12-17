@@ -20,9 +20,13 @@ public partial class MainWindowViewModel
     private CancellationTokenSource? _joining;
     private string _joinPasswordDraft = string.Empty;
     private string _hostAddress = RoomAddress.ThisComputer;
+    private const int LocalBufferReportCooldownMs = 3000;
+    private const int BufferReportRetryIntervalMs = 1500;
+
     private string _hostPort = RoomAddress.DefaultPort.ToString();
     private readonly Dictionary<Guid, RoomMemberViewModel> _members = new();
     private readonly DispatcherTimer _bufferRecoveryTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer _bufferReportRetryTimer = new() { Interval = TimeSpan.FromMilliseconds(BufferReportRetryIntervalMs) };
     private bool _pauseOnBuffer;
     private bool _isWaitingForBuffer;
     private Guid[] _waitingBufferMemberIds = [];
@@ -423,14 +427,27 @@ public partial class MainWindowViewModel
             }
         }
 
+        var wasWaiting = _isWaitingForBuffer;
+        if (update.Buffering is { } buffering)
+        {
+            // apply room buffering state before playback so pause does not look like local recovery
+            _pauseOnBuffer = buffering.PauseOnBuffer;
+            _isWaitingForBuffer = buffering.Waiting;
+            _waitingBufferMemberIds = buffering.WaitingMembers;
+            if (!_isWaitingForBuffer)
+            {
+                _reportedBufferingTrackId = Guid.Empty;
+            }
+        }
+
         if (update.Playback is not null)
         {
             Player.ApplyPlayback(update.Playback);
         }
 
-        if (update.Buffering is { } buffering)
+        if (update.Buffering is not null)
         {
-            ApplyBufferingUpdate(buffering);
+            FinishBufferingUpdate(wasWaiting);
         }
 
         if (update.Message is { } message)
@@ -490,23 +507,21 @@ public partial class MainWindowViewModel
         }
     }
 
-    private void ApplyBufferingUpdate(RoomBuffering buffering)
+    private void FinishBufferingUpdate(bool wasWaiting)
     {
-        var wasWaiting = _isWaitingForBuffer;
-        _pauseOnBuffer = buffering.PauseOnBuffer;
-        _isWaitingForBuffer = buffering.Waiting;
-        _waitingBufferMemberIds = buffering.WaitingMembers;
         NotifyRoomBufferingProperties();
 
         if (_session is null)
         {
             _bufferRecoveryTimer.Stop();
+            _bufferReportRetryTimer.Stop();
             return;
         }
 
         var localWaiting = _isWaitingForBuffer && _waitingBufferMemberIds.Contains(_session.Welcome.MemberId);
         if (localWaiting)
         {
+            _bufferReportRetryTimer.Stop();
             if (Player.CurrentTrack is { IsRemote: true } track)
             {
                 _session.Media.SetPositionHint(track.FileId, TimeSpan.FromSeconds(Player.Position), track.Duration);
@@ -522,31 +537,54 @@ public partial class MainWindowViewModel
         else
         {
             _bufferRecoveryTimer.Stop();
-            if (!_isWaitingForBuffer)
+            if (!_pauseOnBuffer)
             {
-                if (wasWaiting && Player.IsPlaying)
-                {
-                    // brief local cooldown after auto-resume or manual override to avoid rapid pause loops
-                    _localBufferReportBlockedUntilMs = Environment.TickCount64 + 3000;
-                }
+                _bufferReportRetryTimer.Stop();
+            }
 
-                _reportedBufferingTrackId = Guid.Empty;
+            if (!_isWaitingForBuffer && wasWaiting && Player.IsPlaying)
+            {
+                // brief local cooldown after auto-resume or manual override to avoid rapid pause loops
+                _localBufferReportBlockedUntilMs = Environment.TickCount64 + LocalBufferReportCooldownMs;
+            }
+
+            if (_pauseOnBuffer && !_isWaitingForBuffer && Player.IsBuffering && Player.IsPlaying)
+            {
+                TryReportLocalBuffering(fromRetry: false);
             }
         }
     }
 
-    private void OnLocalBufferingChanged()
+    private void OnLocalBufferingChanged() => TryReportLocalBuffering(fromRetry: false);
+
+    private void OnBufferReportRetryTick()
+    {
+        _bufferReportRetryTimer.Stop();
+        TryReportLocalBuffering(fromRetry: true);
+    }
+
+    private void TryReportLocalBuffering(bool fromRetry)
     {
         if (_session is null || !_pauseOnBuffer || Player.CurrentTrack is not { } track || !track.Source.IsVideo)
         {
+            _bufferReportRetryTimer.Stop();
             return;
         }
 
         if (Player.IsBuffering)
         {
-            if (!Player.IsPlaying || !track.IsRemote || Environment.TickCount64 < _localBufferReportBlockedUntilMs ||
-                _reportedBufferingTrackId == track.Id)
+            if (!Player.IsPlaying || !track.IsRemote ||
+                (_isWaitingForBuffer && _waitingBufferMemberIds.Contains(_session.Welcome.MemberId)))
             {
+                _bufferReportRetryTimer.Stop();
+                return;
+            }
+
+            var now = Environment.TickCount64;
+            if (now < _localBufferReportBlockedUntilMs)
+            {
+                // stall began during local cooldown; recheck once when the cooldown expires
+                ScheduleBufferReportRetry(_localBufferReportBlockedUntilMs - now + 25);
                 return;
             }
 
@@ -554,17 +592,36 @@ public partial class MainWindowViewModel
             if (_session.Media.HasBufferedAhead(track.FileId, TimeSpan.FromSeconds(Player.Position),
                     track.Duration, requiredSeconds: 5.0))
             {
+                _bufferReportRetryTimer.Stop();
+                return;
+            }
+
+            if (!fromRetry && _reportedBufferingTrackId == track.Id && _bufferReportRetryTimer.IsEnabled)
+            {
                 return;
             }
 
             _reportedBufferingTrackId = track.Id;
             _session.Request(new(RoomAction.SetBuffering, track.Id, Flag: true));
+            // if the host dropped this during its own cooldown, retry at low frequency while the stall lasts
+            ScheduleBufferReportRetry(BufferReportRetryIntervalMs);
         }
-        else if (_reportedBufferingTrackId == track.Id && !_isWaitingForBuffer)
+        else
         {
-            _reportedBufferingTrackId = Guid.Empty;
-            _session.Request(new(RoomAction.SetBuffering, track.Id, Flag: false));
+            _bufferReportRetryTimer.Stop();
+            if (_reportedBufferingTrackId == track.Id && !_isWaitingForBuffer)
+            {
+                _reportedBufferingTrackId = Guid.Empty;
+                _session.Request(new(RoomAction.SetBuffering, track.Id, Flag: false));
+            }
         }
+    }
+
+    private void ScheduleBufferReportRetry(long delayMs)
+    {
+        _bufferReportRetryTimer.Stop();
+        _bufferReportRetryTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(50, delayMs));
+        _bufferReportRetryTimer.Start();
     }
 
     private void CheckLocalBufferRecovery()
@@ -605,6 +662,7 @@ public partial class MainWindowViewModel
     private void ResetRoomBufferingState()
     {
         _bufferRecoveryTimer.Stop();
+        _bufferReportRetryTimer.Stop();
         _pauseOnBuffer = false;
         _isWaitingForBuffer = false;
         _waitingBufferMemberIds = [];

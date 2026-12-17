@@ -1154,6 +1154,7 @@ internal sealed class RoomMedia : IDisposable
                     }
 
                     var headCompleted = false;
+                    var advanced = false;
                     foreach (var pair in inFlight.ToArray())
                     {
                         if (!pair.Value.IsCompleted)
@@ -1168,15 +1169,18 @@ internal sealed class RoomMedia : IDisposable
                         {
                             headCompleted = true;
                         }
+
+                        // a chunk can be cached and skipped before its task is seen here, which is still progress
+                        advanced |= pair.Key <= head;
+                    }
+
+                    if (advanced && window < windowLimit)
+                    {
+                        window++;
                     }
 
                     if (headCompleted)
                     {
-                        if (window < windowLimit)
-                        {
-                            window = Math.Min(windowLimit, window + 1);
-                        }
-
                         if (!_cache.Contains(current.File.FileId, head))
                         {
                             // cache is full of pinned tracks; avoid spinning on uncacheable writes

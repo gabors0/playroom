@@ -59,20 +59,21 @@
         <Style Selector="Border.videoControls:focus-within, Border.videoSurface:pointerover Border.videoControls, Border.videoControls.paused">
             <Setter Property="Opacity" Value="1" />
         </Style>
-        <Style Selector="Border.matchCard">
-            <Setter Property="Background" Value="{DynamicResource PlayroomCardBackground}" />
+        <Style Selector="Border.matchRow">
+            <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="8" />
+            <Setter Property="BorderThickness" Value="0 0 0 1" />
+            <Setter Property="Padding" Value="8 10" />
         </Style>
-        <Style Selector="Border.matchCard:pointerover">
-            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+        <Style Selector="Border.matchRow:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
         </Style>
         <Style Selector="Border.swatchRing">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="2" />
-            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="CornerRadius" Value="15" />
             <Setter Property="Padding" Value="2" />
         </Style>
         <Style Selector="Border.swatchRing.selected">
@@ -699,10 +700,9 @@
                 <!-- invite details -->
                 <Border Grid.Row="2"
                         BorderBrush="{DynamicResource SemiColorBorder}"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="12 10"
-                        Background="{DynamicResource PlayroomCardBackground}">
+                        BorderThickness="0 1"
+                        Padding="0 10"
+                        Margin="0 4 0 0">
                     <Grid ColumnDefinitions="Auto,*,Auto"
                           RowDefinitions="Auto,Auto,Auto,Auto"
                           ColumnSpacing="12">
@@ -820,7 +820,7 @@
                 <Grid Grid.Row="3"
                       ColumnDefinitions="*,Auto"
                       ColumnSpacing="8"
-                      Margin="0 10 0 4">
+                      Margin="0 8 0 4">
                     <StackPanel Grid.Column="0"
                                 Spacing="2"
                                 VerticalAlignment="Center">
@@ -1069,10 +1069,11 @@
                                            FontSize="12"
                                            Classes="muted" />
                                 <ItemsControl ItemsSource="{Binding Presets}"
+                                              MaxWidth="306"
                                               HorizontalAlignment="Left">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <UniformGrid Columns="9" Rows="2" />
+                                            <WrapPanel Orientation="Horizontal" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
@@ -1810,10 +1811,11 @@
                         <Button x:Name="SyncDetailsButton"
                                 Theme="{DynamicResource BorderlessButton}"
                                 Focusable="False"
-                                Margin="4 0 6 0"
+                                Margin="6 0"
                                 Padding="6"
                                 MinHeight="0"
                                 MinWidth="0"
+                                HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Command="{Binding ToggleSyncDetailsCommand}"
                                 ToolTip.Tip="Sync details"
@@ -2611,13 +2613,14 @@
                                 </StackPanel>
 
                                 <!-- rich search results -->
-                                <ScrollViewer IsVisible="{Binding HasMatches}"
-                                              HorizontalScrollBarVisibility="Disabled">
-                                    <ItemsControl ItemsSource="{Binding MatchItems}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:VideoMatchViewModel">
-                                                <Border Classes="matchCard"
-                                                        Margin="0 0 0 6">
+                                <Border IsVisible="{Binding HasMatches}"
+                                        BorderBrush="{DynamicResource SemiColorBorder}"
+                                        BorderThickness="0 1 0 0">
+                                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding MatchItems}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:VideoMatchViewModel">
+                                                    <Border Classes="matchRow">
                                                     <Grid ColumnDefinitions="Auto,*,Auto"
                                                           ColumnSpacing="12">
                                                         <!-- 16:9 thumbnail with duration pill -->
@@ -2719,10 +2722,11 @@
                                                         </StackPanel>
                                                     </Grid>
                                                 </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
                             </Panel>
 
                             <!-- inline download progress footer -->

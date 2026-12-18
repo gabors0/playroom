@@ -9,7 +9,7 @@
         mc:Ignorable="d" d:DesignWidth="960" d:DesignHeight="560"
         x:Class="playroom.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Icon="/Assets/avalonia-logo.ico"
+        Icon="/Assets/playroom.ico"
         Width="960"
         Height="560"
         MinWidth="520"
@@ -1535,50 +1535,60 @@
                                Margin="0 12 0 0" />
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
-                    <StackPanel Spacing="6">
-                        <StackPanel Orientation="Horizontal"
-                                    Spacing="8"
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="12"
+                                VerticalAlignment="Center">
+                        <Image Source="/Assets/playroom.png"
+                               Width="36"
+                               Height="36"
+                               VerticalAlignment="Center"
+                               RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        <StackPanel Spacing="6"
                                     VerticalAlignment="Center">
-                            <TextBlock Text="playroom"
-                                       FontWeight="SemiBold"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding AppVersionLabel}"
-                                       Classes="muted"
-                                       FontSize="12"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal"
-                                    Spacing="8"
-                                    VerticalAlignment="Center">
-                            <Button Theme="{DynamicResource BorderlessButton}"
-                                    Click="OnOpenGitHubClick"
-                                    Padding="0"
-                                    MinHeight="0"
-                                    MinWidth="0"
-                                    FontSize="12"
-                                    Cursor="Hand"
-                                    VerticalAlignment="Center"
-                                    ToolTip.Tip="https://github.com/gabors0/playroom">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="4"
-                                            VerticalAlignment="Center">
-                                    <TextBlock Text="Star on GitHub"
-                                               Foreground="{DynamicResource SemiColorLink}"
-                                               VerticalAlignment="Center" />
-                                    <PathIcon Data="{StaticResource OpenRegular}"
-                                              Width="11" Height="11"
-                                              Foreground="{DynamicResource SemiColorLink}"
-                                              VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <TextBlock Text="·"
-                                       Classes="muted"
-                                       FontSize="12"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Text="GPL-3.0-or-later"
-                                       Classes="muted"
-                                       FontSize="12"
-                                       VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="8"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="playroom"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding AppVersionLabel}"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="8"
+                                        VerticalAlignment="Center">
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        Click="OnOpenGitHubClick"
+                                        Padding="0"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        Cursor="Hand"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="https://github.com/gabors0/playroom">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="4"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="Star on GitHub"
+                                                   Foreground="{DynamicResource SemiColorLink}"
+                                                   VerticalAlignment="Center" />
+                                        <PathIcon Data="{StaticResource OpenRegular}"
+                                                  Width="11" Height="11"
+                                                  Foreground="{DynamicResource SemiColorLink}"
+                                                  VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <TextBlock Text="·"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="GPL-3.0-or-later"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>

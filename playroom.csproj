@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/playroom.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- The XAML compiler otherwise embeds the absolute path of the portable PDB. -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
@@ -23,7 +24,8 @@
     <Compile Remove="Tests/**/*.cs" />
     <InternalsVisibleTo Include="Playroom.Integration" />
     <Folder Include="Models\" />
-    <AvaloniaResource Include="Assets/avalonia-logo.ico" />
+    <AvaloniaResource Include="Assets/playroom.ico" />
+    <AvaloniaResource Include="Assets/playroom.png" />
     <AvaloniaResource Include="Assets/doki-themes.json" />
   </ItemGroup>
 

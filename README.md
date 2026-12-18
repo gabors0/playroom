@@ -151,6 +151,10 @@ pwsh -File Tests/Test-Publish.ps1 -RuntimeIdentifier linux-x64 -SmokeTest
 
 This runs the headless test harness on a separate copy of the checked files. It renders the UI, starts the native WebRTC library without signaling, and exercises two-process playback, cache and reconnect behavior. Append `-SampleVideo "<local-file>"` to exercise video. Cross-building on Windows cannot verify Linux audio output, graphics, library loading or executable permissions. Check a real desktop, speakers and a second device on each target before release.
 
+### Packages
+
+The [Package workflow](.github/workflows/package.yml) builds an AppImage with VLC included (glibc 2.39 or newer, x64) and a portable Windows x64 zip with the Visual C++ runtime included. Start it manually to get both as downloads, or push a `v*` tag to publish them as a GitHub pre-release. `Packaging/build-appimage.sh` builds the AppImage on Ubuntu 24.04.
+
 ### Settings location
 
 Playroom saves to `settings.json` in the user's local data directory. On Linux, an absolute `XDG_DATA_HOME` overrides the default location. Each save replaces the file after the new copy is complete. If saving fails, Settings warns that changes only apply to this session.

@@ -1,0 +1,134 @@
+# builds and checks the AppImage and the portable Windows zip, and publishes v* tags as pre-releases
+name: Package
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # the app uses the system VLC on Linux, and runners have no sound card
+      - name: Install VLC and a silent audio output
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvlc5 vlc-plugin-base vlc-plugin-video-output pulseaudio patchelf
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=silent
+          pactl set-default-sink silent
+
+      - name: Publish, check and smoke test
+        shell: pwsh
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: ./Tests/Test-Publish.ps1 -RuntimeIdentifier linux-x64 -SmokeTest
+
+      - name: Build the AppImage
+        run: |
+          Packaging/build-appimage.sh "$RUNNER_TEMP"/playroom-preflight-*/linux-x64 \
+            "$RUNNER_TEMP/appimage" playroom-linux-x64.AppImage
+
+      # with the system VLC gone, playback only works if the bundled copy does
+      - name: Smoke test the bundled VLC
+        run: |
+          sudo apt-get purge -y 'libvlc*' 'vlc-*'
+          cp -r "$RUNNER_TEMP/appimage/AppDir/app" "$RUNNER_TEMP/smoke"
+          cd "$RUNNER_TEMP"/playroom-preflight-*/runner
+          cp Playroom.Integration Playroom.Integration.{dll,deps.json,runtimeconfig.json} \
+            Avalonia.Headless.dll "$RUNNER_TEMP/smoke/"
+          cd "$RUNNER_TEMP/smoke"
+          if find vlc -name '*.so*' -exec ldd {} + | grep 'not found'; then exit 1; fi
+          ./Playroom.Integration --smoke
+
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          path: playroom-linux-x64.AppImage
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # no smoke test here yet: Windows runners have no audio device for VLC to play to
+      - name: Publish and check
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: ./Tests/Test-Publish.ps1 -RuntimeIdentifier win-x64
+
+      # the WebRTC library needs the Visual C++ runtime, which a fresh Windows install lacks
+      - name: Zip with the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-Item "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" | Sort-Object FullName | Select-Object -Last 1
+          if (!$crt) { throw 'Visual C++ runtime not found' }
+          $app = Get-Item "$env:RUNNER_TEMP/playroom-preflight-*/win-x64"
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+              Copy-Item (Join-Path $crt $dll) $app
+          }
+          Rename-Item $app playroom
+          Compress-Archive (Join-Path $app.Parent playroom) playroom-win-x64.zip
+
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          path: playroom-win-x64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Pre-release
+    if: github.ref_type == 'tag'
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+          skip-decompress: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l files
+          gh release create "$GITHUB_REF_NAME" files/playroom-linux-x64.AppImage files/playroom-win-x64.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Playroom $GITHUB_REF_NAME" \
+            --notes "Test build. **Windows:** extract the whole zip, then run \`playroom.exe\`. **Linux:** make the AppImage executable, then run it."

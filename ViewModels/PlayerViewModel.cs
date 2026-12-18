@@ -649,7 +649,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
         var targetSeconds = expectedMs / 1000d;
         _consecutiveDriftCorrections = 0;
-        if (CurrentTrack.IsRemote)
+        var currentLocalMs = _hasLoadedCurrentTrack
+            ? (state.Playing ? EstimateEnginePositionMs() : (long)_mediaPlayer.Position.TotalMilliseconds)
+            : (long)Math.Round(Position * 1000);
+        if (CurrentTrack.IsRemote && (!_hasLoadedCurrentTrack || Math.Abs(currentLocalMs - expectedMs) > 5000))
         {
             session.Media.SetPositionHint(CurrentTrack.FileId, TimeSpan.FromMilliseconds(expectedMs),
                 CurrentTrack.Duration);
@@ -657,9 +660,6 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         if (!state.Playing)
         {
-            var pausedLocalMs = _hasLoadedCurrentTrack
-                ? (long)_mediaPlayer.Position.TotalMilliseconds
-                : (long)Math.Round(Position * 1000);
             if (_hasLoadedCurrentTrack)
             {
                 if (_mediaPlayer.IsPlaying)
@@ -673,7 +673,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             IsPlaying = false;
             SetPositionFromPlayer(targetSeconds);
             RefreshBufferedPosition(force: true);
-            RecordSyncCorrection(pausedLocalMs - expectedMs, manual: true);
+            RecordSyncCorrection(currentLocalMs - expectedMs, manual: true);
             return true;
         }
 
@@ -683,7 +683,6 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return true;
         }
 
-        var localMs = EstimateEnginePositionMs();
         _nextCorrectionMs = Environment.TickCount64 + 2000;
         SeekEngine(targetSeconds);
         SetPositionFromPlayer(targetSeconds);
@@ -693,7 +692,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         IsPlaying = true;
-        RecordSyncCorrection(localMs - expectedMs, manual: true);
+        RecordSyncCorrection(currentLocalMs - expectedMs, manual: true);
         return true;
     }
 
@@ -756,7 +755,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        var posMs = (long)Math.Max(0, _mediaPlayer.Position.TotalMilliseconds);
+        var enginePosMs = (long)Math.Max(0, _mediaPlayer.Position.TotalMilliseconds);
+        var posMs = enginePosMs > 0
+            ? enginePosMs
+            : (long)Math.Max(0, Math.Round(Position * 1000));
         var posSec = posMs / 1000d;
         var durSec = DurationSeconds;
         var transfer = Session is { } session
@@ -841,6 +843,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _loadVersion++;
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
+        _positionReport = null;
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
         ResetBufferingState();
@@ -916,6 +919,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     {
         var clamped = Math.Max(0, targetSeconds);
         _seekGuardUntilMs = Environment.TickCount64 + SeekGuardMilliseconds;
+        _positionReport = null;
         ResetBufferingState();
         var position = TimeSpan.FromSeconds(clamped);
         _mediaPlayer.Seek(position);
@@ -1062,7 +1066,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         _loadVersion++;
-        _seekGuardUntilMs = 0;
+        _seekGuardUntilMs = startPosition is { TotalMilliseconds: > 0 }
+            ? Environment.TickCount64 + SeekGuardMilliseconds
+            : 0;
+        _positionReport = null;
         CurrentTrack = track;
         ApplyVolumeToEngine();
 
@@ -1181,7 +1188,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                     var targetMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
                     // skip seeking into uncached remote data, which would flush the decoder and cause another stall
                     if (CurrentTrack.IsRemote && !session.Media.HasBufferedAhead(CurrentTrack.FileId,
-                            TimeSpan.FromMilliseconds(targetMs), CurrentTrack.Duration, requiredSeconds: 1.5))
+                            TimeSpan.FromMilliseconds(targetMs), CurrentTrack.Duration, requiredSeconds: 1.5,
+                            currentPosition: position))
                     {
                         SetPositionFromPlayer(position.TotalSeconds);
                         return;

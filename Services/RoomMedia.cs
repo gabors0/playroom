@@ -155,7 +155,8 @@ internal sealed class RoomMedia : IDisposable
     }
 
     // checks whether enough contiguous data is cached ahead of position (capped within read-ahead so it can never deadlock)
-    internal bool HasBufferedAhead(Guid fileId, TimeSpan position, TimeSpan duration, double requiredSeconds = 5.0)
+    internal bool HasBufferedAhead(Guid fileId, TimeSpan position, TimeSpan duration, double requiredSeconds = 5.0,
+        TimeSpan? currentPosition = null)
     {
         if (!_files.TryGetValue(fileId, out var entry) || entry.Local is not null)
         {
@@ -163,8 +164,28 @@ internal sealed class RoomMedia : IDisposable
         }
 
         var file = entry.File;
-        var startChunk = ChunkForPosition(file, (long)Math.Max(0, position.TotalMilliseconds), duration);
         var totalSec = duration.TotalSeconds > 0 ? duration.TotalSeconds : file.Metadata.Duration.TotalSeconds;
+        int startChunk;
+        var playerAnchor = entry.PlayerAnchor;
+        if (playerAnchor >= 0)
+        {
+            var offsetChunks = 0;
+            if (currentPosition is { } localPos && totalSec > 0)
+            {
+                var deltaSec = (position - localPos).TotalSeconds;
+                var deltaBytes = (file.Size / totalSec) * deltaSec;
+                offsetChunks = deltaBytes >= 0
+                    ? (int)Math.Ceiling(deltaBytes / file.ChunkSize)
+                    : (int)Math.Floor(deltaBytes / file.ChunkSize);
+            }
+
+            startChunk = Math.Clamp(playerAnchor + offsetChunks, 0, file.ChunkCount - 1);
+        }
+        else
+        {
+            startChunk = ChunkForPosition(file, (long)Math.Max(0, position.TotalMilliseconds), duration);
+        }
+
         var rawNeeded = totalSec > 0
             ? (int)Math.Ceiling((file.Size / totalSec) * requiredSeconds / file.ChunkSize)
             : 8;
@@ -179,7 +200,7 @@ internal sealed class RoomMedia : IDisposable
     {
         if (_files.TryGetValue(fileId, out var entry) && entry.Local is null)
         {
-            entry.SetCursor(ChunkForPosition(entry.File, (long)Math.Max(0, position.TotalMilliseconds), duration));
+            entry.ResetPlayerAnchor(ChunkForPosition(entry.File, (long)Math.Max(0, position.TotalMilliseconds), duration));
         }
     }
 
@@ -208,9 +229,13 @@ internal sealed class RoomMedia : IDisposable
                 ReachedEnd: true);
         }
 
-        var startChunk = effectiveDuration > 0
-            ? ChunkForPosition(file, (long)(clampedPos * 1000), TimeSpan.FromSeconds(effectiveDuration))
-            : Math.Clamp(Volatile.Read(ref entry.Cursor), 0, Math.Max(0, file.ChunkCount - 1));
+        var playerAnchor = entry.PlayerAnchor;
+        var hasPlayerAnchor = playerAnchor >= 0;
+        var startChunk = hasPlayerAnchor
+            ? playerAnchor
+            : effectiveDuration > 0
+                ? ChunkForPosition(file, (long)(clampedPos * 1000), TimeSpan.FromSeconds(effectiveDuration))
+                : Math.Clamp(Volatile.Read(ref entry.Cursor), 0, Math.Max(0, file.ChunkCount - 1));
         var endChunk = _cache.ContiguousEnd(fileId, startChunk, file.ChunkCount - 1);
         if (endChunk < 0)
         {
@@ -218,7 +243,7 @@ internal sealed class RoomMedia : IDisposable
         }
 
         var reachedEnd = endChunk >= file.ChunkCount - 1;
-        var startByte = effectiveDuration > 0
+        var startByte = !hasPlayerAnchor && effectiveDuration > 0
             ? Math.Min(file.Size, (long)Math.Round(file.Size * (clampedPos / effectiveDuration)))
             : Math.Min(file.Size, (long)startChunk * file.ChunkSize);
         var endByte = reachedEnd
@@ -229,10 +254,15 @@ internal sealed class RoomMedia : IDisposable
         double aheadSec = 0;
         if (effectiveDuration > 0)
         {
-            var endSec = reachedEnd
-                ? effectiveDuration
-                : Math.Clamp(effectiveDuration * ((double)endByte / file.Size), clampedPos, effectiveDuration);
-            aheadSec = Math.Max(0, endSec - clampedPos);
+            if (reachedEnd)
+            {
+                aheadSec = Math.Max(0, effectiveDuration - clampedPos);
+            }
+            else if (file.Size > 0)
+            {
+                var remainingSec = Math.Max(0, effectiveDuration - clampedPos);
+                aheadSec = Math.Clamp(effectiveDuration * ((double)aheadBytes / file.Size), 0, remainingSec);
+            }
         }
 
         var large = file.ChunkCount > _largeFileThreshold;
@@ -270,22 +300,13 @@ internal sealed class RoomMedia : IDisposable
         }
 
         var clampedPos = Math.Clamp(positionSeconds, 0, durationSeconds);
-        var file = entry.File;
-        var startChunk = ChunkForPosition(file, (long)(clampedPos * 1000), TimeSpan.FromSeconds(durationSeconds));
-        var endChunk = _cache.ContiguousEnd(fileId, startChunk, file.ChunkCount - 1);
-        if (endChunk < 0)
-        {
-            return clampedPos;
-        }
-
-        if (endChunk >= file.ChunkCount - 1)
+        var ahead = GetBufferAhead(fileId, clampedPos, durationSeconds);
+        if (ahead.ReachedEnd)
         {
             return durationSeconds;
         }
 
-        var endBytes = Math.Min(file.Size, (long)(endChunk + 1) * file.ChunkSize);
-        var approx = durationSeconds * ((double)endBytes / file.Size);
-        return Math.Clamp(approx, clampedPos, durationSeconds);
+        return Math.Clamp(clampedPos + ahead.Seconds, clampedPos, durationSeconds);
     }
 
     // hint the cache with the approximate time range, leaving exact byte seeks to the decoder
@@ -298,8 +319,14 @@ internal sealed class RoomMedia : IDisposable
         }
 
         var file = entry.File;
-        var target = ChunkForPosition(file, positionMs, file.Metadata.Duration);
-        entry.SetCursor(target);
+        var playerAnchor = entry.ConsumePrepareAnchor();
+        var target = playerAnchor >= 0
+            ? playerAnchor
+            : ChunkForPosition(file, positionMs, file.Metadata.Duration);
+        if (playerAnchor < 0)
+        {
+            entry.ResetPlayerAnchor(target);
+        }
         return Task.Run(async () =>
         {
             Interlocked.Increment(ref _activeDemandReads);
@@ -907,15 +934,41 @@ internal sealed class RoomMedia : IDisposable
         var index = Math.Max(0, Array.FindIndex(_queue, t => t.Id == _playing));
         var active = index < _queue.Length ? _files[_queue[index].File.FileId] : null;
         var next = index + 1 < _queue.Length ? _files[_queue[index + 1].File.FileId] : null;
+        var previousActive = _activeEntry;
         _activeEntry = active;
+
+        if (previousActive is not null && !ReferenceEquals(previousActive, active))
+        {
+            previousActive.ClearPlayerAnchor();
+        }
 
         if (update.Playback is { } state && active is { Local: null } &&
             (trackChanged || state != _lastPlayback))
         {
-            var target = ChunkForPosition(active.File, state.PositionMs, active.File.Metadata.Duration);
-            if (trackChanged || !state.Playing || Math.Abs(target - Volatile.Read(ref active.Cursor)) > 1)
+            var sameTrack = !trackChanged && _lastPlayback is { } prev && prev.TrackId == state.TrackId;
+            var isPause = sameTrack && _lastPlayback!.Playing && !state.Playing;
+            var isResumeSamePos = sameTrack && !_lastPlayback!.Playing && state.Playing &&
+                Math.Abs(state.PositionMs - _lastPlayback.PositionMs) <= 2000;
+            var isSamePausedPos = sameTrack && !_lastPlayback!.Playing && !state.Playing &&
+                Math.Abs(state.PositionMs - _lastPlayback.PositionMs) <= 2000;
+
+            if (!isPause && !isResumeSamePos && !isSamePausedPos)
             {
-                active.SetCursor(target);
+                // track change, initial join, or seek: clear the old player anchor and use linear estimate until player reads
+                var target = ChunkForPosition(active.File, state.PositionMs, active.File.Metadata.Duration);
+                active.ResetPlayerAnchor(target);
+            }
+            else if (isResumeSamePos && active.PlayerAnchor >= 0)
+            {
+                active.MarkResumePreserveAnchor();
+            }
+            else if (active.PlayerAnchor < 0)
+            {
+                var target = ChunkForPosition(active.File, state.PositionMs, active.File.Metadata.Duration);
+                if (Math.Abs(target - Volatile.Read(ref active.Cursor)) > 1)
+                {
+                    active.SetCursor(target);
+                }
             }
         }
 
@@ -992,7 +1045,11 @@ internal sealed class RoomMedia : IDisposable
         try
         {
             var bytes = await ReadAsync(entry, index, token);
-            entry.SetCursor(index);
+            if (entry.Local is null)
+            {
+                entry.RecordPlayerRead(index);
+            }
+
             return bytes;
         }
         catch (Exception ex) when (IsTransferError(ex))
@@ -1428,12 +1485,159 @@ internal sealed class RoomMedia : IDisposable
         public int DisplayedPercent;
         public long LastActiveNotifyMs;
 
+        private readonly object _anchorGate = new();
+        private int _playerAnchor = -1;
+        private int _candidateChunk = -1;
+        private int _candidateStreak;
+        private bool _preserveAnchorOnPrepare;
+
+        public int PlayerAnchor => Volatile.Read(ref _playerAnchor);
+
         public void SetCursor(int index)
         {
             var clamped = Math.Clamp(index, 0, Math.Max(0, File.ChunkCount - 1));
             if (Interlocked.Exchange(ref Cursor, clamped) != clamped && CursorMoved.CurrentCount == 0)
             {
                 try { CursorMoved.Release(); } catch (SemaphoreFullException) { }
+            }
+        }
+
+        // marks the next PrepareAsync as a same-position resume so it keeps the real player anchor
+        public void MarkResumePreserveAnchor()
+        {
+            lock (_anchorGate)
+            {
+                _preserveAnchorOnPrepare = _playerAnchor >= 0;
+            }
+        }
+
+        // returns the preserved player anchor once for a resume PrepareAsync, or -1 for seeks/starts
+        public int ConsumePrepareAnchor()
+        {
+            lock (_anchorGate)
+            {
+                if (!_preserveAnchorOnPrepare)
+                {
+                    return -1;
+                }
+
+                _preserveAnchorOnPrepare = false;
+                return _playerAnchor;
+            }
+        }
+
+        // clears the tracked player read anchor without moving the prefetch cursor
+        public void ClearPlayerAnchor()
+        {
+            lock (_anchorGate)
+            {
+                Volatile.Write(ref _playerAnchor, -1);
+                _candidateChunk = -1;
+                _candidateStreak = 0;
+                _preserveAnchorOnPrepare = false;
+            }
+        }
+
+        // clears the player read anchor on track change or seek and falls back to the linear cursor estimate
+        public void ResetPlayerAnchor(int cursorIndex)
+        {
+            ClearPlayerAnchor();
+            SetCursor(cursorIndex);
+        }
+
+        // tracks the player's actual sequential read position without letting one-off container index reads hijack it
+        public void RecordPlayerRead(int index)
+        {
+            var maxIndex = Math.Max(0, File.ChunkCount - 1);
+            var clamped = Math.Clamp(index, 0, maxIndex);
+            var newCursor = -1;
+
+            lock (_anchorGate)
+            {
+                if (File.ChunkCount <= 3)
+                {
+                    Volatile.Write(ref _playerAnchor, clamped);
+                    _candidateChunk = -1;
+                    _candidateStreak = 0;
+                    newCursor = clamped;
+                }
+                else if (_playerAnchor >= 0)
+                {
+                    // sequential or small local step around the established player anchor
+                    if (clamped >= _playerAnchor - 4 && clamped <= _playerAnchor + 16)
+                    {
+                        Volatile.Write(ref _playerAnchor, clamped);
+                        _candidateChunk = -1;
+                        _candidateStreak = 0;
+                        newCursor = clamped;
+                    }
+                    else
+                    {
+                        // far-away read (container index, header probe, or seek): require 3 sequential chunks
+                        if (_candidateChunk >= 0 && clamped >= _candidateChunk && clamped <= _candidateChunk + 2)
+                        {
+                            if (clamped > _candidateChunk)
+                            {
+                                _candidateChunk = clamped;
+                                _candidateStreak++;
+                            }
+                        }
+                        else
+                        {
+                            _candidateChunk = clamped;
+                            _candidateStreak = 1;
+                        }
+
+                        if (_candidateStreak >= 3)
+                        {
+                            Volatile.Write(ref _playerAnchor, clamped);
+                            _candidateChunk = -1;
+                            _candidateStreak = 0;
+                            newCursor = clamped;
+                        }
+                    }
+                }
+                else
+                {
+                    // startup or post-seek: accept reads near the linear cursor immediately, or confirm 3 sequential reads elsewhere
+                    var cursor = Volatile.Read(ref Cursor);
+                    if (clamped >= cursor - 2 && clamped <= cursor + 8)
+                    {
+                        Volatile.Write(ref _playerAnchor, clamped);
+                        _candidateChunk = -1;
+                        _candidateStreak = 0;
+                        newCursor = clamped;
+                    }
+                    else
+                    {
+                        if (_candidateChunk >= 0 && clamped >= _candidateChunk && clamped <= _candidateChunk + 2)
+                        {
+                            if (clamped > _candidateChunk)
+                            {
+                                _candidateChunk = clamped;
+                                _candidateStreak++;
+                            }
+                        }
+                        else
+                        {
+                            _candidateChunk = clamped;
+                            _candidateStreak = 1;
+                        }
+
+                        if (_candidateStreak >= 3)
+                        {
+                            Volatile.Write(ref _playerAnchor, clamped);
+                            _candidateChunk = -1;
+                            _candidateStreak = 0;
+                            newCursor = clamped;
+                        }
+                    }
+                }
+            }
+
+            if (newCursor >= 0)
+            {
+                SetCursor(newCursor);
             }
         }
     }

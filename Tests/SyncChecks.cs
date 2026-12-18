@@ -1,3 +1,5 @@
+using System.Net.Http;
+using System.Net.Http.Headers;
 using playroom.Models;
 using playroom.Services;
 using playroom.ViewModels;
@@ -372,6 +374,99 @@ internal static class SyncChecks
             await reader.WaitAsync(TimeSpan.FromSeconds(3));
         }
 
+        // 1b. Variable-bitrate file: anchor follows LocalMediaProxy sequential reads, ignores far-away index probes,
+        //     survives pause/resume, and falls back to linear estimate only after a seek
+        var vbrOffer = new MediaOffer(Guid.NewGuid(), 200L * block, ".mp4",
+            new TrackMetadata("VBR movie", null, null, TimeSpan.FromSeconds(100), "vbr.mp4"));
+        var vbrTrack = new RoomTrack(Guid.NewGuid(), vbrOffer, Guid.NewGuid(), "sender");
+        using (var media = new RoomMedia(Guid.NewGuid(), hosting: false,
+            cacheCapacity: 64, largeFileThreshold: 32, readAheadChunks: 16))
+        {
+            var sender = new InstantChunkTransport(vbrOffer);
+            using var peer = new MediaPeer(sender, media);
+            var reader = peer.ReceiveControlAsync();
+            var startTick = Environment.TickCount64;
+            var playingAt40 = new Playback(vbrTrack.Id, true, 40_000, startTick);
+            media.Apply(new(Queue: [vbrTrack], Playback: playingAt40), _ => peer);
+            // linear estimate for 40 s of 100 s is chunk 80; wait for initial linear prefetch
+            await Until(() => media.IsChunkCached(vbrOffer.FileId, 96), "initial linear read-ahead filled");
+
+            var url = media.Source(vbrOffer.FileId).Location;
+            using var http = new HttpClient();
+            async Task ReadChunkAsync(int chunkIndex)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                var startByte = (long)chunkIndex * block;
+                req.Headers.Range = new RangeHeaderValue(startByte, startByte + 15);
+                using var resp = await http.SendAsync(req);
+                Check(resp.IsSuccessStatusCode, $"proxy served chunk {chunkIndex} ({resp.StatusCode})");
+            }
+
+            // simulate LibVLC probing header (0, 1) and container index at EOF (198, 199) before seeking
+            await ReadChunkAsync(0);
+            await ReadChunkAsync(1);
+            await ReadChunkAsync(198);
+            await ReadChunkAsync(199);
+
+            // VBR first half is low bitrate: actual playback at t = 40 s is at chunks 12..14, far from linear chunk 80
+            await ReadChunkAsync(12);
+            await ReadChunkAsync(13);
+            await ReadChunkAsync(14);
+            await Until(() => media.IsChunkCached(vbrOffer.FileId, 30),
+                "prefetch re-anchored to VBR sequential player reads [14..30]");
+
+            var vbrSnap = media.GetTransferSnapshot(vbrOffer.FileId, positionSeconds: 40, durationSeconds: 100)!;
+            var vbrBarEnd = media.GetBufferedEndSeconds(vbrOffer.FileId, 40, 100);
+            Check(vbrSnap.BufferedAheadSeconds is >= 7.5 and <= 9.5 &&
+                  vbrSnap.BufferedAheadBytes == 17L * block &&
+                  vbrSnap.IsReadAheadWindowFull &&
+                  vbrBarEnd >= 47.5,
+                $"VBR playback reports real buffered ahead instead of 0 ({vbrSnap.BufferedAheadSeconds:F1}s, bar={vbrBarEnd:F1}s)");
+
+            // drift correction check near current VBR position succeeds while a far uncached jump stays false
+            Check(media.HasBufferedAhead(vbrOffer.FileId, TimeSpan.FromSeconds(41.5), TimeSpan.FromSeconds(100),
+                    requiredSeconds: 1.5, currentPosition: TimeSpan.FromSeconds(40)),
+                "VBR drift correction sees buffered data ahead of real player anchor");
+            Check(!media.HasBufferedAhead(vbrOffer.FileId, TimeSpan.FromSeconds(85), TimeSpan.FromSeconds(100),
+                    requiredSeconds: 1.5, currentPosition: TimeSpan.FromSeconds(40)),
+                "VBR drift correction still rejects uncached far-away target");
+
+            // a container index probe at EOF during playback must not hijack the anchor
+            await ReadChunkAsync(199);
+            var afterProbe = media.GetTransferSnapshot(vbrOffer.FileId, positionSeconds: 40, durationSeconds: 100)!;
+            Check(afterProbe.BufferedAheadSeconds >= 7.5 && afterProbe.IsReadAheadWindowFull,
+                $"one-off EOF index probe keeps VBR anchor intact ({afterProbe.BufferedAheadSeconds:F1}s)");
+
+            // pause and resume at the same position must preserve the real player anchor
+            var pausedAt40 = new Playback(vbrTrack.Id, false, 40_000, startTick + 100);
+            media.Apply(new(Playback: pausedAt40), _ => peer);
+            var resumedAt40 = new Playback(vbrTrack.Id, true, 40_000, startTick + 200);
+            media.Apply(new(Playback: resumedAt40), _ => peer);
+            await media.PrepareAsync(vbrTrack.Id, 40_000, CancellationToken.None);
+            var afterResume = media.GetTransferSnapshot(vbrOffer.FileId, positionSeconds: 40, durationSeconds: 100)!;
+            Check(afterResume.BufferedAheadSeconds >= 7.5 && afterResume.IsReadAheadWindowFull,
+                $"pause/resume preserves VBR player anchor ({afterResume.BufferedAheadSeconds:F1}s)");
+
+            // an actual seek clears the old player anchor and falls back to linear estimate until player reads again
+            var seekedTo75 = new Playback(vbrTrack.Id, true, 75_000, startTick + 300);
+            media.Apply(new(Playback: seekedTo75), _ => peer);
+            await Until(() => media.IsChunkCached(vbrOffer.FileId, 166),
+                "seek cleared old VBR anchor and prefetched linear target [150..166]");
+            var afterSeekLinear = media.GetTransferSnapshot(vbrOffer.FileId, positionSeconds: 75, durationSeconds: 100)!;
+            Check(afterSeekLinear.BufferedAheadSeconds >= 7.5 && afterSeekLinear.IsReadAheadWindowFull,
+                "post-seek buffer uses linear estimate before player reads");
+
+            // player settles at high-bitrate VBR offset 170..172 for t = 75 s
+            await ReadChunkAsync(170);
+            await ReadChunkAsync(171);
+            await ReadChunkAsync(172);
+            await Until(() => media.IsChunkCached(vbrOffer.FileId, 188),
+                "post-seek sequential player reads re-anchored to high-bitrate offset [172..188]");
+
+            sender.Control();
+            await reader.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
         // 2. PlayerViewModel records stalls while SyncDetails is closed, excludes start prep / seek / pause, and resets on track change or leave
         var queue = new System.Collections.ObjectModel.ObservableCollection<QueueTrackViewModel>();
         var engine = new FakeSyncPlayer();
@@ -475,6 +570,25 @@ internal static class SyncChecks
         await Task.Delay(900);
         var silent = player.GetSyncSnapshot(prepTrack).DriftMs;
         Check(silent < -1000, $"an engine that stopped reporting still shows as behind ({silent} ms)");
+
+        // joining far into a video must not report a stall at 0:00.0 even if the engine hasn't reported its seeked position yet
+        var lateTrack = new QueueTrackViewModel(
+            MediaSource.FromFile("/tmp/sample-2.mp4"),
+            new TrackMetadata("Late join film", null, null, TimeSpan.FromMinutes(10), "sample-2.mp4"),
+            "Owner", id: Guid.NewGuid());
+        queue.Add(lateTrack);
+        engine.ResetPositionOnPlay = true;
+        player.ApplyPlayback(new Playback(lateTrack.Id, true, 300_000, prepHost.Sync.NowMs));
+        await Until(() => engine.IsPlaying && player.CurrentTrack == lateTrack, "late join film started");
+        engine.EmitBuffering(true);
+        await Task.Delay(70);
+        player.EvaluateBuffering();
+        var lateStall = player.GetSyncSnapshot(lateTrack).EffectiveStalls.LastStall;
+        Check(lateStall is { PlaybackPositionMs: >= 299_000 },
+            $"stall after joining mid-video records real playhead instead of 0:00.0 (got {lateStall?.PlaybackPositionMs} ms)");
+        engine.EmitBuffering(false);
+        engine.ResetPositionOnPlay = false;
+
         player.Session = null;
     }
 
@@ -526,9 +640,11 @@ internal static class SyncChecks
 
         public void EmitBuffering(bool buffering) => BufferingChanged?.Invoke(buffering);
 
+        public bool ResetPositionOnPlay { get; set; }
+
         public bool Play(MediaSource source, TimeSpan? startPosition = null)
         {
-            Position = startPosition ?? TimeSpan.Zero;
+            Position = ResetPositionOnPlay ? TimeSpan.Zero : startPosition ?? TimeSpan.Zero;
             IsPlaying = true;
             DurationChanged?.Invoke(Duration);
             PlaybackStateChanged?.Invoke(true);

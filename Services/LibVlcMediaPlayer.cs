@@ -35,6 +35,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private int _volume = 50;
     private bool _isMuted;
     private long? _pendingSeekMs;
+    private long? _startupSeekTargetMs;
+    private long _startupSeekGuardUntilMs;
     private long _audioSyncUntilMs;
     private int _audioSyncRetries;
     private long _localAudioWriteUntilMs;
@@ -190,6 +192,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _pendingSeekMs = startPosition is { TotalMilliseconds: > 0 } s
                 ? (long)s.TotalMilliseconds
                 : null;
+            _startupSeekTargetMs = null;
+            _startupSeekGuardUntilMs = 0;
             _audioSyncUntilMs = Environment.TickCount64 + 2000;
             _audioSyncRetries = 3;
 
@@ -275,6 +279,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             Interlocked.Increment(ref _playbackId);
             _pendingSeekMs = null;
+            _startupSeekTargetMs = null;
+            _startupSeekGuardUntilMs = 0;
             _isBuffering = false;
             _position = TimeSpan.Zero;
             _duration = TimeSpan.Zero;
@@ -318,6 +324,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             _position = TimeSpan.FromMilliseconds(targetMs);
+            _startupSeekTargetMs = null;
+            _startupSeekGuardUntilMs = 0;
 
             var state = _mediaPlayer.State;
             if (state is VLCState.Playing or VLCState.Paused or VLCState.Buffering)
@@ -477,6 +485,28 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
             lock (_stateLock)
             {
+                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                {
+                    return;
+                }
+
+                // ignore initial 0:00 callbacks emitted while opening before a start-position seek lands
+                if (_pendingSeekMs is not null)
+                {
+                    return;
+                }
+
+                if (_startupSeekTargetMs is not null)
+                {
+                    if (Environment.TickCount64 <= _startupSeekGuardUntilMs && pos.TotalMilliseconds < 2000)
+                    {
+                        return;
+                    }
+
+                    _startupSeekTargetMs = null;
+                    _startupSeekGuardUntilMs = 0;
+                }
+
                 _position = pos;
             }
 
@@ -541,6 +571,13 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
                 if (pendingSeek is { } seekMs)
                 {
+                    _position = TimeSpan.FromMilliseconds(seekMs);
+                    if (seekMs > 2000)
+                    {
+                        _startupSeekTargetMs = seekMs;
+                        _startupSeekGuardUntilMs = Environment.TickCount64 + 5000;
+                    }
+
                     _mediaPlayer.Time = seekMs;
                 }
 

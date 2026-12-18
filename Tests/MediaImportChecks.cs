@@ -110,8 +110,8 @@ internal static class MediaImportChecks
         {
             var settings = new JsonSettingsService(Path.Combine(temp.FullName, "settings.json"));
             using var vm = new MainWindowViewModel(() => { }, null, settings);
-            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
-                "empty link draft is not a search query");
+            Check(!vm.IsSearchQueryDraft && !vm.ShowImportFormat,
+                "empty link draft hides the format picker");
             Check(vm.SearchSongs && !vm.SearchVideos, "search starts with songs");
             vm.SearchVideos = true;
             Check(!vm.SearchSongs && !vm.IsSearching, "switching category before a search starts nothing");

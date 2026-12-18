@@ -138,6 +138,26 @@ public partial class MainWindow
         if (_viewModel != null) _viewModel.DiscoverOpen = false;
     }
 
+    private async void OnAddMatchVideoQualityClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string quality } menuItem || _viewModel is not { } vm) return;
+        var match = menuItem.CommandParameter as VideoMatch ?? menuItem.DataContext switch
+        {
+            VideoMatch m => m,
+            VideoMatchViewModel item => item.Match,
+            _ => null
+        };
+        if (match == null) return;
+        await vm.AddMatchAsVideoAtQualityAsync(match, quality);
+    }
+
+    private const string GitHubUrl = "https://github.com/gabors0/playroom";
+
+    private async void OnOpenGitHubClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button) await OpenLinkAsync(button, GitHubUrl);
+    }
+
     private async void OnPreviewMatch(object? sender, RoutedEventArgs e)
     {
         var match = sender switch

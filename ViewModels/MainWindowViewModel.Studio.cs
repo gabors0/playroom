@@ -430,7 +430,8 @@ public partial class MainWindowViewModel
         }
     }
 
-    public bool ShowImportFormat => !IsSearchQueryDraft;
+    // only show the format/resolution picker when a direct media link is pasted
+    public bool ShowImportFormat => !string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft;
 
     public string LinkStatus
     {

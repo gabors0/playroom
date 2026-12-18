@@ -102,9 +102,48 @@ internal static class ExperienceChecks
             "UseDefaultThemeCommand restores Default preset and clears Doki theme");
         restored.ThemePreference = ThemePreference.System;
         CheckRolePermissions();
+        await CheckVideoQualityMenuAsync(directory);
         await CheckBackgroundSurfacesAsync(directory);
         await CheckVideoFullscreenAsync(directory);
         await CheckControlsAsync(directory);
+    }
+
+    private static async Task CheckVideoQualityMenuAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "quality-menu.json"));
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var match = new VideoMatch("https://www.youtube.com/watch?v=aqz-KE_bpKQ", "Big Buck Bunny", "Blender", "Blender", "10:00", "1K views");
+            vm.SetMatchesForTest([match]);
+            vm.DiscoverOpen = true;
+            await Until(() => window.GetVisualDescendants().OfType<DropDownButton>()
+                .Any(b => b.IsEffectivelyVisible && Equals(b.Content, "+ Video")), "video quality DropDownButton visible");
+            var button = window.GetVisualDescendants().OfType<DropDownButton>()
+                .Single(b => b.IsEffectivelyVisible && Equals(b.Content, "+ Video"));
+            var flyout = button.Flyout as MenuFlyout
+                ?? throw new InvalidOperationException("Expected MenuFlyout on + Video DropDownButton");
+            flyout.ShowAt(button);
+            await Task.Delay(50);
+            var items = flyout.Items.OfType<MenuItem>().ToArray();
+            Check(items.Length == LinkImport.Qualities.Length &&
+                  items[0].Header as string == "2160p" &&
+                  items[^1].Header as string == "360p",
+                $"video quality menu shows all {LinkImport.Qualities.Length} resolutions (got {items.Length})");
+            Check(items.All(i => i.Bounds.Width > 20 && i.Bounds.Height > 10),
+                $"every quality MenuItem renders with non-empty bounds ({items[0].Bounds.Width:0.#}x{items[0].Bounds.Height:0.#})");
+            Check(items.All(i => ReferenceEquals(i.CommandParameter, match) ||
+                                 ReferenceEquals((i.DataContext as VideoMatchViewModel)?.Match, match)),
+                "every quality MenuItem resolves the search result VideoMatch");
+            flyout.Hide();
+            vm.DiscoverOpen = false;
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static void CheckRolePermissions()
@@ -825,6 +864,7 @@ internal static class ExperienceChecks
         await vm.AddLocalFilesAsync([audio, audio, audio]);
         vm.Player.PlayPauseCommand.Execute(null);
         await SaveAsync("room");
+        vm.LinkDraft = "https://youtu.be/aqz-KE_bpKQ";
         await CheckQualityPickersAsync(vm, window);
         vm.LinkDraft = "daft punk";
         await SaveAsync("draft");
@@ -832,7 +872,6 @@ internal static class ExperienceChecks
         vm.ImportFormat = "Audio only";
         vm.DiscoverOpen = true;
         await SaveAsync("discover");
-        await CheckQualityPickersAsync(vm, window);
         vm.DiscoverOpen = false;
         if (sample != null)
         {

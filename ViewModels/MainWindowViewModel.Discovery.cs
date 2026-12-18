@@ -239,6 +239,22 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(ShowSearchEmpty));
     }
 
+    internal void SetMatchesForTest(VideoMatch[] results)
+    {
+        Matches = results;
+        DisposeMatchItems();
+        foreach (var match in results) MatchItems.Add(new VideoMatchViewModel(match));
+        OnPropertyChanged(nameof(HasMatches));
+        OnPropertyChanged(nameof(ShowSearchEmpty));
+    }
+
+    internal Task AddMatchAsVideoAtQualityAsync(VideoMatch? match, string quality)
+    {
+        if (Array.IndexOf(VideoQualities, quality) < 0) return Task.CompletedTask;
+        VideoQuality = quality;
+        return AddMatchCoreAsync(match, audioOnly: false);
+    }
+
     private async Task AddMatchCoreAsync(VideoMatch? match, bool audioOnly)
     {
         if (!CanAddMedia || IsImporting || match == null || !Matches.Contains(match)) return;

@@ -121,6 +121,10 @@ public partial class MainWindow : Window
                 ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
                 AttachOsMedia();
             }
+            else
+            {
+                UpdateChatTabOpenState();
+            }
         }
     }
 
@@ -357,6 +361,7 @@ public partial class MainWindow : Window
                 CompactTabControl.SelectedItem = CompactRoomTab;
             }
         }
+        UpdateChatTabOpenState();
     }
 
     private void OnTabSelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -365,6 +370,8 @@ public partial class MainWindow : Window
         {
             return;
         }
+
+        UpdateChatTabOpenState();
 
         var isChatSelected = ReferenceEquals(tabs.SelectedItem, WideChatTab) ||
                              ReferenceEquals(tabs.SelectedItem, CompactChatTab);
@@ -379,6 +386,18 @@ public partial class MainWindow : Window
             _viewModel?.Player.CurrentTrack is { } track)
         {
             Dispatcher.UIThread.Post(() => ScrollQueueToTrack(track), DispatcherPriority.Background);
+        }
+    }
+
+    private bool IsChatTabSelected =>
+        (WideMainContent.IsVisible && ReferenceEquals(WideTabControl.SelectedItem, WideChatTab)) ||
+        (CompactTabControl.IsVisible && ReferenceEquals(CompactTabControl.SelectedItem, CompactChatTab));
+
+    private void UpdateChatTabOpenState()
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.IsChatTabOpen = IsChatTabSelected;
         }
     }
 

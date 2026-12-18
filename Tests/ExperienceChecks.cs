@@ -106,6 +106,61 @@ internal static class ExperienceChecks
         await CheckBackgroundSurfacesAsync(directory);
         await CheckVideoFullscreenAsync(directory);
         await CheckControlsAsync(directory);
+        await CheckUnreadChatIndicatorAsync(directory);
+    }
+
+    private static async Task CheckUnreadChatIndicatorAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "unread-chat.json"));
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            await Until(() => window.FindControl<TabControl>("WideTabControl") is { IsEffectivelyVisible: true },
+                "wide tab control visible");
+            var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+            var wideChatTab = window.FindControl<TabItem>("WideChatTab")!;
+            var wideSettingsTab = window.FindControl<TabItem>("WideSettingsTab")!;
+            var wideDot = window.FindControl<Control>("WideChatUnreadDot")!;
+            var compactTabs = window.FindControl<TabControl>("CompactTabControl")!;
+            var compactChatTab = window.FindControl<TabItem>("CompactChatTab")!;
+            var compactRoomTab = window.FindControl<TabItem>("CompactRoomTab")!;
+            var compactDot = window.FindControl<Control>("CompactChatUnreadDot")!;
+
+            // system messages should not trigger the unread indicator
+            vm.ApplyChatMessage(new RoomMessage("room", "Alice joined.", DateTimeOffset.UtcNow, System: true));
+            Check(!vm.HasUnreadChatMessages && !wideDot.IsVisible, "system message keeps chat indicator hidden");
+
+            // user chat message while on another tab shows the indicator
+            vm.ApplyChatMessage(new RoomMessage("Alice", "hello!", DateTimeOffset.UtcNow));
+            Check(vm.HasUnreadChatMessages && wideDot.IsVisible, "unread dot appears when chat tab is closed");
+
+            // opening the chat tab clears the indicator
+            wideTabs.SelectedItem = wideChatTab;
+            await Until(() => !vm.HasUnreadChatMessages && !wideDot.IsVisible,
+                "opening chat tab clears unread indicator");
+
+            // messages arriving while chat tab is open do not trigger the indicator
+            vm.ApplyChatMessage(new RoomMessage("Alice", "still here?", DateTimeOffset.UtcNow));
+            Check(!vm.HasUnreadChatMessages && !wideDot.IsVisible, "open chat tab suppresses unread indicator");
+
+            // switching to compact layout and another tab shows the compact indicator on new messages
+            wideTabs.SelectedItem = wideSettingsTab;
+            window.Width = 600;
+            await Until(() => compactTabs.IsEffectivelyVisible, "compact tab control visible");
+            compactTabs.SelectedItem = compactRoomTab;
+            vm.ApplyChatMessage(new RoomMessage("Bob", "hey there", DateTimeOffset.UtcNow));
+            Check(vm.HasUnreadChatMessages && compactDot.IsVisible, "compact chat tab shows unread indicator");
+
+            compactTabs.SelectedItem = compactChatTab;
+            await Until(() => !vm.HasUnreadChatMessages && !compactDot.IsVisible,
+                "opening compact chat tab clears unread indicator");
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static async Task CheckVideoQualityMenuAsync(DirectoryInfo directory)

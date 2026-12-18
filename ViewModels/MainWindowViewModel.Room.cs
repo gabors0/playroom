@@ -452,12 +452,22 @@ public partial class MainWindowViewModel
 
         if (update.Message is { } message)
         {
-            ChatMessages.Add(new ChatMessageViewModel(message.Sender, message.Body,
-                message.SentAt.LocalDateTime.ToShortTimeString(), message.System));
-            if (ChatMessages.Count > 500)
-            {
-                ChatMessages.RemoveAt(0);
-            }
+            ApplyChatMessage(message);
+        }
+    }
+
+    internal void ApplyChatMessage(RoomMessage message)
+    {
+        ChatMessages.Add(new ChatMessageViewModel(message.Sender, message.Body,
+            message.SentAt.LocalDateTime.ToShortTimeString(), message.System));
+        if (ChatMessages.Count > 500)
+        {
+            ChatMessages.RemoveAt(0);
+        }
+
+        if (!message.System && !IsChatTabOpen)
+        {
+            HasUnreadChatMessages = true;
         }
     }
 

@@ -204,6 +204,29 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public bool IsChatEmptyInRoom => IsUserInRoom && ChatMessages.Count == 0;
 
+    private bool _isChatTabOpen;
+    private bool _hasUnreadChatMessages;
+
+    // tracks whether the user is currently viewing the chat tab
+    public bool IsChatTabOpen
+    {
+        get => _isChatTabOpen;
+        set
+        {
+            if (SetProperty(ref _isChatTabOpen, value) && value)
+            {
+                HasUnreadChatMessages = false;
+            }
+        }
+    }
+
+    // shown on the chat tab header when a non-system message arrives while chat is closed
+    public bool HasUnreadChatMessages
+    {
+        get => _hasUnreadChatMessages;
+        private set => SetProperty(ref _hasUnreadChatMessages, value);
+    }
+
     public string StatusText => IsConnecting
         ? CurrentRoom is null ? "Joining room…" : $"Reconnecting to {CurrentRoom.Name}…"
         : CurrentRoom?.StatusText ?? "Disconnected";
@@ -950,6 +973,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ClearSoloImports();
         ChatMessages.Clear();
         ChatDraft = string.Empty;
+        HasUnreadChatMessages = false;
         ClearStatusError();
         ClearCopyFeedback();
         CurrentRoom = null;

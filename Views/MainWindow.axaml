@@ -1743,7 +1743,18 @@
                         <ContentControl Content="{Binding}"
                                         ContentTemplate="{StaticResource RoomTabView}" />
                     </TabItem>
-                    <TabItem x:Name="WideChatTab" Header="Chat">
+                    <TabItem x:Name="WideChatTab">
+                        <TabItem.Header>
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="Chat" VerticalAlignment="Center" />
+                                <Ellipse x:Name="WideChatUnreadDot"
+                                         Width="6"
+                                         Height="6"
+                                         Fill="{DynamicResource SemiColorPrimary}"
+                                         VerticalAlignment="Center"
+                                         IsVisible="{Binding HasUnreadChatMessages}" />
+                            </StackPanel>
+                        </TabItem.Header>
                         <ContentControl Content="{Binding}"
                                         ContentTemplate="{StaticResource ChatView}" />
                     </TabItem>
@@ -1770,8 +1781,18 @@
                                     ContentTemplate="{StaticResource RoomTabView}" />
                 </TabItem>
                 <TabItem x:Name="CompactChatTab"
-                         Header="Chat"
                          IsVisible="{Binding !IsLocalMode}">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="Chat" VerticalAlignment="Center" />
+                            <Ellipse x:Name="CompactChatUnreadDot"
+                                     Width="6"
+                                     Height="6"
+                                     Fill="{DynamicResource SemiColorPrimary}"
+                                     VerticalAlignment="Center"
+                                     IsVisible="{Binding HasUnreadChatMessages}" />
+                        </StackPanel>
+                    </TabItem.Header>
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource ChatView}" />
                 </TabItem>

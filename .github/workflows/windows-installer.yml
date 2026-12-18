@@ -1,0 +1,280 @@
+name: Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-installer:
+    name: Build Windows x64 Installer
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      installer_name: ${{ steps.version.outputs.installer_name }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [xml]$csproj = Get-Content -Raw -LiteralPath 'playroom.csproj'
+          $projectVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($projectVersion)) {
+              throw 'Could not read <Version> from playroom.csproj'
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
+              $version = $Matches[1]
+              $baseTag = ($version -split '-', 2)[0]
+              $baseProject = ($projectVersion -split '-', 2)[0]
+              if ($baseTag -ne $baseProject) {
+                  Write-Warning "Git tag '$env:GITHUB_REF_NAME' base version ($baseTag) differs from playroom.csproj <Version> ($projectVersion)."
+              }
+          } else {
+              $version = $projectVersion
+          }
+
+          $isPrerelease = if ($version.Contains('-')) { 'true' } else { 'false' }
+          $installerName = "playroom-setup-$version-win-x64.exe"
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "installer_name=$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Output "Resolved version: $version ($installerName, prerelease=$isPrerelease)"
+
+      - name: Publish and validate win-x64 build
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem -Path $env:RUNNER_TEMP -Directory -Filter 'playroom-preflight-*' -ErrorAction SilentlyContinue |
+              Remove-Item -Recurse -Force
+          ./Tests/Test-Publish.ps1 -RuntimeIdentifier win-x64
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $existing = @(
+              (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue)?.Source,
+              (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+              (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+
+          if ($existing) {
+              Write-Output "Inno Setup already available at $existing"
+          } else {
+              choco install innosetup --yes --no-progress
+              if ($LASTEXITCODE -ne 0) { throw "Failed to install Inno Setup (exit code $LASTEXITCODE)" }
+          }
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publishDir = Get-Item "$env:RUNNER_TEMP/playroom-preflight-*/win-x64" | Select-Object -Last 1
+          if (!$publishDir) {
+              throw 'Could not locate validated win-x64 publish output from Test-Publish.ps1'
+          }
+          ./packaging/windows/build-installer.ps1 `
+              -PublishDir $publishDir.FullName `
+              -Version $env:APP_VERSION `
+              -OutputDir 'dist/windows'
+
+      - name: Smoke test silent install, upgrade and uninstall
+        shell: pwsh
+        env:
+          INSTALLER_NAME: ${{ steps.version.outputs.installer_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Resolve-Path (Join-Path 'dist/windows' $env:INSTALLER_NAME)).Path
+          $installDir = Join-Path $env:RUNNER_TEMP 'playroom-install-test'
+          $installLog = Join-Path $env:RUNNER_TEMP 'playroom-install.log'
+          $upgradeLog = Join-Path $env:RUNNER_TEMP 'playroom-upgrade.log'
+          $userDataDir = Join-Path $env:LOCALAPPDATA 'playroom'
+          $sentinel = Join-Path $userDataDir 'ci-preserve-check.txt'
+          $createdUserDataDir = !(Test-Path -LiteralPath $userDataDir)
+
+          try {
+              # 1. Fresh per-user silent install
+              $proc = Start-Process -FilePath $installer -ArgumentList @(
+                  '/VERYSILENT',
+                  '/SUPPRESSMSGBOXES',
+                  '/NORESTART',
+                  '/CURRENTUSER',
+                  "/DIR=`"$installDir`"",
+                  "/LOG=`"$installLog`""
+              ) -Wait -PassThru
+              if ($proc.ExitCode -ne 0) {
+                  throw "Silent install failed with exit code $($proc.ExitCode)"
+              }
+
+              foreach ($expected in @(
+                  'playroom.exe',
+                  'datachannel.dll',
+                  'msvcp140.dll',
+                  'vcruntime140.dll',
+                  'vcruntime140_1.dll',
+                  'libvlc\win-x64\libvlc.dll',
+                  'LICENSE',
+                  'THIRD_PARTY_NOTICES.md',
+                  'unins000.exe'
+              )) {
+                  $path = Join-Path $installDir $expected
+                  if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
+                      throw "Expected installed file missing: $expected"
+                  }
+              }
+
+              $startMenuLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Playroom.lnk'
+              if (!(Test-Path -LiteralPath $startMenuLink -PathType Leaf)) {
+                  throw "Expected Start Menu shortcut missing: $startMenuLink"
+              }
+
+              if (Test-Path -LiteralPath 'HKCU:\Software\Classes\playroom') {
+                  throw 'Unexpected playroom:// protocol registration found in registry'
+              }
+
+              # 2. Verify in-place upgrade preserves %LOCALAPPDATA%\playroom
+              New-Item -Path $userDataDir -ItemType Directory -Force | Out-Null
+              Set-Content -LiteralPath $sentinel -Value 'preserve-me' -Encoding utf8
+
+              $upgradeProc = Start-Process -FilePath $installer -ArgumentList @(
+                  '/VERYSILENT',
+                  '/SUPPRESSMSGBOXES',
+                  '/NORESTART',
+                  '/CURRENTUSER',
+                  "/DIR=`"$installDir`"",
+                  "/LOG=`"$upgradeLog`""
+              ) -Wait -PassThru
+              if ($upgradeProc.ExitCode -ne 0) {
+                  throw "In-place upgrade failed with exit code $($upgradeProc.ExitCode)"
+              }
+
+              if ((Get-Content -Raw -LiteralPath $sentinel).Trim() -ne 'preserve-me') {
+                  throw 'In-place upgrade modified or removed %LOCALAPPDATA%\playroom user data'
+              }
+
+              # 3. Verify silent uninstall cleans install dir while preserving %LOCALAPPDATA%\playroom
+              $uninstaller = Join-Path $installDir 'unins000.exe'
+              $uninsProc = Start-Process -FilePath $uninstaller -ArgumentList @(
+                  '/VERYSILENT',
+                  '/SUPPRESSMSGBOXES',
+                  '/NORESTART'
+              ) -Wait -PassThru
+              if ($uninsProc.ExitCode -ne 0) {
+                  throw "Silent uninstall failed with exit code $($uninsProc.ExitCode)"
+              }
+
+              # Inno Setup's uninstaller deletes itself asynchronously via a temp copy.
+              $deadline = (Get-Date).AddSeconds(20)
+              while ((Test-Path -LiteralPath (Join-Path $installDir 'playroom.exe')) -and (Get-Date) -lt $deadline) {
+                  Start-Sleep -Milliseconds 250
+              }
+              if (Test-Path -LiteralPath (Join-Path $installDir 'playroom.exe')) {
+                  throw "playroom.exe was still present after uninstall in $installDir"
+              }
+
+              if ((Get-Content -Raw -LiteralPath $sentinel).Trim() -ne 'preserve-me') {
+                  throw 'Uninstall removed %LOCALAPPDATA%\playroom user data'
+              }
+
+              Write-Output 'PASS silent install, in-place upgrade, uninstall, and user-data preservation'
+          } finally {
+              if (Test-Path -LiteralPath $sentinel) {
+                  Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue
+              }
+              if ($createdUserDataDir -and (Test-Path -LiteralPath $userDataDir)) {
+                  Remove-Item -LiteralPath $userDataDir -Recurse -Force -ErrorAction SilentlyContinue
+              }
+              if (Test-Path -LiteralPath $installDir) {
+                  Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction SilentlyContinue
+              }
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: playroom-windows-installer
+          path: |
+            dist/windows/${{ steps.version.outputs.installer_name }}
+            dist/windows/${{ steps.version.outputs.installer_name }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release Asset
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: [build-installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: playroom-windows-installer
+          path: release-assets
+
+      - name: Create or attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_NAME: ${{ needs.build-installer.outputs.installer_name }}
+          IS_PRERELEASE: ${{ needs.build-installer.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          ls -la release-assets
+          EXE_PATH="release-assets/${INSTALLER_NAME}"
+          SHA_PATH="release-assets/${INSTALLER_NAME}.sha256"
+
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists; uploading installer assets..."
+            gh release upload "${GITHUB_REF_NAME}" "${EXE_PATH}" "${SHA_PATH}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+          else
+            echo "Creating release ${GITHUB_REF_NAME} with Windows installer assets..."
+            ARGS=(
+              release create "${GITHUB_REF_NAME}" "${EXE_PATH}" "${SHA_PATH}"
+              --repo "${GITHUB_REPOSITORY}"
+              --verify-tag
+              --title "Playroom ${GITHUB_REF_NAME}"
+              --generate-notes
+            )
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi

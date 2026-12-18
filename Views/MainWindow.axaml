@@ -9,7 +9,7 @@
         mc:Ignorable="d" d:DesignWidth="960" d:DesignHeight="560"
         x:Class="playroom.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Icon="/Assets/avalonia-logo.ico"
+        Icon="/Assets/playroom.ico"
         Width="960"
         Height="560"
         MinWidth="520"

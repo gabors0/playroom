@@ -37,6 +37,7 @@ coverage.cobertura.xml
 # Publish and deployment output
 publish/
 artifacts/
+dist/
 
 # Logs and diagnostics
 *.log

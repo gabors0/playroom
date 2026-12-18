@@ -1,9 +1,11 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <Version>1.0.0</Version>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/playroom.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- The XAML compiler otherwise embeds the absolute path of the portable PDB. -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
@@ -21,7 +23,7 @@
     <Compile Remove="Tests/**/*.cs" />
     <InternalsVisibleTo Include="Playroom.Integration" />
     <Folder Include="Models\" />
-    <AvaloniaResource Include="Assets/avalonia-logo.ico" />
+    <AvaloniaResource Include="Assets/playroom.ico" />
     <AvaloniaResource Include="Assets/doki-themes.json" />
   </ItemGroup>
 

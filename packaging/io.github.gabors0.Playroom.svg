@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Playroom">
+  <defs>
+    <path id="edge-left" d="M 47.00 102.11 L 47.00 25.89 A 12.50 12.50 0 0 0 22.00 25.89 L 22.00 102.11 A 12.50 12.50 0 0 0 47.00 102.11 Z"/>
+    <path id="edge-top"  d="M 28.25 36.72 L 94.25 74.83 A 12.50 12.50 0 0 0 106.75 53.17 L 40.75 15.07 A 12.50 12.50 0 0 0 28.25 36.72 Z"/>
+    <path id="edge-bot"  d="M 94.25 53.17 L 28.25 91.28 A 12.50 12.50 0 0 0 40.75 112.93 L 106.75 74.83 A 12.50 12.50 0 0 0 94.25 53.17 Z"/>
+    <clipPath id="clip-left"><path d="M 47.00 102.11 L 47.00 25.89 A 12.50 12.50 0 0 0 22.00 25.89 L 22.00 102.11 A 12.50 12.50 0 0 0 47.00 102.11 Z"/></clipPath>
+    <clipPath id="clip-top"><path d="M 28.25 36.72 L 94.25 74.83 A 12.50 12.50 0 0 0 106.75 53.17 L 40.75 15.07 A 12.50 12.50 0 0 0 28.25 36.72 Z"/></clipPath>
+    <clipPath id="clip-bot"><path d="M 94.25 53.17 L 28.25 91.28 A 12.50 12.50 0 0 0 40.75 112.93 L 106.75 74.83 A 12.50 12.50 0 0 0 94.25 53.17 Z"/></clipPath>
+  </defs>
+
+  <!-- Three flat static edges -->
+  <use href="#edge-left" fill="#00b8ff"/>
+  <use href="#edge-top"  fill="#ff2e88"/>
+  <use href="#edge-bot"  fill="#ffcc00"/>
+
+  <!-- Static mixed color where adjacent edges overlap at each corner -->
+  <use href="#edge-left" fill="#6b4dff" clip-path="url(#clip-top)"/>
+  <use href="#edge-top"  fill="#ff6a1a" clip-path="url(#clip-bot)"/>
+  <use href="#edge-bot"  fill="#18c964" clip-path="url(#clip-left)"/>
+</svg>

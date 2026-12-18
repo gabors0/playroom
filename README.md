@@ -1,24 +1,24 @@
 # playroom
 
-A cross-platform desktop app for listening to music together in private rooms, in sync. Built with [Avalonia UI](https://avaloniaui.net/) on .NET 10, developed on Linux and Windows.
+A cross-platform desktop app for watching videos and listening to music together in private rooms, in sync. Built with [Avalonia UI](https://avaloniaui.net/) on .NET 10, developed on Linux and Windows.
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Phase 9 · Music, video and themes.** Listen or watch together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Online rooms use a [signaling server](Signaling/README.md) for introductions (defaulting to `https://playroom.gs0.workers.dev`, configurable or clearable in Settings).
+> **Phase 9 · Video, music and themes.** Watch videos or listen to music together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Online rooms use a [signaling server](Signaling/README.md) for introductions (defaulting to `https://playroom.gs0.workers.dev`, configurable or clearable in Settings).
 
 ## Features (current)
 
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
 - **Join a room** by invite or local code, LAN address (default port `48392`), or a `playroom://` invite link.
-- **Internet rooms** use temporary codes. WebRTC and local or LAN guests can listen, chat and share the same queue together.
+- **Internet rooms** use temporary codes. WebRTC and local or LAN guests can watch, listen, chat and share the same queue together.
 - **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with in-window maximize (`T`) and fullscreen (`F`) toggles, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
-- **Clear queue** asks for confirmation before removing all tracks. Choose **Cancel** or press `Esc` to keep playing.
-- **Queue & metadata** accepts dropped files, **Add files** (`Ctrl+O`), and public links. The app reads media tags and displays embedded album covers on the device that has the original.
-- **Playback** supports music and in-app video with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Each listener controls their own volume and mute.
+- **Clear queue** asks for confirmation before removing all items. Choose **Cancel** or press `Esc` to keep playing.
+- **Queue & metadata** accepts dropped video and audio files, **Add files** (`Ctrl+O`), and public links. The app reads media tags, displays embedded album covers on the device that has the original, and can show concise audio/video quality details in the status bar.
+- **Playback** supports local and imported video and audio in-app with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Everyone controls their own volume and mute.
 - **Room & Chat tabs** show connected members, live chat, and room controls (including an optional **Pause on buffer** toggle for video playback, controllable by Owners and Admins and visible to everyone). The owner can change roles or remove members. New and manual joins start as Guests.
 - **Automatic reconnect** restores the latest queue, playback position and previous role after a short interruption. Leave the room to stop retrying.
-- **Synchronized playback** schedules starts and seeks on the host's clock. Late listeners catch up after buffering. Large timing differences trigger a local correction. Any member can right-click a queue item and choose **Sync now** to cache it locally ahead of background prefetch or immediately realign the current item locally, or open **Sync details** (also available from the player bar and over maximized or fullscreen video) to see the overall status, two-minute charts and live sync, clock, transfer and bitrate diagnostics, and copy a privacy-safe report.
-- **Progressive playback** starts while the rest of the track downloads and continues preloading ahead of the playhead while paused. Both the inline and video overlay seek bars show the contiguous buffered range ahead of the playhead, and a buffering indicator appears over video when playback stalls or waits for another listener. A thin line under a remote track shows progress until it finishes caching. Hover over the status icon for details.
+- **Synchronized playback** schedules starts and seeks on the host's clock. Late joiners catch up after buffering. Large timing differences trigger a local correction. Any member can right-click a queue item and choose **Sync now** to cache it locally ahead of background prefetch or immediately realign the current item locally, or open **Sync details** (also available from the player bar and over maximized or fullscreen video) to see the overall status, two-minute charts and live sync, clock, transfer and bitrate diagnostics, and copy a privacy-safe report.
+- **Progressive playback** starts while the rest of the file downloads and continues preloading ahead of the playhead while paused. Both the inline and video overlay seek bars show the contiguous buffered range ahead of the playhead, and a buffering indicator appears over video when playback stalls or waits for another member. A thin line under a remote item shows progress until it finishes caching. Hover over the status icon for details.
 - **Local mode** plays files offline. Importing a public link still requires internet access.
 - **Appearance** in **Settings → Appearance** supports **System**, **Light**, **Dark**, and **Black (AMOLED)** themes, an inline row of single-color circles (**Default** plus 16 colors, with no popup picker), MIT-licensed **Doki Theme** palettes, and optional background images. Under **Default** (including Black AMOLED), choose **Default**, **System**, or a **Custom** hex accent color. Character artwork is not bundled; click **Download artwork** to fetch and cache a selected character's transparent PNG locally from `doki-theme/doki-theme-assets`, or use **Choose image…** to pick any local PNG, JPEG, or WebP file to display subtly in the main window background on any theme. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for theme and library attributions.
 - **Settings** save your appearance, display name, local mode and signaling server address on your device.
@@ -49,10 +49,10 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 ### Share a video or song
 
 1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Only share media you have permission to share.
-2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other listeners receive media through the room and need no extra tools.
+2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other members receive media through the room and need no extra tools.
 3. The owner or an Admin can double-click the item to play it for everyone. Use **Maximize in window** (`T`) to fill the app window while keeping it resizable, **Enter fullscreen** (`F`) for fullscreen, switch freely between them, and press `Esc` to restore the queue. The video overlay controls and cursor hide after 2.5 seconds of inactivity, even when paused. Move the pointer or press a key to bring them back.
 
-To search YouTube, type a song and artist in the same box. It shows up to ten results. **Songs** finds album versions on YouTube Music, which often sound better than old video uploads, and adds them as audio. **Videos** searches all of YouTube, including music videos and live versions. Check the title, artist and duration or use **Preview** to open a result on YouTube. Select **+ Audio** or, for videos, **+ Video** on the version you want. Only the search text goes into the search, without signing in. If song search is unavailable, use **Videos** or paste a YouTube Music link. Results stay on your device until you add one.
+To search YouTube, type a title, song or artist in the same box. It shows up to ten results. **Songs** finds album versions on YouTube Music, which often sound better than old video uploads, and adds them as audio. **Videos** searches all of YouTube, including music videos and live versions. Check the title, artist and duration or use **Preview** to open a result on YouTube. Select **+ Audio** or pick a resolution under **+ Video** on the version you want. Only the search text goes into the search, without signing in. If song search is unavailable, use **Videos** or paste a YouTube Music link. Results stay on your device until you add one.
 
 **Video quality** defaults to 1080p and offers 360p through 2160p. The app asks for the closest available resolution at or below your preference and can use the smallest available higher format if necessary. The queue shows the actual resolution when provided. FFmpeg combines separate video and audio without re-encoding. To change the current video, hover over its top left, choose a resolution and select **Apply**. The person who imported it needs queue editing permission. The old copy keeps playing while the replacement downloads. Everyone switches at the same queue position and playback time.
 
@@ -70,22 +70,22 @@ Playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists
 
 The host can **Copy invite link**. In the other app, paste the link under **Join a room** (or drop it on the window), check the destination, and join. The link uses the active internet code when available, otherwise the LAN address or same-computer code. It omits passwords and the signaling service. These `playroom://` links are handled inside the app.
 
-### Listen on two computers
+### Watch or listen on two computers
 
 1. Use the same Phase 9 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
 2. On the host, choose your private IPv4 address under **Create a room**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
 3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password under **Join a room**, then join. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
-4. Add an audio file with **Ctrl+O** and start playback. Right-click a track to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
+4. Add a video or audio file with **Ctrl+O** and start playback. Right-click an item to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
 
 The host listens on the selected address only. Supported LAN ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`. If joining fails, check the selected interface and port, whether the network allows devices to communicate, and the host's private-network firewall settings. No port forwarding is needed.
 
-### Listen on one computer
+### Watch or listen on one computer
 
 Open two copies of playroom. Leave **Host on** set to **This computer only** and create a room. In the second copy, enter the short code or `127.0.0.1:48392` under **Join a room** (plus the password if required) and join. Loopback messages are unencrypted. Use a room-specific password on a trusted computer.
 
 Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a connection drops, the client retries for up to 25 seconds using a one-use, in-memory return ticket. On LAN it also checks the same host certificate. Leaving as host closes the room. A new room at the same address needs a fresh join.
 
-### Listen over the internet
+### Watch or listen over the internet
 
 1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Older profiles with a blank address pick up the default. Clearing the address and selecting **Save** disables online invites across restarts.
 2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create invite code**. Share this temporary code privately.
@@ -94,23 +94,23 @@ Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a 
 
 Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.
 
-With a non-loopback signaling address, both peers use [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) on UDP port 3478 to discover possible direct routes. No TURN relay is included. Some NATs or networks that block UDP prevent direct connections. If setup times out, check that the host still has an active code and try a network that permits peer connections. A LAN address remains available for listeners on the same network.
+With a non-loopback signaling address, both peers use [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) on UDP port 3478 to discover possible direct routes. No TURN relay is included. Some NATs or networks that block UDP prevent direct connections. If setup times out, check that the host still has an active code and try a network that permits peer connections. A LAN address remains available for members on the same network.
 
 ### Playback timing
 
 The host schedules playback **350 ms ahead** so each player can prepare its source. Pause takes effect immediately. Seeking while paused keeps the room silent. A newer playback command or leaving the room cancels a pending start. Solo playback starts immediately.
 
-Clients estimate the host's monotonic clock when joining and refresh the estimate during playback. A listener joining mid-track or seeking into an uncached region requests the file header and an estimated target chunk. LibVLC handles exact byte ranges. If buffering runs past the scheduled start, playback begins at the updated host position.
+Clients estimate the host's monotonic clock when joining and refresh the estimate during playback. Someone joining mid-playback or seeking into an uncached region requests the file header and an estimated target chunk. LibVLC handles exact byte ranges. If buffering runs past the scheduled start, playback begins at the updated host position.
 
-Each player compares its reported position with the room timeline. Differences below 250 ms are ignored. Differences from 250 to 750 ms are corrected on the next playback command. Larger differences trigger a local seek, with a two-second cooldown to avoid repeated corrections. Any member can right-click a queued item and select **Sync now** to start caching an uncached remote item immediately and, on the current item, realign locally regardless of drift thresholds without affecting other listeners. Select **Sync details** from the queue menu, the info button at the right of the player bar or the one above maximized and fullscreen video (press `Esc` to close). Its banner is green when playback is healthy, orange when something needs attention and red when playback is stalled or requests time out. Charts cover the last two minutes, including the time before the panel was opened: download speed against what the file needs, buffered time ahead, upload speed, drift and round trip, with stalls shaded. Point at a chart to compare the same moment in all of them. The rows below let you watch live playback drift, host clock RTT/offset, download speed, pending fetches, latency, errors and needed bitrate, or click **Copy details** to copy plain text without file paths, room codes, passwords, IP addresses or member names. Hardware output latency and network conditions can still affect what listeners hear.
+Each player compares its reported position with the room timeline. Differences below 250 ms are ignored. Differences from 250 to 750 ms are corrected on the next playback command. Larger differences trigger a local seek, with a two-second cooldown to avoid repeated corrections. Any member can right-click a queued item and select **Sync now** to start caching an uncached remote item immediately and, on the current item, realign locally regardless of drift thresholds without affecting other members. Select **Sync details** from the queue menu, the info button at the right of the player bar or the one above maximized and fullscreen video (press `Esc` to close). Its banner is green when playback is healthy, orange when something needs attention and red when playback is stalled or requests time out. Charts cover the last two minutes, including the time before the panel was opened: download speed against what the file needs, buffered time ahead, upload speed, drift and round trip, with stalls shaded. Point at a chart to compare the same moment in all of them. The rows below let you watch live playback drift, host clock RTT/offset, download speed, pending fetches, latency, errors and needed bitrate, or click **Copy details** to copy plain text without file paths, room codes, passwords, IP addresses or member names. Hardware output latency and network conditions can still affect what people see and hear.
 
 ### Streaming and cache
 
-- The host relays uploads to other listeners. Keep the original file available while sharing it. If an uploader leaves, the host keeps completed uploads in the room and removes incomplete ones.
-- Each receiving instance caches up to **512 MiB** in a private temporary file under `%LOCALAPPDATA%\playroom\cache` on Windows or `$XDG_CACHE_HOME/playroom/cache` (default `~/.cache/playroom/cache`) on Linux. Leaving the room or clearing the queue releases the cache. Your music library stays unchanged.
-- Playback takes priority over background work. The app pipelines chunk prefetching while keeping outbound slots reserved for playback and relay reads, warms the start of the next track, caches the current track, and then finishes caching the next track in the background. Tracks larger than 256 MiB use a 64 MiB moving read-ahead window (including while paused) and protect active header and read-ahead chunks from eviction. Older chunks can be downloaded again after eviction.
-- When **Pause on buffer** is turned on in the Room tab, any listener whose video stalls reports it to the host, which pauses video for everyone, shows who is buffering, and automatically resumes once everyone has buffered ahead of the playhead (or reached the end of the file). Manual pause is never undone by auto-resume, and manual play/resume overrides waiting.
-- **Settings → Clear idle cache** drops cached items except the current track and complete uploads the host is keeping for a departed uploader. The cache file can shrink when its trailing blocks are free.
+- The host relays uploads to other members. Keep the original file available while sharing it. If an uploader leaves, the host keeps completed uploads in the room and removes incomplete ones.
+- Each receiving instance caches up to **512 MiB** in a private temporary file under `%LOCALAPPDATA%\playroom\cache` on Windows or `$XDG_CACHE_HOME/playroom/cache` (default `~/.cache/playroom/cache`) on Linux. Leaving the room or clearing the queue releases the cache. Your media library stays unchanged.
+- Playback takes priority over background work. The app pipelines chunk prefetching while keeping outbound slots reserved for playback and relay reads, warms the start of the next item, caches the current item, and then finishes caching the next item in the background. Files larger than 256 MiB use a 64 MiB moving read-ahead window (including while paused) and protect active header and read-ahead chunks from eviction. Older chunks can be downloaded again after eviction.
+- When **Pause on buffer** is turned on in the Room tab, anyone whose video stalls reports it to the host, which pauses video for everyone, shows who is buffering, and automatically resumes once everyone has buffered ahead of the playhead (or reached the end of the file). Manual pause is never undone by auto-resume, and manual play/resume overrides waiting.
+- **Settings → Clear idle cache** drops cached items except the current item and complete uploads the host is keeping for a departed uploader. The cache file can shrink when its trailing blocks are free.
 
 ### Run the integration test
 
@@ -212,7 +212,7 @@ project_plan.md              Full architecture and roadmap
 
 ## Architecture
 
-The host never re-encodes or streams live audio. Instead:
+The host never re-encodes or streams live video or audio. Instead:
 
 - The **host owns room state**: the queue, the members and their permissions. It sends timestamped sync commands such as "play item X at position Y, starting at host time T".
 - **Each client plays the original media locally** with LibVLCSharp.
@@ -227,8 +227,8 @@ The host never re-encodes or streams live audio. Instead:
 | ------ | -------------------------------------------- |
 | Owner  | Created the room; full control               |
 | Admin  | Controls playback and the queue              |
-| Member | Can add tracks                               |
-| Guest  | Listens only                                 |
+| Member | Can add media                                |
+| Guest  | Watches and listens only                     |
 
 ## Roadmap
 

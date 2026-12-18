@@ -1403,7 +1403,7 @@
                         <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
                         <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
                                    Text="Use the same trusted signaling server as your friends for online invites. Leave it blank to disable online invites." />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                             <TextBox Text="{Binding SignalingUrlDraft, Mode=TwoWay}" MaxLength="512"
                                      PlaceholderText="https://playroom.gs0.workers.dev">
                                 <TextBox.KeyBindings>
@@ -1411,6 +1411,8 @@
                                 </TextBox.KeyBindings>
                             </TextBox>
                             <Button Grid.Column="1" Content="Save" Command="{Binding SaveSignalingUrlCommand}" />
+                            <Button Grid.Column="2" Content="Reset" Command="{Binding ResetSignalingUrlCommand}"
+                                    ToolTip.Tip="Reset to default signaling server" />
                         </Grid>
                         <TextBlock FontSize="12" Text="{Binding ServiceFeedback}" TextWrapping="Wrap" />
                     </StackPanel>

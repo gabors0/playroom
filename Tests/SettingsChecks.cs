@@ -29,15 +29,28 @@ internal static class SettingsChecks
         File.WriteAllText(path, """{"SignalingUrl":""}""");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.HasSignalingService && vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl,
+            Check(vm.HasSignalingService && vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl &&
+                  !vm.ResetSignalingUrlCommand.CanExecute(null),
                 "legacy blank server picks up the default");
+            vm.SignalingUrlDraft = "https://draft.test";
+            Check(vm.ResetSignalingUrlCommand.CanExecute(null), "editing the signaling draft enables reset");
+            vm.ResetSignalingUrlCommand.Execute(null);
+            Check(vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl && !vm.ResetSignalingUrlCommand.CanExecute(null),
+                "reset restores the default signaling draft");
             vm.SignalingUrlDraft = "";
             vm.SaveSignalingUrlCommand.Execute(null);
-            Check(settings.Load() is { SignalingUrl: "", SignalingDisabled: true },
+            Check(settings.Load() is { SignalingUrl: "", SignalingDisabled: true } &&
+                  vm.ResetSignalingUrlCommand.CanExecute(null),
                 "explicitly disabling online invites survives restart");
             vm.SignalingUrlDraft = "https://example.test";
             vm.SaveSignalingUrlCommand.Execute(null);
-            Check(settings.Load().SignalingUrl == "https://example.test", "custom signaling server persists");
+            Check(settings.Load().SignalingUrl == "https://example.test" && vm.ResetSignalingUrlCommand.CanExecute(null),
+                "custom signaling server persists");
+            vm.ResetSignalingUrlCommand.Execute(null);
+            Check(vm.HasSignalingService && vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl &&
+                  !vm.ResetSignalingUrlCommand.CanExecute(null) &&
+                  settings.Load() is { SignalingUrl: AppSettings.DefaultSignalingUrl, SignalingDisabled: false },
+                "resetting a custom signaling server restores and persists the default");
         }
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings(), "truncated preferences recover without crashing");

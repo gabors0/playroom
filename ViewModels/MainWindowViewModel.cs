@@ -513,6 +513,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
         SaveSignalingUrlCommand = new RelayCommand(SaveSignalingUrl);
+        _resetSignalingUrlCommand = new RelayCommand(ResetSignalingUrl, () => CanResetSignalingUrl);
         StartSignalingCommand = new AsyncRelayCommand(StartSignalingAsync);
         StopSignalingCommand = new RelayCommand(StopSignaling);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);

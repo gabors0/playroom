@@ -726,6 +726,11 @@ internal static class ExperienceChecks
             add { }
             remove { }
         }
+        public event Action<MediaQualityInfo?>? MediaQualityChanged
+        {
+            add { }
+            remove { }
+        }
 
         public bool Play(MediaSource source, TimeSpan? startPosition = null)
         {

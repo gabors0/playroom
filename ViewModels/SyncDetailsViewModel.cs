@@ -145,7 +145,7 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _showUpload, value);
     }
 
-    private string _uploadText = "—";
+    private string _uploadText = "-";
     public string UploadText
     {
         get => _uploadText;
@@ -195,7 +195,7 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _canSyncNow, value);
     }
 
-    private string _connectionText = "—";
+    private string _connectionText = "-";
     public string ConnectionText
     {
         get => _connectionText;
@@ -216,21 +216,21 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _playbackStateText, value);
     }
 
-    private string _expectedPositionText = "—";
+    private string _expectedPositionText = "-";
     public string ExpectedPositionText
     {
         get => _expectedPositionText;
         private set => SetProperty(ref _expectedPositionText, value);
     }
 
-    private string _localPositionText = "—";
+    private string _localPositionText = "-";
     public string LocalPositionText
     {
         get => _localPositionText;
         private set => SetProperty(ref _localPositionText, value);
     }
 
-    private string _driftText = "—";
+    private string _driftText = "-";
     public string DriftText
     {
         get => _driftText;
@@ -273,14 +273,14 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
 
     public bool HasLastStall => _lastStallText.Length > 0;
 
-    private string _roundTripText = "—";
+    private string _roundTripText = "-";
     public string RoundTripText
     {
         get => _roundTripText;
         private set => SetProperty(ref _roundTripText, value);
     }
 
-    private string _clockOffsetText = "—";
+    private string _clockOffsetText = "-";
     public string ClockOffsetText
     {
         get => _clockOffsetText;
@@ -294,28 +294,28 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _showTransferSection, value);
     }
 
-    private string _transferSourceText = "—";
+    private string _transferSourceText = "-";
     public string TransferSourceText
     {
         get => _transferSourceText;
         private set => SetProperty(ref _transferSourceText, value);
     }
 
-    private string _cachedText = "—";
+    private string _cachedText = "-";
     public string CachedText
     {
         get => _cachedText;
         private set => SetProperty(ref _cachedText, value);
     }
 
-    private string _bufferedAheadText = "—";
+    private string _bufferedAheadText = "-";
     public string BufferedAheadText
     {
         get => _bufferedAheadText;
         private set => SetProperty(ref _bufferedAheadText, value);
     }
 
-    private string _downloadSpeedText = "—";
+    private string _downloadSpeedText = "-";
     public string DownloadSpeedText
     {
         get => _downloadSpeedText;
@@ -329,7 +329,7 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _pendingFetchesText, value);
     }
 
-    private string _fetchLatencyText = "—";
+    private string _fetchLatencyText = "-";
     public string FetchLatencyText
     {
         get => _fetchLatencyText;
@@ -350,14 +350,14 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _showMediaSection, value);
     }
 
-    private string _fileSizeText = "—";
+    private string _fileSizeText = "-";
     public string FileSizeText
     {
         get => _fileSizeText;
         private set => SetProperty(ref _fileSizeText, value);
     }
 
-    private string _bitrateNeededText = "—";
+    private string _bitrateNeededText = "-";
     public string BitrateNeededText
     {
         get => _bitrateNeededText;
@@ -580,9 +580,9 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
             PlaybackStateText = snapshot.HasItem && !snapshot.IsCurrentItem
                 ? "Not currently playing"
                 : "Stopped";
-            ExpectedPositionText = "—";
-            LocalPositionText = "—";
-            DriftText = "—";
+            ExpectedPositionText = "-";
+            LocalPositionText = "-";
+            DriftText = "-";
             CorrectionsText = "0";
             LastCorrectionText = "None";
             StallsText = "0";

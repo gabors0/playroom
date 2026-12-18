@@ -438,7 +438,7 @@ internal static class SyncDiagnostics
             (HasPlentyBuffered(snapshot.Transfer, snapshot.Duration) ||
              (stalls.LastStall is { } activeStall && HasPlentyBufferedAtStall(activeStall, snapshot.Duration))))
         {
-            return new("Playback stalled with plenty buffered ahead. Download is not the cause — check video decoding or the player.", SyncStatusLevel.Problem);
+            return new("Playback stalled with plenty buffered ahead. Download is not the cause - check video decoding or the player.", SyncStatusLevel.Problem);
         }
 
         // 3. Only blame download speed when the read-ahead window is not full, requests are pending, and the buffer is low or shrinking
@@ -495,7 +495,7 @@ internal static class SyncDiagnostics
             snapshot.SampledAtTickMs - lastStall.AtTickMs <= RecentStallHintWindowMs &&
             HasPlentyBufferedAtStall(lastStall, snapshot.Duration))
         {
-            return new("Last stall happened with plenty buffered ahead. Download was not the cause — check video decoding or the player.", SyncStatusLevel.Warning);
+            return new("Last stall happened with plenty buffered ahead. Download was not the cause - check video decoding or the player.", SyncStatusLevel.Warning);
         }
 
         // 6. Healthy / informational transfer states
@@ -617,7 +617,7 @@ internal static class SyncDiagnostics
     {
         if (positionMs is not { } ms)
         {
-            return "—";
+            return "-";
         }
 
         var clamped = Math.Max(0, ms);
@@ -656,7 +656,7 @@ internal static class SyncDiagnostics
 
         if (driftMs is not { } ms)
         {
-            return "—";
+            return "-";
         }
 
         return ms switch
@@ -745,7 +745,7 @@ internal static class SyncDiagnostics
     {
         if (transfer.Source == TransferSourceKind.Local || transfer.RecentLatencyMs is not { } avg)
         {
-            return "—";
+            return "-";
         }
 
         return transfer.LastLatencyMs is { } last && last != avg
@@ -777,7 +777,7 @@ internal static class SyncDiagnostics
     {
         if (transfer.Source == TransferSourceKind.Local)
         {
-            return "—";
+            return "-";
         }
 
         var baseSpeed = FormatSpeed(transfer.RecentBytesPerSecond);
@@ -836,7 +836,7 @@ internal static class SyncDiagnostics
         var bufText = string.Create(CultureInfo.InvariantCulture, $"buf {FormatSpanCompact(info.BufferedAheadSeconds)}");
         var speedText = info.IsLocal ? "local" : FormatRateBytesPerSec(info.RecentBytesPerSecond);
         var latText = info.IsLocal || info.FetchLatencyMs is not { } lat
-            ? "lat —"
+            ? "lat -"
             : string.Create(CultureInfo.InvariantCulture, $"lat {lat} ms");
         var errText = (info.RecentFailures, info.RecentTimeouts) switch
         {

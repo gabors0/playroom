@@ -42,8 +42,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public string WindowTitle => Player.CurrentTrack is null
         ? "playroom"
         : Player.IsPlaying
-            ? $"{Player.CurrentTrack.DisplayTitle} — playroom"
-            : $"{Player.CurrentTrack.DisplayTitle} (Paused) — playroom";
+            ? $"{Player.CurrentTrack.DisplayTitle} - playroom"
+            : $"{Player.CurrentTrack.DisplayTitle} (Paused) - playroom";
 
     // stores and applies the selected theme
     private ThemePreference _themePreference;
@@ -116,6 +116,25 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             SetLocalMode(value);
         }
     }
+
+    // shows technical media quality readout next to the title in the status bar
+    private bool _showMediaQuality;
+
+    public bool ShowMediaQuality
+    {
+        get => _showMediaQuality;
+        set
+        {
+            if (SetProperty(ref _showMediaQuality, value))
+            {
+                SaveSettings(_settings with { ShowMediaQuality = value });
+                OnPropertyChanged(nameof(ShowStatusMediaQuality));
+            }
+        }
+    }
+
+    public bool ShowStatusMediaQuality =>
+        ShowMediaQuality && Player.HasCurrentTrack && !string.IsNullOrEmpty(Player.MediaQualityText);
 
     // the room this app is in, or null on the join screen
     private RoomViewModel? _currentRoom;
@@ -417,6 +436,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _customAccent = ThemeAccentResolver.NormalizeHex(_settings.CustomAccent);
         _customAccentDraft = _customAccent;
         _isLocalMode = _settings.LocalMode;
+        _showMediaQuality = _settings.ShowMediaQuality;
         InitializeStudio(mediaPlayer);
         InitializeDoki();
         ApplyTheme(_themePreference);
@@ -453,6 +473,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
+            }
+            if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.MediaQualityText))
+            {
+                OnPropertyChanged(nameof(ShowStatusMediaQuality));
             }
         };
 

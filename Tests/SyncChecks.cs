@@ -631,6 +631,7 @@ internal static class SyncChecks
         public event Action? MediaEnded { add { } remove { } }
         public event Action<string>? PlaybackError { add { } remove { } }
         public event Action<int, bool>? ExternalAudioChanged { add { } remove { } }
+        public event Action<MediaQualityInfo?>? MediaQualityChanged { add { } remove { } }
 
         public void EmitPosition(TimeSpan pos)
         {
@@ -741,7 +742,7 @@ internal static class SyncChecks
               chart.Data is { Minimum: < -249, Maximum: > 249, StartTickMs: 80_000, EndTickMs: 200_000 },
             "drift chart shows the latest value on a range centered on zero");
         chart.HoverTick = 150_000;
-        Check(chart.ValueText == "\u2014" && chart.CaptionText == "50 s ago" && shared == 150_000,
+        Check(chart.ValueText == "-" && chart.CaptionText == "50 s ago" && shared == 150_000,
             "hovering a gap shows its age instead of a made-up value");
         chart.HoverTick = null;
         Check(chart.ValueText == "-200" && shared is null, "leaving the chart restores the latest value");

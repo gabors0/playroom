@@ -60,6 +60,12 @@ public sealed class NullMediaPlayer : IMediaPlayer
         remove { }
     }
 
+    public event Action<MediaQualityInfo?>? MediaQualityChanged
+    {
+        add { }
+        remove { }
+    }
+
     public bool Play(MediaSource source, TimeSpan? startPosition = null) => false;
 
     public void Pause()

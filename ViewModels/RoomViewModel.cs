@@ -106,9 +106,9 @@ public sealed class RoomViewModel : ViewModelBase
 
     public bool HasLanAddress => LanAddress.Length > 0;
 
-    public string JoinCodeText => HasJoinCode ? JoinCode : "—";
+    public string JoinCodeText => HasJoinCode ? JoinCode : "-";
 
-    public string LanAddressText => HasLanAddress ? LanAddress : "—";
+    public string LanAddressText => HasLanAddress ? LanAddress : "-";
 
     public string PasswordText => HasPassword ? "Required" : "None";
 

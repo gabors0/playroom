@@ -70,6 +70,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private long _totalStalledMs;
     private long _activeStallStartTickMs;
     private StallEventInfo? _lastStall;
+    private MediaQualityInfo? _fileQuality;
+    private MediaQualityInfo? _engineQuality;
+    private int _qualityVersion;
+    private string _mediaQualityText = string.Empty;
 
     internal RoomSession? Session
     {
@@ -104,6 +108,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.MediaEnded += OnMediaEnded;
         _mediaPlayer.PlaybackError += OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged += OnMediaExternalAudioChanged;
+        _mediaPlayer.MediaQualityChanged += OnMediaQualityChanged;
 
         _bufferingTimer.Tick += (_, _) => EvaluateBuffering();
 
@@ -182,6 +187,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             ResetBufferingState();
             ResetStallHistory();
             RefreshBufferedPosition(force: true);
+            RefreshTrackQuality(value);
         }
     }
 
@@ -334,6 +340,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             : _pendingStart is not null
                 ? $"Preparing · {CurrentTrack?.DisplayTitle}"
                 : CurrentTrack?.DisplayTitle ?? string.Empty;
+
+    public string MediaQualityText
+    {
+        get => _mediaQualityText;
+        private set => SetProperty(ref _mediaQualityText, value);
+    }
 
     // local volume, 0 to 100; not synced to the room
     private double _volume = DefaultVolume;
@@ -887,6 +899,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.MediaEnded -= OnMediaEnded;
         _mediaPlayer.PlaybackError -= OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged -= OnMediaExternalAudioChanged;
+        _mediaPlayer.MediaQualityChanged -= OnMediaQualityChanged;
 
         _mediaPlayer.Dispose();
     }
@@ -1483,6 +1496,63 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 ApplyVolumeToEngine();
             }
         });
+    }
+
+    private void RefreshTrackQuality(QueueTrackViewModel? track)
+    {
+        var version = Interlocked.Increment(ref _qualityVersion);
+        _fileQuality = null;
+        _engineQuality = null;
+        UpdateMediaQualityText();
+
+        if (track is null || !track.Source.IsLocalFile)
+        {
+            return;
+        }
+
+        var path = track.Source.Location;
+        _ = Task.Run(() =>
+        {
+            var info = AudioMetadataReader.ReadQuality(path);
+            if (info is null || _disposed || version != Volatile.Read(ref _qualityVersion))
+            {
+                return;
+            }
+
+            _dispatchToUi(() =>
+            {
+                if (_disposed || version != Volatile.Read(ref _qualityVersion))
+                {
+                    return;
+                }
+
+                _fileQuality = info;
+                UpdateMediaQualityText();
+            });
+        });
+    }
+
+    private void OnMediaQualityChanged(MediaQualityInfo? quality)
+    {
+        var version = _loadVersion;
+        _dispatchToUi(() =>
+        {
+            if (_disposed || version != _loadVersion || CurrentTrack is null)
+            {
+                return;
+            }
+
+            _engineQuality = quality;
+            UpdateMediaQualityText();
+        });
+    }
+
+    private void UpdateMediaQualityText()
+    {
+        var combined = _engineQuality is not null
+            ? _engineQuality.Merge(_fileQuality)
+            : _fileQuality;
+        MediaQualityText = combined?.FormatSummary() ?? string.Empty;
     }
 
     private void OnMediaPlaybackError(string message)

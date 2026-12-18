@@ -34,6 +34,9 @@ public interface IMediaPlayer : IDisposable
     // raised when the OS audio mixer (PipeWire/PulseAudio/WASAPI) changes stream volume or mute externally
     event Action<int, bool>? ExternalAudioChanged;
 
+    // raised when the media engine parses or updates stream codec/quality metadata
+    event Action<MediaQualityInfo?>? MediaQualityChanged;
+
     bool Play(MediaSource source, TimeSpan? startPosition = null);
 
     void Pause();

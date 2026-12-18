@@ -351,7 +351,7 @@
                                     BorderBrush="{DynamicResource SemiColorBorder}"
                                     BorderThickness="0 0 0 1"
                                     Padding="8 5">
-                                <Grid ColumnDefinitions="22,*,Auto,Auto">
+                                <Grid ColumnDefinitions="22,2*,1.2*,1*,Auto,Auto">
                                     <TextBlock Grid.Column="0"
                                                Text="#"
                                                FontSize="11"
@@ -361,15 +361,28 @@
                                                Text="Title"
                                                FontSize="11"
                                                Classes="muted"
+                                               TextTrimming="CharacterEllipsis"
                                                Margin="8 0 0 0" />
                                     <TextBlock Grid.Column="2"
+                                               Text="Artist"
+                                               FontSize="11"
+                                               Classes="muted"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="8 0 0 0" />
+                                    <TextBlock Grid.Column="3"
+                                               Text="Album"
+                                               FontSize="11"
+                                               Classes="muted"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="8 0 0 0" />
+                                    <TextBlock Grid.Column="4"
                                                Text="Added by"
                                                FontSize="11"
                                                Classes="muted"
-                                               Width="96"
+                                               Width="84"
                                                Margin="8 0 0 0"
                                                IsVisible="{Binding !IsLocalMode}" />
-                                    <TextBlock Grid.Column="3"
+                                    <TextBlock Grid.Column="5"
                                                Text="Time"
                                                FontSize="11"
                                                Classes="muted"
@@ -398,7 +411,7 @@
 
                                 <ListBox.ItemTemplate>
                                     <DataTemplate x:DataType="vm:QueueTrackViewModel">
-                                        <Grid ColumnDefinitions="22,*,Auto,Auto"
+                                        <Grid ColumnDefinitions="22,2*,1.2*,1*,Auto,Auto"
                                               Height="24"
                                               VerticalAlignment="Center"
                                               Background="Transparent">
@@ -433,13 +446,13 @@
                                                        FontSize="12"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
-                                            <ProgressBar Grid.Column="1" Height="2" Margin="8 0"
+                                            <ProgressBar Grid.Column="1" Grid.ColumnSpan="3" Height="2" Margin="8 0 0 0"
                                                          VerticalAlignment="Bottom"
                                                          IsVisible="{Binding ShowCacheProgress}"
                                                          Maximum="100" Value="{Binding CachedPercent, Mode=OneWay}"
                                                          ToolTip.Tip="{Binding StatusTooltip}" />
                                             <TextBlock Grid.Column="1"
-                                                       Text="{Binding DisplayTitle}"
+                                                       Text="{Binding Title}"
                                                        Classes.playing="{Binding IsCurrent}"
                                                        Classes.downloading="{Binding IsDownloading}"
                                                        ToolTip.Tip="{Binding DetailsTooltip}"
@@ -449,6 +462,26 @@
                                                        Margin="8 0 0 0"
                                                        VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="2"
+                                                       Text="{Binding ArtistText}"
+                                                       Classes="muted"
+                                                       Classes.downloading="{Binding IsDownloading}"
+                                                       ToolTip.Tip="{Binding ArtistTooltip}"
+                                                       FontSize="12"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="8 0 0 0"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3"
+                                                       Text="{Binding AlbumText}"
+                                                       Classes="muted"
+                                                       Classes.downloading="{Binding IsDownloading}"
+                                                       ToolTip.Tip="{Binding AlbumTooltip}"
+                                                       FontSize="12"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="8 0 0 0"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="4"
                                                        Text="{Binding AddedBy}"
                                                        Classes="muted"
                                                        Classes.downloading="{Binding IsDownloading}"
@@ -456,11 +489,11 @@
                                                        FontSize="12"
                                                        TextWrapping="NoWrap"
                                                        TextTrimming="CharacterEllipsis"
-                                                       Width="96"
+                                                       Width="84"
                                                        Margin="8 0 0 0"
                                                        IsVisible="{Binding !$parent[ListBox].((vm:MainWindowViewModel)DataContext).IsLocalMode, FallbackValue=True}"
                                                        VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="3"
+                                            <TextBlock Grid.Column="5"
                                                        Text="{Binding DurationText}"
                                                        Classes="muted"
                                                        Classes.downloading="{Binding IsDownloading}"
@@ -991,6 +1024,32 @@
                                               VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1"
                                            Text="Hide room and chat UI to use as a local player"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Grid>
+
+                        <!-- general -> media quality -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Media quality"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <Grid Grid.Column="1"
+                                  ColumnDefinitions="Auto,*"
+                                  ColumnSpacing="10"
+                                  VerticalAlignment="Center">
+                                <ToggleSwitch Grid.Column="0"
+                                              IsChecked="{Binding ShowMediaQuality, Mode=TwoWay}"
+                                              OnContent=""
+                                              OffContent=""
+                                              VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="Show codec, bitrate, or resolution next to the title in the status bar"
                                            Classes="muted"
                                            FontSize="12"
                                            TextWrapping="Wrap"
@@ -1887,7 +1946,7 @@
                     </Grid>
 
                     <Panel Grid.Column="1"
-                           MaxWidth="360"
+                           MaxWidth="560"
                            VerticalAlignment="Center">
                         <TextBlock Text="{Binding Player.EngineWarning}"
                                    IsVisible="{Binding !Player.IsEngineAvailable}"
@@ -1897,13 +1956,36 @@
                                    ToolTip.Tip="{Binding Player.EngineWarning}"
                                    VerticalAlignment="Center" />
                         <Panel IsVisible="{Binding Player.IsEngineAvailable}">
-                            <TextBlock Text="{Binding Player.NowPlayingText}"
-                                       FontSize="12"
-                                       Classes="muted"
-                                       TextTrimming="CharacterEllipsis"
-                                       ToolTip.Tip="{Binding Player.NowPlayingText}"
-                                       IsVisible="{Binding !HasStatusError}"
-                                       VerticalAlignment="Center" />
+                            <Grid ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="8"
+                                  IsVisible="{Binding !HasStatusError}"
+                                  VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding Player.NowPlayingText}"
+                                           FontSize="12"
+                                           Classes="muted"
+                                           MaxWidth="360"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Player.NowPlayingText}"
+                                           VerticalAlignment="Center" />
+                                <Border Grid.Column="1"
+                                        IsVisible="{Binding ShowStatusMediaQuality}"
+                                        Background="{DynamicResource SemiColorFill0}"
+                                        BorderBrush="{DynamicResource SemiColorBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="6 1"
+                                        MaxWidth="240"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Player.MediaQualityText}"
+                                               FontSize="11"
+                                               Classes="muted"
+                                               FontFeatures="tnum"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding Player.MediaQualityText}"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
                             <StackPanel Orientation="Horizontal"
                                         Spacing="4"
                                         IsVisible="{Binding HasStatusError}"

@@ -800,6 +800,7 @@ internal static class BufferingChecks
         public event Action? MediaEnded { add { } remove { } }
         public event Action<string>? PlaybackError { add { } remove { } }
         public event Action<int, bool>? ExternalAudioChanged { add { } remove { } }
+        public event Action<MediaQualityInfo?>? MediaQualityChanged { add { } remove { } }
 
         public void EmitPosition(TimeSpan pos)
         {

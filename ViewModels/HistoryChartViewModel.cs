@@ -49,7 +49,7 @@ public sealed class HistoryChartViewModel : ViewModelBase
         private set => SetProperty(ref _data, value);
     }
 
-    private string _valueText = "—";
+    private string _valueText = "-";
     public string ValueText
     {
         get => _valueText;
@@ -100,7 +100,7 @@ public sealed class HistoryChartViewModel : ViewModelBase
     {
         if (Data is not { } data)
         {
-            ValueText = "—";
+            ValueText = "-";
             CaptionText = string.Empty;
             return;
         }
@@ -117,5 +117,5 @@ public sealed class HistoryChartViewModel : ViewModelBase
         CaptionText = values.Length == 0 ? "No data yet" : _describe(values, data.Reference);
     }
 
-    private string Format(double? value) => value is { } number ? _format(number) : "—";
+    private string Format(double? value) => value is { } number ? _format(number) : "-";
 }

@@ -196,9 +196,10 @@ internal sealed class RoomMedia : IDisposable
     }
 
     // moves the prefetch anchor for a track without issuing a demand read
-    internal void SetPositionHint(Guid fileId, TimeSpan position, TimeSpan duration)
+    internal void SetPositionHint(Guid fileId, TimeSpan position, TimeSpan duration, bool onlyIfUnanchored = false)
     {
-        if (_files.TryGetValue(fileId, out var entry) && entry.Local is null)
+        if (_files.TryGetValue(fileId, out var entry) && entry.Local is null &&
+            (!onlyIfUnanchored || entry.PlayerAnchor < 0))
         {
             entry.ResetPlayerAnchor(ChunkForPosition(entry.File, (long)Math.Max(0, position.TotalMilliseconds), duration));
         }

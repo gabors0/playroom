@@ -20,7 +20,7 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
-    public const int Protocol = 9;
+    public const int Protocol = 10;
     private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _joining = new();
     private readonly HostedRoom? _host;
@@ -144,7 +144,7 @@ internal sealed class RoomSession : IDisposable
             var clock = new RoomClock();
             if (initial.Welcome is not { Protocol: Protocol, ReconnectToken: not null, Stamp: { } stamp } welcome ||
                 !clock.Observe(sent, stamp, received) ||
-                initial.Playback is null || initial.Queue is null)
+                initial.Playback is null || initial.Queue is null || initial.Buffering is null)
             {
                 throw new InvalidDataException("Incomplete room information.");
             }
@@ -255,6 +255,11 @@ internal sealed class RoomSession : IDisposable
         var update = _host!.Apply(sender, command, Media.Retain);
         if (update.Error is null)
         {
+            if (IsEmptyUpdate(update))
+            {
+                return;
+            }
+
             if (command.Action == RoomAction.Kick && _members.Remove(command.Target, out var removed))
             {
                 _ = removed.CloseAsync("The owner removed you from the room.");
@@ -458,11 +463,19 @@ internal sealed class RoomSession : IDisposable
                 queue.Select(t => t.Id).Distinct().Count() != queue.Length) ||
             update.Playback is { } playback && (playback.PositionMs < 0 ||
                 playback.PositionMs > (long)TimeSpan.MaxValue.TotalMilliseconds / 2 ||
-                playback.AtMs < 0 || playback.AtMs > hostMs + 10_000))
+                playback.AtMs < 0 || playback.AtMs > hostMs + 10_000) ||
+            update.Buffering is { } buffering && (buffering.WaitingMembers is null ||
+                buffering.WaitingMembers.Length > 17 ||
+                buffering.WaitingMembers.Distinct().Count() != buffering.WaitingMembers.Length))
         {
             throw new InvalidDataException("Invalid room data.");
         }
     }
+
+    private static bool IsEmptyUpdate(RoomUpdate update) =>
+        update.Welcome is null && update.Members is null && update.Queue is null &&
+        update.Playback is null && update.Message is null && update.Error is null &&
+        update.RejectedFiles is null && update.Buffering is null;
 
     private static async Task SendAsync(MediaPeer peer, RoomPacket message)
     {

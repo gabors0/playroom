@@ -52,6 +52,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
     private readonly DispatcherTimer _bufferingTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private bool _isBuffering;
+    private string _roomWaitingText = string.Empty;
     private double _bufferedPosition;
     private long _lastBufferUpdateMs;
     private long _lastBufferingClearedMs;
@@ -313,11 +314,26 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         $"{QueueTrackViewModel.FormatTime(TimeSpan.FromSeconds(Math.Floor(Position)))} / " +
         $"{(CurrentTrack is null ? "0:00" : CurrentTrack.DurationText)}";
 
-    public string NowPlayingText => IsBuffering && CurrentTrack is not null
-        ? $"Buffering · {CurrentTrack.DisplayTitle}"
-        : _pendingStart is not null
-            ? $"Preparing · {CurrentTrack?.DisplayTitle}"
-            : CurrentTrack?.DisplayTitle ?? string.Empty;
+    // room-wide auto-pause banner set by the host when waiting for buffering members
+    internal string RoomWaitingText
+    {
+        get => _roomWaitingText;
+        set
+        {
+            if (SetProperty(ref _roomWaitingText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(NowPlayingText));
+            }
+        }
+    }
+
+    public string NowPlayingText => !string.IsNullOrEmpty(_roomWaitingText) && CurrentTrack is not null
+        ? $"{_roomWaitingText} · {CurrentTrack.DisplayTitle}"
+        : IsBuffering && CurrentTrack is not null
+            ? $"Buffering · {CurrentTrack.DisplayTitle}"
+            : _pendingStart is not null
+                ? $"Preparing · {CurrentTrack?.DisplayTitle}"
+                : CurrentTrack?.DisplayTitle ?? string.Empty;
 
     // local volume, 0 to 100; not synced to the room
     private double _volume = DefaultVolume;
@@ -955,6 +971,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     {
         if (!IsPlaying)
         {
+            // convert an auto-pause into a manual pause so auto-resume will not undo it
+            if (Session is not null && !string.IsNullOrEmpty(_roomWaitingText))
+            {
+                Session.Request(new(RoomAction.Pause));
+            }
+
             return;
         }
 

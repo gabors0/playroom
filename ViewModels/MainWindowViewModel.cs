@@ -118,8 +118,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public bool ShowVideoBufferingOverlay => Player.IsBuffering;
-    public string VideoBufferingOverlayText => "Buffering…";
+    public bool ShowVideoBufferingOverlay => Player.IsBuffering || IsWaitingForBuffer;
+    public string VideoBufferingOverlayText => IsWaitingForBuffer ? WaitingForBufferText : "Buffering…";
     public bool ShowVideoPausedText => !Player.IsPlaying && !ShowVideoBufferingOverlay;
 
     // controls the room join screen
@@ -399,6 +399,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(ShowVideoBufferingOverlay));
                 OnPropertyChanged(nameof(VideoBufferingOverlayText));
                 OnPropertyChanged(nameof(ShowVideoPausedText));
+                OnLocalBufferingChanged();
             }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
@@ -470,6 +471,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _statusErrorTimer.Tick += (_, _) => ClearStatusError();
         _copyFeedbackTimer.Tick += (_, _) => ClearCopyFeedback();
         _userNameSavedTimer.Tick += (_, _) => ClearUserNameSaved();
+        _bufferRecoveryTimer.Tick += (_, _) => CheckLocalBufferRecovery();
+        _bufferReportRetryTimer.Tick += (_, _) => OnBufferReportRetryTick();
 
         if (_isLocalMode)
         {
@@ -566,6 +569,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
         _cacheFeedbackTimer.Stop();
+        _bufferRecoveryTimer.Stop();
+        _bufferReportRetryTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
         DisposeMatchItems();

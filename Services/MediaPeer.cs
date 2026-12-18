@@ -10,8 +10,8 @@ namespace playroom.Services;
 /// <summary>Routes chunk traffic without blocking the room's command reader.</summary>
 internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDisposable
 {
-    // keep total outbound below a v0.2 host's 8-request disconnect limit (since v0.2 frees slots after sending replies)
-    internal const int MaxOutbound = 6;
+    // reserve half of the 8 outbound slots for playback demand and relay reads while staying well under MaxInbound
+    internal const int MaxOutbound = 8;
     internal const int MaxBackgroundOutbound = 4;
     internal const int MaxInbound = 16;
 
@@ -62,7 +62,7 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
         TransferStats? stats = null, bool background = false)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, cancellation);
-        // cap background prefetch and Sync now so at least 2 outbound slots stay free for playback and relay reads
+        // cap background prefetch and Sync now so outbound slots stay free for playback and relay reads
         if (background)
         {
             await _backgroundOutbound.WaitAsync(linked.Token).ConfigureAwait(false);

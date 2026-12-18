@@ -152,7 +152,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 }
                 OnPropertyChanged(nameof(IsUserInRoom));
                 OnPropertyChanged(nameof(LocalModeMessage));
-                OnPropertyChanged(nameof(InviteLink));
                 OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
@@ -908,8 +907,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void ClearRoomForms()
     {
-        JoinInput = "";
-        InternetJoin = false;
         LinkDraft = "";
         JoinCodeDraft = string.Empty;
         InternetJoinDraft = string.Empty;

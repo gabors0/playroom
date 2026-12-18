@@ -242,7 +242,6 @@ public partial class MainWindowViewModel
     {
         OnPropertyChanged(nameof(IsSignaling));
         OnPropertyChanged(nameof(InternetCode));
-        OnPropertyChanged(nameof(InviteLink));
         OnPropertyChanged(nameof(HasInternetCode));
     }
 }

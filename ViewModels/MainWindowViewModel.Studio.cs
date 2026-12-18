@@ -33,9 +33,6 @@ public partial class MainWindowViewModel
     private string _cacheFeedback = "";
     private string _linkDraft = "";
     private string _linkStatus = "";
-    private string _joinInput = "";
-    private bool _joinForm;
-    private bool _internetJoin;
     private VideoViewMode _videoViewMode = VideoViewMode.Inline;
     private Bitmap? _cover;
     private byte[]? _coverBytes;
@@ -130,8 +127,6 @@ public partial class MainWindowViewModel
     public ICommand ClearCacheCommand { get; private set; } = null!;
     public ICommand OpenCacheFolderCommand { get; private set; } = null!;
     public ICommand OpenDownloadsFolderCommand { get; private set; } = null!;
-    public ICommand SwitchFormCommand { get; private set; } = null!;
-    public ICommand JoinInputCommand { get; private set; } = null!;
     public ICommand CancelJoinCommand { get; private set; } = null!;
     public ICommand TheaterCommand { get; private set; } = null!;
     public ICommand MaximizeVideoCommand { get; private set; } = null!;
@@ -157,8 +152,6 @@ public partial class MainWindowViewModel
         // solo track removal discards temporary downloads right after mutating Queue
         Queue.CollectionChanged += (_, _) =>
             Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(CacheDetails)), DispatcherPriority.Background);
-        SwitchFormCommand = new RelayCommand(() => JoinForm = !JoinForm);
-        JoinInputCommand = new AsyncRelayCommand(JoinInputAsync);
         CancelJoinCommand = new RelayCommand(() => _joining?.Cancel());
         TheaterCommand = new RelayCommand(() => VideoViewMode = IsVideoFullscreen ? VideoViewMode.Inline : VideoViewMode.Fullscreen);
         MaximizeVideoCommand = new RelayCommand(() => VideoViewMode = IsVideoWindowMaximized ? VideoViewMode.Inline : VideoViewMode.Window);
@@ -316,84 +309,6 @@ public partial class MainWindowViewModel
         < 1073741824 => $"{bytes / 1048576d:0.0} MiB",
         _ => $"{bytes / 1073741824d:0.00} GiB"
     };
-
-    public string InviteLink => CurrentRoom switch
-    {
-        { IsHost: true } when HasInternetCode => $"playroom://join/internet/{InternetCode}",
-        { ConnectionKind: RoomConnectionKind.HostingOnLan } room => $"playroom://join/lan/{room.LanAddress}",
-        { IsHost: true } room => $"playroom://join/local/{room.JoinCode}",
-        _ => ""
-    };
-
-    public bool JoinForm
-    {
-        get => _joinForm;
-        set => SetProperty(ref _joinForm, value);
-    }
-
-    public bool InternetJoin
-    {
-        get => _internetJoin;
-        set => SetProperty(ref _internetJoin, value);
-    }
-
-    public string JoinInput
-    {
-        get => _joinInput;
-        set
-        {
-            if (SetProperty(ref _joinInput, value))
-            {
-                if (value.StartsWith("playroom://join/", StringComparison.OrdinalIgnoreCase))
-                    InternetJoin = value.StartsWith("playroom://join/internet/", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-    }
-
-    private async Task JoinInputAsync()
-    {
-        if (IsConnecting || IsUserInRoom) return;
-        var input = JoinInput.Trim();
-        var explicitLocal = false;
-        var internet = InternetJoin;
-        if (input.StartsWith("playroom:", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!Uri.TryCreate(input, UriKind.Absolute, out var invite) || invite.Host != "join" ||
-                invite.Segments.Length != 3 || invite.UserInfo.Length != 0 || invite.Query.Length != 0 ||
-                invite.Fragment.Length != 0 || invite.Port != -1 ||
-                invite.Segments[1] is not ("local/" or "lan/" or "internet/"))
-            {
-                ShowStatusError("This invite is incomplete. Ask the host for a new link.");
-                return;
-            }
-            internet = invite.Segments[1] == "internet/";
-            explicitLocal = invite.Segments[1] == "local/";
-            input = invite.Segments[2];
-        }
-
-        if (internet)
-        {
-            if (!HasSignalingService)
-            {
-                ShowStatusError("Save the host’s signaling server in Settings before joining.");
-                return;
-            }
-
-            InternetJoinDraft = input;
-            await StartSignalingAsync();
-        }
-        else if (input.Contains('.') || input.Contains(':') ||
-            input.Equals("localhost", StringComparison.OrdinalIgnoreCase))
-        {
-            LanAddressDraft = input;
-            await JoinByAddressAsync();
-        }
-        else
-        {
-            JoinCodeDraft = input;
-            await JoinByCodeAsync(allowOnline: !explicitLocal);
-        }
-    }
 
     public string LinkDraft
     {

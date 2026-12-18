@@ -945,7 +945,6 @@ internal static class ExperienceChecks
         await PreviewSyncDetailsAsync(vm, sample ?? audio, folder, SaveAsync);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
         vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
-        vm.JoinForm = true;
         window.Width = 560;
         window.Height = 650;
         await SaveAsync("compact");
@@ -962,8 +961,8 @@ internal static class ExperienceChecks
             new JsonSettingsService(Path.Combine(folder, "sync-preview.json")));
         host.CreateRoomCommand.Execute(null);
         await host.AddLocalFilesAsync([media]);
-        vm.JoinInput = host.CurrentRoom!.JoinCode;
-        await ((IAsyncRelayCommand)vm.JoinInputCommand).ExecuteAsync(null);
+        vm.JoinCodeDraft = host.CurrentRoom!.JoinCode;
+        await ((IAsyncRelayCommand)vm.JoinWithCodeCommand).ExecuteAsync(null);
         Check(vm.CurrentRoom is { IsHost: false, IsLocal: false }, "preview guest joined");
         host.PlayTrackCommand.Execute(host.Queue[0]);
         await Until(() => vm.Player.Position > 1, "preview guest playing");
@@ -1068,8 +1067,8 @@ internal static class ExperienceChecks
             await ((IAsyncRelayCommand)host.StartSignalingCommand).ExecuteAsync(null);
             Check(host.HasInternetCode, "internet invite for provider test");
         }
-        remote.JoinInput = host.InviteLink;
-        await ((IAsyncRelayCommand)remote.JoinInputCommand).ExecuteAsync(null);
+        remote.JoinCodeDraft = service != null ? host.InternetCode : host.CurrentRoom!.JoinCode;
+        await ((IAsyncRelayCommand)remote.JoinWithCodeCommand).ExecuteAsync(null);
         var kind = service == null ? RoomConnectionKind.JoinedWithCode : RoomConnectionKind.JoinedOverWebRtc;
         Check(remote.CurrentRoom?.ConnectionKind == kind && !remote.CanAddMedia, $"invite opened as listener ({kind})");
         host.LinkDraft = "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy?si=test";

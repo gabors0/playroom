@@ -195,21 +195,10 @@ public partial class MainWindow
 
     private void OnDismissError(object? sender, RoutedEventArgs e) => _viewModel?.ClearStatusError();
 
-    private async void OnInviteClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button button && _viewModel is { InviteLink.Length: > 0 } vm &&
-            await TryCopyTextAsync(vm.InviteLink))
-        {
-            button.Content = "Link copied";
-            await System.Threading.Tasks.Task.Delay(1600);
-            button.Content = "Copy invite link";
-        }
-    }
-
     private void OnStudioDragOver(object? sender, DragEventArgs e)
     {
-        var allowed = _viewModel is { IsClearQueuePending: false } vm &&
-                      (vm.CanAddMedia && e.DataTransfer.Contains(DataFormat.File) || e.DataTransfer.Contains(DataFormat.Text));
+        var allowed = _viewModel is { IsClearQueuePending: false, CanAddMedia: true } &&
+                      (e.DataTransfer.Contains(DataFormat.File) || e.DataTransfer.Contains(DataFormat.Text));
         e.DragEffects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
@@ -227,13 +216,7 @@ public partial class MainWindow
         }
 
         if (e.DataTransfer.TryGetText()?.Trim() is not { Length: > 0 and <= 2048 } text) return;
-        if (text.StartsWith("playroom://", StringComparison.OrdinalIgnoreCase) && !vm.IsUserInRoom)
-        {
-            vm.JoinForm = true;
-            vm.JoinInput = text;
-            SelectSection(Section.Room);
-        }
-        else if (vm.CanAddMedia && (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+        if (vm.CanAddMedia && (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             text.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase)))
         {
             vm.LinkDraft = text;

@@ -9,7 +9,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 ## Features (current)
 
 - **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
-- **Join a room** by invite or local code, LAN address (default port `48392`), or a `playroom://` invite link.
+- **Join a room** by invite or local code, or by LAN address (default port `48392`).
 - **Internet rooms** use temporary codes. WebRTC and local or LAN guests can watch, listen, chat and share the same queue together.
 - **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with in-window maximize (`T`) and fullscreen (`F`) toggles, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
 - **Clear queue** asks for confirmation before removing all items. Choose **Cancel** or press `Esc` to keep playing.
@@ -66,10 +66,6 @@ Paste a link to one Spotify song in the queue or search box, and Playroom looks 
 
 Playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists, podcasts, Jam invites and shortened `spotify.link` addresses are not supported.
 
-### Invitations
-
-The host can **Copy invite link**. In the other app, paste the link under **Join a room** (or drop it on the window), check the destination, and join. The link uses the active internet code when available, otherwise the LAN address or same-computer code. It omits passwords and the signaling service. These `playroom://` links are handled inside the app.
-
 ### Watch or listen on two computers
 
 1. Use the same Phase 9 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
@@ -89,7 +85,7 @@ Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a 
 
 1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Older profiles with a blank address pick up the default. Clearing the address and selecting **Save** disables online invites across restarts.
 2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create invite code**. Share this temporary code privately.
-3. The guest enters the invite code and optional password under **Join a room** (using **Join with code** or a `playroom://` invite link). Playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
+3. The guest enters the invite code and optional password under **Join a room** and selects **Join with code**. Playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
 4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.
 
 Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.
@@ -242,7 +238,7 @@ Full details are in [`project_plan.md`](project_plan.md).
 6. ✅ Host-authoritative playback sync
 7. ✅ Cloudflare signaling service for room codes
 8. ✅ WebRTC transport
-9. ✅ Invite links, drag and drop, local covers, cache controls, themes and synchronized video links
+9. ✅ Drag and drop, local covers, cache controls, themes and synchronized video links
 10. Packaging: Windows installer, Linux Flatpak/AppImage
 
 Direct media URLs and peer-to-peer chunk sharing remain future work.

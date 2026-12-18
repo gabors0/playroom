@@ -538,24 +538,6 @@
                                        FontWeight="SemiBold"
                                        HorizontalAlignment="Left" />
 
-                            <Grid ColumnDefinitions="*,Auto"
-                                  ColumnSpacing="6"
-                                  IsEnabled="{Binding !IsConnecting}">
-                                <TextBox Text="{Binding JoinInput, Mode=TwoWay}"
-                                         MaxLength="180"
-                                         PlaceholderText="Paste invite link (playroom://…)"
-                                         MinHeight="34">
-                                    <TextBox.KeyBindings>
-                                        <KeyBinding Gesture="Enter"
-                                                    Command="{Binding JoinInputCommand}" />
-                                    </TextBox.KeyBindings>
-                                </TextBox>
-                                <Button Grid.Column="1"
-                                        Content="Join"
-                                        Command="{Binding JoinInputCommand}"
-                                        MinHeight="34" />
-                            </Grid>
-
                             <StackPanel IsVisible="{Binding IsConnecting}" Spacing="5">
                                 <ProgressBar Height="3" IsIndeterminate="{Binding IsConnecting}" />
                                 <TextBlock Text="{Binding SignalingStatus}"
@@ -567,10 +549,6 @@
                                         FontSize="12"
                                         HorizontalAlignment="Left" />
                             </StackPanel>
-
-                            <Border Height="1"
-                                    Background="{DynamicResource SemiColorBorder}"
-                                    Margin="0 4" />
 
                             <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
                                      IsEnabled="{Binding !IsConnecting}"
@@ -949,13 +927,6 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <Button Grid.Row="5"
-                        Content="Copy invite link"
-                        Click="OnInviteClick"
-                        IsVisible="{Binding CurrentRoom.IsHost}"
-                        HorizontalAlignment="Left"
-                        Margin="0 8 0 0"
-                        ToolTip.Tip="Paste this link into Join a room. Online invites require the same signaling server." />
                 <Button Grid.Row="5"
                         Content="Leave room"
                         Classes="Danger"

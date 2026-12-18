@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
 namespace playroom.Models;
 
 /// <summary>
@@ -27,6 +31,8 @@ public enum RoomConnectionKind
 
 public static class RoomRoleExtensions
 {
+    private static readonly RoomRole[] AllRoles = Enum.GetValues<RoomRole>();
+
     // only the owner can assign member roles
     public static bool CanManageMembers(this RoomRole role) => role is RoomRole.Owner;
 
@@ -41,4 +47,39 @@ public static class RoomRoleExtensions
     // owner and admin can move, remove or clear queued tracks
     public static bool CanEditQueue(this RoomRole role) =>
         role is RoomRole.Owner or RoomRole.Admin;
+
+    // concise summary derived from the permission checks so UI text cannot drift
+    public static string PermissionsSummary(this RoomRole role)
+    {
+        var capabilities = new List<string>(4);
+        if (role.CanControlPlayback()) capabilities.Add("control playback");
+        if (role.CanEditQueue()) capabilities.Add("edit queue");
+        if (role.CanAddMedia()) capabilities.Add("add tracks");
+        if (role.CanManageMembers()) capabilities.Add("manage members");
+        if (capabilities.Count == 0)
+        {
+            return "Listen and chat only";
+        }
+
+        var joined = capabilities.Count switch
+        {
+            1 => capabilities[0],
+            2 => $"{capabilities[0]} and {capabilities[1]}",
+            _ => $"{string.Join(", ", capabilities[..^1])} and {capabilities[^1]}",
+        };
+        return char.ToUpperInvariant(joined[0]) + joined[1..];
+    }
+
+    // names the roles that pass a permission check, e.g. "Owner or Admin"
+    public static string AllowedRolesText(Func<RoomRole, bool> check)
+    {
+        var allowed = AllRoles.Where(check).Select(role => role.ToString()).ToArray();
+        return allowed.Length switch
+        {
+            0 => "no role",
+            1 => allowed[0],
+            2 => $"{allowed[0]} or {allowed[1]}",
+            _ => $"{string.Join(", ", allowed[..^1])} or {allowed[^1]}",
+        };
+    }
 }

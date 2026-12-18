@@ -13,6 +13,7 @@ internal static class MediaImportChecks
         CheckLinks();
         CheckDownloadArguments();
         CheckDiscoveryFormatting();
+        CheckMusicSearch();
         CheckSmartQueueBar();
         CheckToolInstall();
         CheckSpotify();
@@ -68,6 +69,40 @@ internal static class MediaImportChecks
             "VideoMatchViewModel exposes duration, views, and meta line");
     }
 
+    private static void CheckMusicSearch()
+    {
+        static string Column(params string[] runs) =>
+            "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[" +
+            string.Join(',', runs.Select(r => $"{{\"text\":\"{r}\"}}")) + "]}}}";
+        static string Row(string? id, params string[] columns) => "{\"musicResponsiveListItemRenderer\":{" +
+            (id is null ? "" : $"\"playlistItemData\":{{\"videoId\":\"{id}\"}},") +
+            $"\"flexColumns\":[{string.Join(',', columns)}]}}}}";
+        var rows = new[]
+        {
+            Row("nV4iEGODQtI", Column("Teen Angst"), Column("M83", " • ", "Before The Dawn Heals Us", " • ", "5:04"), Column("5M plays")),
+            Row("nV4iEGODQtI", Column("Duplicate"), Column("M83")),
+            Row("aqz-KE_bpKQ", Column("Duet"), Column("First", " & ", "Second", " • ", "1:02:03")),
+            Row("bad id", Column("Broken"), Column("Nobody")),
+            Row(null, Column("Unavailable"), Column("Nobody"))
+        };
+        var songs = MusicSearch.Parse($"{{\"contents\":{{\"tabs\":[{{\"items\":[{string.Join(',', rows)}]}}]}}}}");
+        Check(songs.Length == 2 && songs.All(s => s.IsSong), "song search keeps playable, unique songs");
+        Check(songs[0] is { Title: "Teen Angst", Channel: "M83", Album: "Before The Dawn Heals Us", DurationText: "5:04",
+                ViewsText: "5M plays", Url: "https://www.youtube.com/watch?v=nV4iEGODQtI" },
+            "song search reads artist, album, length and plays");
+        Check(songs[1] is { Channel: "First & Second", Album: "", DurationText: "1:02:03", ViewsText: "" },
+            "song search handles several artists and a missing album");
+        Check(MusicSearch.Parse("{}").Length == 0 && MusicSearch.Parse("[1,null,\"x\"]").Length == 0,
+            "song search tolerates an unexpected response");
+
+        using var song = new VideoMatchViewModel(songs[0]);
+        using var video = new VideoMatchViewModel(songs[0] with { IsSong = false });
+        Check(!song.ShowAddVideo && video.ShowAddVideo && song.MetaLine == "M83  ·  Before The Dawn Heals Us  ·  5M plays",
+            "songs can only be added as audio");
+        video.IsAdding = true;
+        Check(!video.ShowAddVideo, "adding hides the video button");
+    }
+
     private static void CheckSmartQueueBar()
     {
         var temp = Directory.CreateTempSubdirectory("playroom-discovery-");
@@ -75,8 +110,12 @@ internal static class MediaImportChecks
         {
             var settings = new JsonSettingsService(Path.Combine(temp.FullName, "settings.json"));
             using var vm = new MainWindowViewModel(() => { }, null, settings);
-            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
-                "empty link draft is not a search query");
+            Check(!vm.IsSearchQueryDraft && !vm.ShowImportFormat,
+                "empty link draft hides the format picker");
+            Check(vm.SearchSongs && !vm.SearchVideos, "search starts with songs");
+            vm.SearchVideos = true;
+            Check(!vm.SearchSongs && !vm.IsSearching, "switching category before a search starts nothing");
+            vm.SearchSongs = true;
 
             vm.LinkDraft = "daft punk instant crush";
             Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&

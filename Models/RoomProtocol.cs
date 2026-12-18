@@ -10,12 +10,13 @@ internal sealed record JoinRequest(string Name, string Password, string? Code, i
 internal enum RoomAction
 {
     Chat, Rename, SetRole, Add, Remove, Clear, Play, Pause, Resume, Previous, Next, Seek, Ended, Failed,
-    MoveUp, MoveDown, Kick, ReplaceVideo
+    MoveUp, MoveDown, Kick, ReplaceVideo, SetPauseOnBuffer, SetBuffering
 }
 
 /// <summary>One request to the host. Target identifies a member or queue entry.</summary>
 internal sealed record RoomCommand(RoomAction Action, Guid Target = default, string? Text = null,
-    long PositionMs = 0, RoomRole? Role = null, MediaOffer[]? Tracks = null, string? DisplayTitle = null);
+    long PositionMs = 0, RoomRole? Role = null, MediaOffer[]? Tracks = null, string? DisplayTitle = null,
+    bool? Flag = null);
 
 /// <summary>A shared file descriptor. Only the uploader knows its filesystem path.</summary>
 internal sealed record MediaOffer(Guid FileId, long Size, string Extension, TrackMetadata Metadata,
@@ -65,7 +66,10 @@ internal sealed record RoomMessage(string Sender, string Body, DateTimeOffset Se
 internal sealed record Welcome(Guid MemberId, string RoomName, string Code, bool HasPassword, int Protocol = 0,
     Guid? ReconnectToken = null, ClockStamp? Stamp = null);
 
+/// <summary>Room-wide auto-pause-on-buffer setting and members currently holding video playback.</summary>
+internal sealed record RoomBuffering(bool PauseOnBuffer, bool Waiting, Guid[] WaitingMembers);
+
 /// <summary>The first update is complete. Subsequent updates contain only changed sections.</summary>
 internal sealed record RoomUpdate(Welcome? Welcome = null, RoomMember[]? Members = null,
     RoomTrack[]? Queue = null, Playback? Playback = null, RoomMessage? Message = null, string? Error = null,
-    Guid[]? RejectedFiles = null);
+    Guid[]? RejectedFiles = null, RoomBuffering? Buffering = null);

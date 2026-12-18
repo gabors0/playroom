@@ -52,7 +52,7 @@ internal static class OsMediaChecks
         // OS Play starts first track
         fakeBackend.Handler!.OnPlay();
         await Until(() => vm.Player.IsPlaying && vm.Player.CurrentTrack == vm.Queue[0], "OS Play starts playback");
-        Check(vm.WindowTitle.Contains(vm.Queue[0].DisplayTitle) && vm.WindowTitle.EndsWith("— playroom"),
+        Check(vm.WindowTitle.Contains(vm.Queue[0].DisplayTitle) && vm.WindowTitle.EndsWith("- playroom"),
             "playing window title shows current track");
         Check(fakeInhibitor.Mode == SleepInhibitMode.Audio, "audio playback inhibits system sleep");
         Check(fakeBackend.LastSnapshot.Status == OsPlaybackStatus.Playing &&
@@ -501,9 +501,15 @@ internal static class OsMediaChecks
         public event Action<TimeSpan>? PositionChanged;
         public event Action<TimeSpan>? DurationChanged;
         public event Action<bool>? PlaybackStateChanged;
+        public event Action<bool>? BufferingChanged
+        {
+            add { }
+            remove { }
+        }
         public event Action? MediaEnded;
         public event Action<string>? PlaybackError;
         public event Action<int, bool>? ExternalAudioChanged;
+        public event Action<MediaQualityInfo?>? MediaQualityChanged { add { } remove { } }
 
         public int VolumeWrites { get; private set; }
 

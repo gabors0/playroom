@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia;
@@ -27,6 +28,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // local audio playback over the queue
     public PlayerViewModel Player { get; }
 
+    // live sync and transfer diagnostics shown on request
+    public SyncDetailsViewModel SyncDetails { get; }
+
     // OS media transport controls and sleep inhibition
     private readonly OsMediaController _osMedia;
 
@@ -38,8 +42,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public string WindowTitle => Player.CurrentTrack is null
         ? "playroom"
         : Player.IsPlaying
-            ? $"{Player.CurrentTrack.DisplayTitle} — playroom"
-            : $"{Player.CurrentTrack.DisplayTitle} (Paused) — playroom";
+            ? $"{Player.CurrentTrack.DisplayTitle} - playroom"
+            : $"{Player.CurrentTrack.DisplayTitle} (Paused) - playroom";
 
     // stores and applies the selected theme
     private ThemePreference _themePreference;
@@ -62,6 +66,33 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ThemePreference[] ThemePreferences { get; } =
         Enum.GetValues<ThemePreference>();
 
+    // reads the app version from assembly metadata, stripping any +git-sha suffix
+    public string AppVersionLabel { get; } = ReadAppVersionLabel();
+
+    private static string ReadAppVersionLabel()
+    {
+        var assembly = typeof(MainWindowViewModel).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plusIndex = informational.IndexOf('+');
+            var clean = (plusIndex >= 0 ? informational[..plusIndex] : informational).Trim();
+            if (clean.Length > 0)
+            {
+                return clean.StartsWith('v') || clean.StartsWith('V') ? clean : $"v{clean}";
+            }
+        }
+
+        var version = assembly.GetName().Version;
+        if (version is not null)
+        {
+            var build = version.Build >= 0 ? version.Build : 0;
+            return $"v{version.Major}.{version.Minor}.{build}";
+        }
+
+        return "v0.0.0";
+    }
+
     // when enabled, runs a solo local room and hides room/chat UI
     private bool _isLocalMode;
 
@@ -70,18 +101,40 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         get => _isLocalMode;
         set
         {
-            if (SetProperty(ref _isLocalMode, value))
+            if (value == _isLocalMode)
             {
-                SaveSettings(_settings with { LocalMode = value });
-                ApplyLocalMode(value);
-                OnPropertyChanged(nameof(IsInNetworkedRoom));
-                OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
-                OnPropertyChanged(nameof(IsReconnectingInRoom));
-                OnPropertyChanged(nameof(ImportLabel));
-                _sendChatMessageCommand.NotifyCanExecuteChanged();
+                return;
+            }
+
+            if (value && IsInNetworkedRoom)
+            {
+                OnPropertyChanged(nameof(LocalModeMessage));
+                IsLocalModePending = true;
+                return;
+            }
+
+            SetLocalMode(value);
+        }
+    }
+
+    // shows technical media quality readout next to the title in the status bar
+    private bool _showMediaQuality;
+
+    public bool ShowMediaQuality
+    {
+        get => _showMediaQuality;
+        set
+        {
+            if (SetProperty(ref _showMediaQuality, value))
+            {
+                SaveSettings(_settings with { ShowMediaQuality = value });
+                OnPropertyChanged(nameof(ShowStatusMediaQuality));
             }
         }
     }
+
+    public bool ShowStatusMediaQuality =>
+        ShowMediaQuality && Player.HasCurrentTrack && !string.IsNullOrEmpty(Player.MediaQualityText);
 
     // the room this app is in, or null on the join screen
     private RoomViewModel? _currentRoom;
@@ -93,7 +146,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _currentRoom, value))
             {
+                if (value is null)
+                {
+                    IsLocalModePending = false;
+                }
                 OnPropertyChanged(nameof(IsUserInRoom));
+                OnPropertyChanged(nameof(LocalModeMessage));
                 OnPropertyChanged(nameof(InviteLink));
                 OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
@@ -114,6 +172,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             }
         }
     }
+
+    public bool ShowVideoBufferingOverlay => Player.IsBuffering || IsWaitingForBuffer;
+    public string VideoBufferingOverlayText => IsWaitingForBuffer ? WaitingForBufferText : "Buffering…";
+    public bool ShowVideoPausedText => !Player.IsPlaying && !ShowVideoBufferingOverlay;
 
     // controls the room join screen
     public bool IsUserInRoom => CurrentRoom is not null;
@@ -314,11 +376,15 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ICommand PlayTrackCommand { get; }
 
+    public ICommand ToggleSyncDetailsCommand { get; }
+
     public ICommand RemoveTrackCommand => _removeTrackCommand;
 
     public ICommand ClearQueueCommand => _clearQueueCommand;
     public ICommand ConfirmClearQueueCommand { get; }
     public ICommand CancelClearQueueCommand { get; }
+    public ICommand ConfirmLocalModeCommand { get; }
+    public ICommand CancelLocalModeCommand { get; }
 
     private bool _isClearQueuePending;
     public bool IsClearQueuePending
@@ -330,6 +396,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public string ClearQueueMessage =>
         $"Remove {(Queue.Count == 1 ? "1 track" : $"all {Queue.Count} tracks")}" +
         (IsInNetworkedRoom ? " and stop playback for everyone?" : " and stop playback?");
+
+    private bool _isLocalModePending;
+    public bool IsLocalModePending
+    {
+        get => _isLocalModePending;
+        private set => SetProperty(ref _isLocalModePending, value);
+    }
+
+    public string LocalModeMessage => CurrentRoom?.IsHost == true
+        ? "Enabling local mode will close the current room and disconnect everyone."
+        : "Enabling local mode will leave the current room and stop synced playback.";
 
     public MainWindowViewModel()
         : this(static () => { }, new NullMediaPlayer())
@@ -359,6 +436,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _customAccent = ThemeAccentResolver.NormalizeHex(_settings.CustomAccent);
         _customAccentDraft = _customAccent;
         _isLocalMode = _settings.LocalMode;
+        _showMediaQuality = _settings.ShowMediaQuality;
         InitializeStudio(mediaPlayer);
         InitializeDoki();
         ApplyTheme(_themePreference);
@@ -369,7 +447,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
             {
-                if (!Player.HasVideo) ShowVideoLarge = false;
+                if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
                 OnPropertyChanged(nameof(WindowTitle));
@@ -377,16 +455,28 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             }
             if (args.PropertyName == nameof(PlayerViewModel.HasVideo))
             {
-                if (!Player.HasVideo) ShowVideoLarge = false;
+                if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
             }
             if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
             {
                 OnPropertyChanged(nameof(WindowTitle));
+                OnPropertyChanged(nameof(ShowVideoPausedText));
+            }
+            if (args.PropertyName == nameof(PlayerViewModel.IsBuffering))
+            {
+                OnPropertyChanged(nameof(ShowVideoBufferingOverlay));
+                OnPropertyChanged(nameof(VideoBufferingOverlayText));
+                OnPropertyChanged(nameof(ShowVideoPausedText));
+                OnLocalBufferingChanged();
             }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
+            }
+            if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.MediaQualityText))
+            {
+                OnPropertyChanged(nameof(ShowStatusMediaQuality));
             }
         };
 
@@ -394,6 +484,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             this,
             osMediaBackend ?? new NullOsMediaBackend(),
             sleepInhibitor ?? new NullSleepInhibitor());
+
+        SyncDetails = new SyncDetailsViewModel(
+            () => _session,
+            () => CurrentRoom,
+            Player,
+            Queue,
+            CanSyncTrack,
+            SyncTrackNow);
 
         ExitCommand = new RelayCommand(exitApp);
         _sendChatMessageCommand = new RelayCommand(SendChatMessage,
@@ -408,16 +506,20 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }, () => CanEditQueue && HasQueueTracks);
         ConfirmClearQueueCommand = new RelayCommand(ConfirmClearQueue);
         CancelClearQueueCommand = new RelayCommand(() => IsClearQueuePending = false);
+        ConfirmLocalModeCommand = new RelayCommand(ConfirmLocalMode);
+        CancelLocalModeCommand = new RelayCommand(CancelLocalMode);
         CreateRoomCommand = new RelayCommand(CreateRoom);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
         JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
         SaveSignalingUrlCommand = new RelayCommand(SaveSignalingUrl);
+        _resetSignalingUrlCommand = new RelayCommand(ResetSignalingUrl, () => CanResetSignalingUrl);
         StartSignalingCommand = new AsyncRelayCommand(StartSignalingAsync);
         StopSignalingCommand = new RelayCommand(StopSignaling);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
+        ToggleSyncDetailsCommand = new RelayCommand(() => SyncDetails.Toggle());
         SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
         SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
         UseDefaultThemeCommand = new RelayCommand(() =>
@@ -445,6 +547,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _statusErrorTimer.Tick += (_, _) => ClearStatusError();
         _copyFeedbackTimer.Tick += (_, _) => ClearCopyFeedback();
         _userNameSavedTimer.Tick += (_, _) => ClearUserNameSaved();
+        _bufferRecoveryTimer.Tick += (_, _) => CheckLocalBufferRecovery();
+        _bufferReportRetryTimer.Tick += (_, _) => OnBufferReportRetryTick();
 
         if (_isLocalMode)
         {
@@ -532,6 +636,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        SyncDetails.Dispose();
         Player.Stop();
         _osMedia.Dispose();
         CloseConnection();
@@ -540,6 +645,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
         _cacheFeedbackTimer.Stop();
+        _bufferRecoveryTimer.Stop();
+        _bufferReportRetryTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
         DisposeMatchItems();
@@ -705,6 +812,39 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // checks whether local download or timeline realignment would do anything for this item
+    public bool CanSyncTrack(QueueTrackViewModel? track)
+    {
+        if (track is null || _session is not { } session || !IsInNetworkedRoom)
+        {
+            return false;
+        }
+
+        return ReferenceEquals(track, Player.CurrentTrack) ||
+               (track.IsRemote && session.Media.CanSync(track.FileId));
+    }
+
+    // starts caching a remote item locally and/or realigns the local player with the host timeline
+    public void SyncTrackNow(QueueTrackViewModel? track)
+    {
+        if (track is null || _session is not { } session || !IsInNetworkedRoom)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(track, Player.CurrentTrack))
+        {
+            Player.SyncNow();
+        }
+
+        if (track.IsRemote)
+        {
+            session.Media.SyncNow(track.FileId);
+        }
+    }
+
+    public void OpenSyncDetails(QueueTrackViewModel? track) => SyncDetails.Open(track);
+
     private void RemoveTrack(QueueTrackViewModel? track)
     {
         if (track is null || !CanEditQueue)
@@ -758,6 +898,34 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ClearCopyFeedback();
     }
 
+    private void SetLocalMode(bool value)
+    {
+        IsLocalModePending = false;
+        if (SetProperty(ref _isLocalMode, value, nameof(IsLocalMode)))
+        {
+            SaveSettings(_settings with { LocalMode = value });
+            ApplyLocalMode(value);
+            OnPropertyChanged(nameof(IsInNetworkedRoom));
+            OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
+            OnPropertyChanged(nameof(IsReconnectingInRoom));
+            OnPropertyChanged(nameof(ImportLabel));
+            _sendChatMessageCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private void ConfirmLocalMode()
+    {
+        if (!IsLocalModePending) return;
+        SetLocalMode(true);
+    }
+
+    private void CancelLocalMode()
+    {
+        if (!IsLocalModePending) return;
+        IsLocalModePending = false;
+        OnPropertyChanged(nameof(IsLocalMode));
+    }
+
     private void ApplyLocalMode(bool enabled)
     {
         if (enabled)
@@ -773,6 +941,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void LeaveRoom()
     {
+        VideoViewMode = VideoViewMode.Inline;
+        SyncDetails.Close();
         Player.Stop();
         CloseConnection();
         ClearDiscovery();

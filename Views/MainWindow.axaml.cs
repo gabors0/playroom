@@ -134,6 +134,7 @@ public partial class MainWindow : Window
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.ChatMessages.CollectionChanged -= OnChatMessagesChanged;
         _viewModel.Player.PropertyChanged -= OnPlayerPropertyChanged;
+        _viewModel.SyncDetails.Close();
         _viewModel.Player.Stop();
         _viewModel = null;
     }
@@ -145,6 +146,14 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() =>
             {
                 if (_viewModel?.IsClearQueuePending == true) CancelClearQueueButton.Focus();
+            }, DispatcherPriority.Input);
+        }
+
+        if (e.PropertyName == nameof(MainWindowViewModel.IsLocalModePending) && _viewModel?.IsLocalModePending == true)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_viewModel?.IsLocalModePending == true) CancelLocalModeButton.Focus();
             }, DispatcherPriority.Input);
         }
 
@@ -170,21 +179,35 @@ public partial class MainWindow : Window
                 DiscoverySearchBox.SelectAll();
             }, DispatcherPriority.Input);
         }
-        if (e.PropertyName == nameof(MainWindowViewModel.ShowVideoLarge))
+        if (e.PropertyName == nameof(MainWindowViewModel.VideoViewMode))
         {
-            SyncVideoFullscreen(_viewModel?.ShowVideoLarge == true);
+            SyncVideoViewMode(_viewModel?.VideoViewMode ?? VideoViewMode.Inline);
         }
     }
 
-    // keeps window fullscreen state aligned with the video fullscreen toggle
-    private void SyncVideoFullscreen(bool fullscreen)
+    // keeps window fullscreen state and overlay controls aligned with inline, in-window and fullscreen video modes
+    private void SyncVideoViewMode(VideoViewMode mode)
     {
-        if (fullscreen)
+        if (mode == VideoViewMode.Fullscreen)
         {
-            _preFullscreenWindowState = WindowState == WindowState.FullScreen
-                ? WindowState.Normal
-                : WindowState;
-            WindowState = WindowState.FullScreen;
+            if (WindowState != WindowState.FullScreen)
+            {
+                _preFullscreenWindowState = WindowState;
+                WindowState = WindowState.FullScreen;
+            }
+
+            FullscreenVideoOverlay.Focus();
+            ShowFullscreenControls();
+            return;
+        }
+
+        if (WindowState == WindowState.FullScreen)
+        {
+            WindowState = _preFullscreenWindowState;
+        }
+
+        if (mode == VideoViewMode.Window)
+        {
             FullscreenVideoOverlay.Focus();
             ShowFullscreenControls();
         }
@@ -193,7 +216,6 @@ public partial class MainWindow : Window
             _fullscreenIdle.Stop();
             _fullscreenPointer = null;
             FullscreenVideoOverlay.Cursor = null;
-            if (WindowState == WindowState.FullScreen) WindowState = _preFullscreenWindowState;
         }
     }
 
@@ -234,9 +256,9 @@ public partial class MainWindow : Window
         if (e.Property == WindowStateProperty &&
             e.OldValue is WindowState.FullScreen &&
             e.NewValue is not WindowState.FullScreen &&
-            _viewModel?.ShowVideoLarge == true)
+            _viewModel?.IsVideoFullscreen == true)
         {
-            _viewModel.ShowVideoLarge = false;
+            _viewModel.VideoViewMode = VideoViewMode.Inline;
         }
     }
 
@@ -256,7 +278,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+        _viewModel.TheaterCommand.Execute(null);
         e.Handled = true;
     }
 
@@ -493,7 +515,56 @@ public partial class MainWindow : Window
 
     private void OnQueueMenuOpening(object? sender, CancelEventArgs e)
     {
-        e.Cancel = _viewModel?.CanEditQueue != true;
+        if (_viewModel is null || sender is not ContextMenu menu ||
+            (menu.DataContext ?? menu.PlacementTarget?.DataContext) is not QueueTrackViewModel track)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        var canPlay = _viewModel.CanControlPlayback;
+        var canEdit = _viewModel.CanEditQueue;
+        var showSyncNow = _viewModel.IsInNetworkedRoom;
+        var canSyncNow = showSyncNow && _viewModel.CanSyncTrack(track);
+        var hasTopItems = canPlay || canEdit;
+        var hasVisibleItem = false;
+
+        foreach (var item in menu.Items)
+        {
+            if (item is MenuItem menuItem)
+            {
+                switch (menuItem.Tag as string)
+                {
+                    case "Play":
+                        menuItem.IsVisible = canPlay;
+                        break;
+                    case "MoveUp":
+                    case "MoveDown":
+                    case "Remove":
+                        menuItem.IsVisible = canEdit;
+                        break;
+                    case "SyncNow":
+                        menuItem.IsVisible = showSyncNow;
+                        menuItem.IsEnabled = canSyncNow;
+                        break;
+                    case "SyncDetails":
+                        menuItem.IsVisible = showSyncNow;
+                        menuItem.IsEnabled = showSyncNow;
+                        break;
+                }
+
+                if (menuItem.IsVisible)
+                {
+                    hasVisibleItem = true;
+                }
+            }
+            else if (item is Separator { Tag: "SyncSeparator" } separator)
+            {
+                separator.IsVisible = hasTopItems && showSyncNow;
+            }
+        }
+
+        e.Cancel = !hasVisibleItem;
     }
 
     private void OnQueueItemPlayClick(object? sender, RoutedEventArgs e)
@@ -525,6 +596,30 @@ public partial class MainWindow : Window
         if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
         {
             _viewModel.RemoveTrackCommand.Execute(track);
+        }
+    }
+
+    private void OnQueueItemSyncNowClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel.SyncTrackNow(track);
+        }
+    }
+
+    private void OnQueueItemSyncDetailsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && sender is MenuItem { DataContext: QueueTrackViewModel track })
+        {
+            _viewModel.OpenSyncDetails(track);
+        }
+    }
+
+    private async void OnCopySyncDetailsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null && await TryCopyTextAsync(_viewModel.SyncDetails.BuildReportText()))
+        {
+            _viewModel.SyncDetails.NotifyCopied();
         }
     }
 
@@ -642,6 +737,32 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void OnCancelLocalMode(object? sender, PointerPressedEventArgs e)
+    {
+        _viewModel?.CancelLocalModeCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnLocalModeToggleChanged(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleSwitch toggle || _viewModel is null)
+        {
+            return;
+        }
+
+        var desired = toggle.IsChecked == true;
+        if (desired == _viewModel.IsLocalMode)
+        {
+            return;
+        }
+
+        _viewModel.IsLocalMode = desired;
+        if (toggle.IsChecked != _viewModel.IsLocalMode)
+        {
+            toggle.SetCurrentValue(ToggleSwitch.IsCheckedProperty, _viewModel.IsLocalMode);
+        }
+    }
+
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (_viewModel is null)
@@ -659,13 +780,24 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_viewModel.IsLocalModePending)
+        {
+            if (e.Key == Key.Escape)
+            {
+                _viewModel.CancelLocalModeCommand.Execute(null);
+                e.Handled = true;
+            }
+            return;
+        }
+
         if (_viewModel.ShowVideoLarge) ShowFullscreenControls();
 
         // hardware media and volume keys work anywhere
         if (e.Key == Key.Escape && (_viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
         {
             if (_viewModel.DiscoverOpen) _viewModel.DiscoverOpen = false;
-            else _viewModel.ShowVideoLarge = false;
+            else if (_viewModel.SyncDetails.IsOpen) _viewModel.SyncDetails.Close();
+            else _viewModel.VideoViewMode = VideoViewMode.Inline;
             e.Handled = true;
             return;
         }
@@ -752,10 +884,16 @@ public partial class MainWindow : Window
         var hasAlt = (e.KeyModifiers & KeyModifiers.Alt) != 0;
         var hasShift = (e.KeyModifiers & KeyModifiers.Shift) != 0;
 
-        // escape clears focus from text boxes and dismisses status errors
+        // escape clears focus from text boxes, closes sync details and dismisses status errors
         if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
         {
             var handled = false;
+
+            if (_viewModel.SyncDetails.IsOpen)
+            {
+                _viewModel.SyncDetails.Close();
+                handled = true;
+            }
 
             if (_viewModel.HasStatusError)
             {
@@ -935,7 +1073,16 @@ public partial class MainWindow : Window
             case Key.F:
                 if (_viewModel.Player.HasVideo)
                 {
-                    _viewModel.ShowVideoLarge = !_viewModel.ShowVideoLarge;
+                    _viewModel.TheaterCommand.Execute(null);
+                    e.Handled = true;
+                }
+
+                return;
+
+            case Key.T:
+                if (_viewModel.Player.HasVideo)
+                {
+                    _viewModel.MaximizeVideoCommand.Execute(null);
                     e.Handled = true;
                 }
 
@@ -961,7 +1108,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_viewModel.IsClearQueuePending && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
+        if (!_viewModel.IsClearQueuePending && !_viewModel.IsLocalModePending && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
         {
             e.Handled = true;
         }

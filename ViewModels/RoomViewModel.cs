@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.Input;
@@ -10,6 +11,8 @@ namespace playroom.ViewModels;
 /// <summary>Connection details and the live member list for one window.</summary>
 public sealed class RoomViewModel : ViewModelBase
 {
+    private RoomMemberViewModel? _observedLocalMember;
+
     // stores everything the room tab shows about the current room
     public RoomViewModel(
         string name,
@@ -24,7 +27,50 @@ public sealed class RoomViewModel : ViewModelBase
         LanAddress = lanAddress;
         HasPassword = hasPassword;
 
-        Members.CollectionChanged += (_, _) => OnPropertyChanged(nameof(MemberCountText));
+        Members.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(MemberCountText));
+            SyncObservedLocalMember();
+        };
+    }
+
+    private void SyncObservedLocalMember()
+    {
+        var next = LocalMember;
+        if (ReferenceEquals(_observedLocalMember, next))
+        {
+            return;
+        }
+
+        if (_observedLocalMember is not null)
+        {
+            _observedLocalMember.PropertyChanged -= OnLocalMemberPropertyChanged;
+        }
+
+        _observedLocalMember = next;
+        if (_observedLocalMember is not null)
+        {
+            _observedLocalMember.PropertyChanged += OnLocalMemberPropertyChanged;
+        }
+
+        NotifyLocalRoleChanged();
+    }
+
+    private void OnLocalMemberPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RoomMemberViewModel.Role) or nameof(RoomMemberViewModel.RolePermissions))
+        {
+            NotifyLocalRoleChanged();
+        }
+    }
+
+    private void NotifyLocalRoleChanged()
+    {
+        OnPropertyChanged(nameof(LocalMember));
+        OnPropertyChanged(nameof(HasLocalMember));
+        OnPropertyChanged(nameof(LocalRoleText));
+        OnPropertyChanged(nameof(LocalRolePermissions));
+        OnPropertyChanged(nameof(LocalRoleSummary));
     }
 
     public string Name { get; }
@@ -46,13 +92,23 @@ public sealed class RoomViewModel : ViewModelBase
     // the member that represents this app instance
     public RoomMemberViewModel? LocalMember => Members.FirstOrDefault(member => member.IsLocal);
 
+    public bool HasLocalMember => LocalMember is not null;
+
+    public string LocalRoleText => LocalMember?.RoleText ?? "";
+
+    public string LocalRolePermissions => LocalMember?.RolePermissions ?? "";
+
+    public string LocalRoleSummary => LocalMember is { } local
+        ? $"Your role: {local.RoleText} · {local.RolePermissions}"
+        : "";
+
     public bool HasJoinCode => JoinCode.Length > 0;
 
     public bool HasLanAddress => LanAddress.Length > 0;
 
-    public string JoinCodeText => HasJoinCode ? JoinCode : "—";
+    public string JoinCodeText => HasJoinCode ? JoinCode : "-";
 
-    public string LanAddressText => HasLanAddress ? LanAddress : "—";
+    public string LanAddressText => HasLanAddress ? LanAddress : "-";
 
     public string PasswordText => HasPassword ? "Required" : "None";
 
@@ -145,6 +201,8 @@ public sealed class RoomMemberViewModel : ViewModelBase
             if (SetProperty(ref _role, value))
             {
                 OnPropertyChanged(nameof(RoleText));
+                OnPropertyChanged(nameof(RolePermissions));
+                OnPropertyChanged(nameof(RoleTooltip));
                 OnPropertyChanged(nameof(SelectedRole));
             }
         }
@@ -157,4 +215,8 @@ public sealed class RoomMemberViewModel : ViewModelBase
         System.Globalization.StringInfo.GetNextTextElement(Name).ToUpperInvariant();
 
     public string RoleText => Role.ToString();
+
+    public string RolePermissions => Role.PermissionsSummary();
+
+    public string RoleTooltip => $"{RoleText}: {RolePermissions}";
 }

@@ -36,6 +36,12 @@ public sealed class NullMediaPlayer : IMediaPlayer
         remove { }
     }
 
+    public event Action<bool>? BufferingChanged
+    {
+        add { }
+        remove { }
+    }
+
     public event Action? MediaEnded
     {
         add { }
@@ -49,6 +55,12 @@ public sealed class NullMediaPlayer : IMediaPlayer
     }
 
     public event Action<int, bool>? ExternalAudioChanged
+    {
+        add { }
+        remove { }
+    }
+
+    public event Action<MediaQualityInfo?>? MediaQualityChanged
     {
         add { }
         remove { }

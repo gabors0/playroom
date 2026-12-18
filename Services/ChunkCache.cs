@@ -18,6 +18,7 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
     private bool _disposed;
 
     internal string? FilePath => _disk?.Name;
+    internal int Capacity => _slots.Length;
 
     public long OccupiedBytes
     {
@@ -88,6 +89,26 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
         }
     }
 
+    // returns the last contiguous cached chunk index starting at startIndex, or -1 if startIndex is absent
+    public int ContiguousEnd(Guid id, int startIndex, int maxIndex)
+    {
+        lock (_gate)
+        {
+            if (!_files.TryGetValue(id, out var map) || !map.ContainsKey(startIndex))
+            {
+                return -1;
+            }
+
+            var end = startIndex;
+            while (end < maxIndex && map.ContainsKey(end + 1))
+            {
+                end++;
+            }
+
+            return end;
+        }
+    }
+
     // keep the host's only copy of a completed upload if the uploader leaves
     public bool PinIfComplete(MediaOffer file)
     {
@@ -103,7 +124,8 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
         }
     }
 
-    public Guid Write(MediaOffer file, int index, byte[] bytes, CancellationToken cancellation)
+    public Guid Write(MediaOffer file, int index, byte[] bytes, CancellationToken cancellation,
+        Func<Guid, int, bool>? isProtected = null)
     {
         lock (_gate)
         {
@@ -120,28 +142,33 @@ internal sealed class ChunkCache(int capacity = 4096) : IDisposable
             }
 
             _disk ??= Open();
-            for (var attempt = 0; attempt < _slots.Length; attempt++)
+            // pass 0 skips pinned and protected active read-ahead slots; pass 1 falls back to any unpinned slot
+            for (var pass = 0; pass < (isProtected is null ? 1 : 2); pass++)
             {
-                var slot = _cursor;
-                _cursor = (_cursor + 1) % _slots.Length;
-                var old = _slots[slot];
-                if (_pinned.Contains(old.File))
+                for (var attempt = 0; attempt < _slots.Length; attempt++)
                 {
-                    continue;
-                }
+                    var slot = _cursor;
+                    _cursor = (_cursor + 1) % _slots.Length;
+                    var old = _slots[slot];
+                    if (old.File != Guid.Empty && (_pinned.Contains(old.File) ||
+                            (pass == 0 && isProtected?.Invoke(old.File, old.Index) == true)))
+                    {
+                        continue;
+                    }
 
-                _files.GetValueOrDefault(old.File)?.Remove(old.Index);
-                _slots[slot] = default;
-                _disk.Position = (long)slot * MediaOffer.BlockSize;
-                _disk.Write(bytes);
-                _slots[slot] = (file.FileId, index);
-                if (!_files.TryGetValue(file.FileId, out var map))
-                {
-                    _files[file.FileId] = map = new();
-                }
+                    _files.GetValueOrDefault(old.File)?.Remove(old.Index);
+                    _slots[slot] = default;
+                    _disk.Position = (long)slot * MediaOffer.BlockSize;
+                    _disk.Write(bytes);
+                    _slots[slot] = (file.FileId, index);
+                    if (!_files.TryGetValue(file.FileId, out var map))
+                    {
+                        _files[file.FileId] = map = new();
+                    }
 
-                map[index] = slot;
-                return old.File;
+                    map[index] = slot;
+                    return old.File;
+                }
             }
 
             // when all slots are pinned, the caller can still stream the requested bytes

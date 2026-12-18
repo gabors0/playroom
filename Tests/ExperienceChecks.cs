@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using playroom.Views;
@@ -21,6 +22,19 @@ internal static class ExperienceChecks
     {
         var settings = new JsonSettingsService(Path.Combine(directory.FullName, "appearance.json"));
         var sampleBg = CreateTestPng(directory, "custom-bg.png");
+        static bool IsAlphabetical(IReadOnlyList<DokiTheme> list)
+        {
+            for (var i = 1; i < list.Count; i++)
+            {
+                var cmp = StringComparer.InvariantCultureIgnoreCase.Compare(list[i - 1].Name, list[i].Name);
+                if (cmp == 0)
+                    cmp = StringComparer.InvariantCultureIgnoreCase.Compare(list[i - 1].Group, list[i].Group);
+                if (cmp > 0) return false;
+            }
+            return true;
+        }
+
+        string selectedDokiId;
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
@@ -48,15 +62,22 @@ internal static class ExperienceChecks
             Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 && !vm.CanCustomizeAccent,
                 "inline color circle activates preset and updates selection indicator");
 
-            // test Doki theme catalog, filter, selection, and local custom background image
+            // test Doki theme catalog, alphabetical ordering, filter, selection, and local custom background image
             Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
                 "embedded Doki Theme catalog loaded");
+            Check(IsAlphabetical(vm.DokiThemes) && IsAlphabetical(vm.FilteredDokiThemes),
+                "Doki themes are sorted alphabetically when unfiltered");
+            vm.DokiFilter = "re zero";
+            Check(vm.FilteredDokiThemes.Length >= 3 && IsAlphabetical(vm.FilteredDokiThemes),
+                "Doki filter keeps results sorted alphabetically");
             vm.DokiFilter = "zero two";
             Check(vm.FilteredDokiThemes.Length > 0 &&
+                  IsAlphabetical(vm.FilteredDokiThemes) &&
                   vm.FilteredDokiThemes.All(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase) ||
                       t.DisplayName.Contains("Zero Two", StringComparison.OrdinalIgnoreCase)),
-                "Doki filter narrows themes by character");
+                "Doki filter narrows themes by character in alphabetical order");
             var doki = vm.FilteredDokiThemes[0];
+            selectedDokiId = doki.Id;
             vm.SelectedDokiTheme = doki;
             Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork && vm.Presets.All(p => !p.IsSelected),
                 "Doki theme selected without auto-downloading artwork and clears palette circle indicator");
@@ -69,32 +90,241 @@ internal static class ExperienceChecks
         Check(restored.Preset.Name == "Aurora" &&
             restored.ThemePreference == ThemePreference.Black &&
             restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48" &&
-            restored.HasDokiTheme && restored.HasCustomBackground,
-            "theme, AMOLED black, accent, Doki theme, and custom background survive restart");
+            restored.HasDokiTheme && restored.SelectedDokiTheme?.Id == selectedDokiId &&
+            restored.FilteredDokiThemes.Contains(restored.SelectedDokiTheme) &&
+            IsAlphabetical(restored.FilteredDokiThemes) &&
+            restored.HasCustomBackground,
+            "theme, AMOLED black, accent, sorted Doki theme selection, and custom background survive restart");
         restored.ClearCustomBackgroundCommand.Execute(null);
         Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage, "clearing custom background removes image");
         restored.UseDefaultThemeCommand.Execute(null);
         Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
             "UseDefaultThemeCommand restores Default preset and clears Doki theme");
         restored.ThemePreference = ThemePreference.System;
+        CheckRolePermissions();
+        await CheckVideoQualityMenuAsync(directory);
+        await CheckBackgroundSurfacesAsync(directory);
         await CheckVideoFullscreenAsync(directory);
         await CheckControlsAsync(directory);
+    }
+
+    private static async Task CheckVideoQualityMenuAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "quality-menu.json"));
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var match = new VideoMatch("https://www.youtube.com/watch?v=aqz-KE_bpKQ", "Big Buck Bunny", "Blender", "Blender", "10:00", "1K views");
+            vm.SetMatchesForTest([match]);
+            vm.DiscoverOpen = true;
+            await Until(() => window.GetVisualDescendants().OfType<DropDownButton>()
+                .Any(b => b.IsEffectivelyVisible && Equals(b.Content, "+ Video")), "video quality DropDownButton visible");
+            var button = window.GetVisualDescendants().OfType<DropDownButton>()
+                .Single(b => b.IsEffectivelyVisible && Equals(b.Content, "+ Video"));
+            var flyout = button.Flyout as MenuFlyout
+                ?? throw new InvalidOperationException("Expected MenuFlyout on + Video DropDownButton");
+            flyout.ShowAt(button);
+            await Task.Delay(50);
+            var items = flyout.Items.OfType<MenuItem>().ToArray();
+            Check(items.Length == LinkImport.Qualities.Length &&
+                  items[0].Header as string == "2160p" &&
+                  items[^1].Header as string == "360p",
+                $"video quality menu shows all {LinkImport.Qualities.Length} resolutions (got {items.Length})");
+            Check(items.All(i => i.Bounds.Width > 20 && i.Bounds.Height > 10),
+                $"every quality MenuItem renders with non-empty bounds ({items[0].Bounds.Width:0.#}x{items[0].Bounds.Height:0.#})");
+            Check(items.All(i => ReferenceEquals(i.CommandParameter, match) ||
+                                 ReferenceEquals((i.DataContext as VideoMatchViewModel)?.Match, match)),
+                "every quality MenuItem resolves the search result VideoMatch");
+            flyout.Hide();
+            vm.DiscoverOpen = false;
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static void CheckRolePermissions()
+    {
+        foreach (var role in Enum.GetValues<RoomRole>())
+        {
+            var summary = role.PermissionsSummary();
+            Check(summary.Contains("control playback", StringComparison.OrdinalIgnoreCase) == role.CanControlPlayback(),
+                $"{role} summary matches CanControlPlayback");
+            Check(summary.Contains("edit queue", StringComparison.OrdinalIgnoreCase) == role.CanEditQueue(),
+                $"{role} summary matches CanEditQueue");
+            Check(summary.Contains("add tracks", StringComparison.OrdinalIgnoreCase) == role.CanAddMedia(),
+                $"{role} summary matches CanAddMedia");
+            Check(summary.Contains("manage members", StringComparison.OrdinalIgnoreCase) == role.CanManageMembers(),
+                $"{role} summary matches CanManageMembers");
+            var converted = RoomRoleConverters.PermissionsSummary.Convert(role, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture);
+            Check(Equals(converted, summary), $"{role} converter matches PermissionsSummary");
+        }
+        Check(RoomRole.Guest.PermissionsSummary().Contains("Listen", StringComparison.OrdinalIgnoreCase),
+            "Guest summary explains listen-only access");
+
+        var room = new RoomViewModel("Study room", RoomConnectionKind.JoinedWithCode, "ABCD-123", "", false);
+        var local = new RoomMemberViewModel("Alex", RoomRole.Guest, isLocal: true);
+        room.AddMember(local);
+        var summaryChanged = false;
+        room.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(RoomViewModel.LocalRoleSummary)) summaryChanged = true; };
+        Check(room.HasLocalMember && room.LocalRoleSummary.Contains("Guest") &&
+              room.LocalRoleSummary.Contains(RoomRole.Guest.PermissionsSummary()),
+            "RoomViewModel exposes local role summary");
+        local.Role = RoomRole.Member;
+        Check(summaryChanged && room.LocalRoleSummary.Contains("Member") &&
+              room.LocalRoleSummary.Contains(RoomRole.Member.PermissionsSummary()) &&
+              local.RoleTooltip.Contains(RoomRole.Member.PermissionsSummary()),
+            "local role summary and tooltip update live when role changes");
+
+        // HostedRoom denial messages name the needed role and action while keeping 'role'
+        var hosted = new HostedRoom("Host", "Room", "");
+        var guestId = Guid.NewGuid();
+        hosted.Join(guestId, new JoinRequest("Listener", "", null, RoomSession.Protocol));
+        var addDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Add), _ => false).Error ?? "";
+        var queueDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Clear), _ => false).Error ?? "";
+        var playDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Play), _ => false).Error ?? "";
+        var memberDenied = hosted.Apply(guestId, new RoomCommand(RoomAction.Kick, hosted.OwnerId), _ => false).Error ?? "";
+        Check(addDenied.Contains("role") && addDenied.Contains("Member") && addDenied.Contains("add"),
+            $"Add denial names required role ({addDenied})");
+        Check(queueDenied.Contains("role") && queueDenied.Contains("Admin") && queueDenied.Contains("queue"),
+            $"Queue edit denial names required role ({queueDenied})");
+        Check(playDenied.Contains("role") && playDenied.Contains("Admin") && playDenied.Contains("playback"),
+            $"Playback denial names required role ({playDenied})");
+        Check(memberDenied.Contains("role") && memberDenied.Contains("Owner") && memberDenied.Contains("members"),
+            $"Member management denial names required role ({memberDenied})");
+    }
+
+    private static async Task CheckBackgroundSurfacesAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bg-surfaces.json"));
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            static Color ResourceColor(Window w, string key)
+            {
+                Check(w.TryFindResource(key, w.ActualThemeVariant, out var value) && value is ISolidColorBrush brush,
+                    $"resource '{key}' resolves to a SolidColorBrush");
+                return ((ISolidColorBrush)value!).Color;
+            }
+
+            // without a background image, opaque surfaces and transparent tab/list backgrounds stay unchanged
+            vm.ThemePreference = ThemePreference.Dark;
+            window.UpdateLayout();
+            Check(ResourceColor(window, "PlayroomSurfaceBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomToolbarBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomCardBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomModalBackground").A == 0xFF &&
+                  ResourceColor(window, "PlayroomTabStripBackground").A == 0x00 &&
+                  ResourceColor(window, "PlayroomListBackground").A == 0x00,
+                "without background image, all primary surfaces are opaque and tab/list slots stay transparent");
+
+            // exercise custom background across Light, Dark, Black AMOLED and Doki at low & high opacity
+            var sampleBg = CreateTestPng(directory, "surfaces-bg.png");
+            vm.SetCustomBackground(sampleBg);
+            await Until(() => vm.HasWindowBackgroundImage, "custom background image loaded for surface checks");
+            vm.CreateRoomCommand.Execute(null);
+            window.UpdateLayout();
+
+            var doki = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
+            var scenarios = new (string Label, ThemePreference Theme, DokiTheme? Doki, double Opacity)[]
+            {
+                ("Light 10%", ThemePreference.Light, null, 0.10),
+                ("Light 100%", ThemePreference.Light, null, 1.00),
+                ("Dark 30%", ThemePreference.Dark, null, 0.30),
+                ("Dark 100%", ThemePreference.Dark, null, 1.00),
+                ("AMOLED 30%", ThemePreference.Black, null, 0.30),
+                ("AMOLED 100%", ThemePreference.Black, null, 1.00),
+                ("Doki 30%", ThemePreference.Dark, doki, 0.30),
+                ("Doki 100%", ThemePreference.Dark, doki, 1.00),
+            };
+
+            byte? lowAlpha = null;
+            byte? highAlpha = null;
+            foreach (var s in scenarios)
+            {
+                vm.SelectedDokiTheme = s.Doki;
+                vm.ThemePreference = s.Theme;
+                vm.BackgroundOpacity = s.Opacity;
+                window.UpdateLayout();
+
+                var surface = ResourceColor(window, "PlayroomSurfaceBackground");
+                var toolbar = ResourceColor(window, "PlayroomToolbarBackground");
+                var tabStrip = ResourceColor(window, "PlayroomTabStripBackground");
+                var card = ResourceColor(window, "PlayroomCardBackground");
+                var list = ResourceColor(window, "PlayroomListBackground");
+                var modal = ResourceColor(window, "PlayroomModalBackground");
+                var fill0 = ResourceColor(window, "SemiColorFill0");
+                var fill1 = ResourceColor(window, "SemiColorFill1");
+
+                Check(surface.A == toolbar.A && toolbar.A == tabStrip.A && surface.A is >= 0x98 and <= 0xF2,
+                    $"{s.Label}: surface, toolbar and tab strip share one translucency ({surface.A})");
+                Check(card == list && card.A <= 0x20,
+                    $"{s.Label}: nested cards and lists use a light tint without stacking ({card.A})");
+                Check(modal.A >= 0xF0, $"{s.Label}: modals stay nearly opaque ({modal.A})");
+                Check(fill0.A is > 0 and <= 0x40 && fill1.A is > 0 and <= 0x40,
+                    $"{s.Label}: Semi control fills stay consistently translucent ({fill0.A}, {fill1.A})");
+
+                if (s.Label == "Dark 30%") lowAlpha = surface.A;
+                if (s.Label == "Dark 100%") highAlpha = surface.A;
+            }
+            Check(lowAlpha > highAlpha, $"higher background opacity lowers surface veil ({lowAlpha} -> {highAlpha})");
+
+            // verify TabControl header panel uses PlayroomTabStripBackground without painting behind tab content
+            var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+            var dockPanels = wideTabs.GetVisualDescendants().OfType<DockPanel>().First().Children.OfType<Panel>().ToList();
+            Check(dockPanels.Count >= 2 &&
+                  dockPanels[0].Background is ISolidColorBrush headerBrush &&
+                  headerBrush.Color == ResourceColor(window, "PlayroomTabStripBackground") &&
+                  dockPanels[1].Background is null,
+                "TabControl paints header strip with PlayroomTabStripBackground without stacking behind tab content");
+
+            // verify no PlayroomToolbarBackground border sits inside a PlayroomSurfaceBackground ancestor
+            var surfaceBrush = (ISolidColorBrush)window.FindResource("PlayroomSurfaceBackground")!;
+            var toolbarBrush = (ISolidColorBrush)window.FindResource("PlayroomToolbarBackground")!;
+            var toolbars = window.GetVisualDescendants().OfType<Border>()
+                .Where(b => ReferenceEquals(b.Background, toolbarBrush))
+                .ToList();
+            Check(toolbars.Count >= 4, $"found toolbar borders to audit ({toolbars.Count})");
+            foreach (var bar in toolbars)
+            {
+                var stacked = bar.GetVisualAncestors().OfType<Panel>().Any(p => ReferenceEquals(p.Background, surfaceBrush)) ||
+                              bar.GetVisualAncestors().OfType<Border>().Any(b => ReferenceEquals(b.Background, surfaceBrush)) ||
+                              bar.GetVisualAncestors().OfType<ScrollViewer>().Any(sv => ReferenceEquals(sv.Background, surfaceBrush));
+                Check(!stacked, "toolbar surface does not stack on PlayroomSurfaceBackground");
+            }
+
+            vm.ClearCustomBackgroundCommand.Execute(null);
+            vm.SelectedDokiTheme = null;
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static async Task CheckVideoFullscreenAsync(DirectoryInfo directory)
     {
         var settings = new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen.json"));
-        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var player = new FakeMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
         var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
         window.Show();
         try
         {
             var sampleVideo = Path.Combine(directory.FullName, "sample.mp4");
             File.WriteAllBytes(sampleVideo, [0x00, 0x00, 0x00, 0x18]);
+            var sampleAudio = CreateTestWav(directory, "sample-audio.wav", seconds: 10);
             vm.CreateRoomCommand.Execute(null);
             await vm.AddLocalFilesAsync([sampleVideo]);
             await Until(() => vm.Queue.Count == 1, "video added to room queue");
             vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.IsPlaying, "video started playing");
 
             var overlay = window.FindControl<Panel>("FullscreenVideoOverlay")
                 ?? throw new InvalidOperationException("FullscreenVideoOverlay not found");
@@ -107,17 +337,40 @@ internal static class ExperienceChecks
             var inlineScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
             var inlineContainer = inlineScreen.FindAncestorOfType<Border>()
                 ?? throw new InvalidOperationException("Inline video container not found");
-            Check(vm.Player.HasVideo && vm.ShowInlineVideo && !vm.ShowVideoLarge && !overlay.IsVisible,
+            Check(vm.Player.HasVideo && vm.ShowInlineVideo && !vm.ShowVideoLarge &&
+                  vm.VideoViewMode == VideoViewMode.Inline && !overlay.IsVisible,
                 "normal video playback shows inline video only");
             Check(Math.Abs(inlineContainer.Bounds.Height - 220) <= 1,
                 $"inline video container is 220px tall (got {inlineContainer.Bounds.Height:0.#})");
 
-            // enter fullscreen
-            vm.TheaterCommand.Execute(null);
+            // enter in-window maximize via T shortcut without changing WindowState
+            Check(window.WindowState == WindowState.Normal, "window starts in Normal state");
+            window.KeyPressQwerty(PhysicalKey.T, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.T, RawInputModifiers.None);
             await Until(() => overlay.IsEffectivelyVisible &&
                               Math.Abs(overlay.Bounds.Width - window.ClientSize.Width) <= 1 &&
                               Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
-                "fullscreen overlay fills window bounds");
+                "in-window video overlay fills client area");
+            Check(vm.IsVideoWindowMaximized && !vm.IsVideoFullscreen && vm.ShowVideoLarge &&
+                  !vm.ShowInlineVideo && window.WindowState == WindowState.Normal,
+                "in-window maximize keeps WindowState normal");
+
+            // resizing and maximizing the window while in in-window mode keeps the overlay active and sized
+            window.Width = 1080;
+            window.Height = 620;
+            await Until(() => Math.Abs(overlay.Bounds.Width - 1080) <= 1 && Math.Abs(overlay.Bounds.Height - 620) <= 1,
+                "in-window video overlay resizes with the window");
+            window.WindowState = WindowState.Maximized;
+            Check(vm.IsVideoWindowMaximized && window.WindowState == WindowState.Maximized,
+                "user can maximize the window while in in-window video mode");
+
+            // switch from in-window -> fullscreen (saves Maximized pre-fullscreen state)
+            vm.TheaterCommand.Execute(null);
+            await Until(() => vm.IsVideoFullscreen && window.WindowState == WindowState.FullScreen &&
+                              overlay.IsEffectivelyVisible &&
+                              Math.Abs(overlay.Bounds.Width - window.ClientSize.Width) <= 1 &&
+                              Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
+                "switching in-window to fullscreen enters OS fullscreen");
             var fullscreenScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
             Check(vm.ShowVideoLarge && !vm.ShowInlineVideo && !ReferenceEquals(fullscreenScreen, inlineScreen),
                 "fullscreen switches to dedicated VideoScreen");
@@ -143,22 +396,65 @@ internal static class ExperienceChecks
             vm.Player.PlayPauseCommand.Execute(null);
             await Until(() => !vm.Player.IsPlaying && !controls.IsVisible, "paused frames also hide the overlay");
 
-            // exit fullscreen
-            vm.TheaterCommand.Execute(null);
+            // switch from fullscreen -> in-window restores the pre-fullscreen Maximized WindowState
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized && !vm.IsVideoFullscreen && vm.ShowVideoLarge &&
+                  overlay.IsEffectivelyVisible && window.WindowState == WindowState.Maximized,
+                "switching fullscreen to in-window restores prior Maximized window state");
+
+            // Esc leaves in-window mode without changing WindowState
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             await Until(() => !overlay.IsVisible &&
                               window.GetVisualDescendants().OfType<VideoScreen>().Count(s => s.IsEffectivelyVisible) == 1,
-                "exiting fullscreen restores inline video");
+                "Esc exits in-window mode and restores inline video");
             var restoredScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
             Check(!vm.ShowVideoLarge && vm.ShowInlineVideo && ReferenceEquals(restoredScreen, inlineScreen) &&
-                  wideTabs.IsEffectivelyVisible,
-                "exiting fullscreen restores inline video and wide layout cleanly");
+                  wideTabs.IsEffectivelyVisible && window.WindowState == WindowState.Maximized,
+                "exiting in-window mode restores inline video and keeps window state");
 
+            // entering and leaving fullscreen from Normal restores Normal state
+            window.WindowState = WindowState.Normal;
+            vm.TheaterCommand.Execute(null);
+            Check(vm.IsVideoFullscreen && window.WindowState == WindowState.FullScreen, "fullscreen entered from Normal");
+            vm.TheaterCommand.Execute(null);
+            Check(vm.VideoViewMode == VideoViewMode.Inline && window.WindowState == WindowState.Normal,
+                "exiting fullscreen restores Normal window state");
+
+            // mode ends when video ends
+            vm.Player.PlayPauseCommand.Execute(null);
+            await Until(() => player.IsPlaying, "video resumed before end check");
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized, "entered in-window mode before video end");
+            player.RaiseEnded();
+            await Until(() => !vm.Player.HasVideo && vm.VideoViewMode == VideoViewMode.Inline && !overlay.IsVisible,
+                "video ending exits in-window maximize mode");
+
+            // mode ends when switching to audio
+            await vm.AddLocalFilesAsync([sampleAudio]);
+            await Until(() => vm.Queue.Count == 2, "audio track added alongside video");
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.HasVideo, "video active again");
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized, "entered in-window mode before audio switch");
+            vm.PlayTrackCommand.Execute(vm.Queue[1]);
+            await Until(() => !vm.Player.HasVideo && vm.VideoViewMode == VideoViewMode.Inline && !overlay.IsVisible,
+                "switching to audio exits in-window maximize mode");
+
+            // mode ends when leaving the room
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.HasVideo, "video active before clear and leave checks");
             vm.ClearQueueCommand.Execute(null);
             Check(vm.IsClearQueuePending && vm.ClearQueueMessage.Contains("everyone"), "room clear explains its scope");
             await vm.AddLocalFilesAsync([sampleVideo]);
             vm.ConfirmClearQueueCommand.Execute(null);
-            Check(!vm.IsClearQueuePending && vm.Queue.Count == 2, "queue changes invalidate a pending confirmation");
+            Check(!vm.IsClearQueuePending && vm.Queue.Count == 3, "queue changes invalidate a pending confirmation");
+
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(vm.IsVideoWindowMaximized && overlay.IsVisible, "in-window maximize active before leaving room");
             vm.LeaveRoomCommand.Execute(null);
+            Check(vm.VideoViewMode == VideoViewMode.Inline && !vm.ShowVideoLarge && !overlay.IsVisible,
+                "leaving room exits in-window maximize mode");
         }
         finally
         {
@@ -321,6 +617,52 @@ internal static class ExperienceChecks
             Check(blockedDown.Handled && blockedUp.Handled && !buttonClicked,
                 "Space still prevents focused Button click when playback control is unavailable");
 
+            // local mode toggles immediately outside a room, and confirms before leaving a networked room
+            vm.ToggleLocalModeCommand.Execute(null);
+            Check(vm.IsLocalMode && !vm.IsLocalModePending, "local mode enables immediately outside a room");
+            vm.ToggleLocalModeCommand.Execute(null);
+            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "local mode disables immediately without a prompt");
+
+            vm.NewRoomNameDraft = "Local Mode Check";
+            vm.CreateRoomCommand.Execute(null);
+            await Until(() => vm.IsInNetworkedRoom, "host room created for local mode confirmation check");
+
+            // open Settings tab so the LocalModeToggle in SettingsView is realized
+            window.KeyPressQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
+            window.KeyReleaseQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
+            window.UpdateLayout();
+            var localModeToggle = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .FirstOrDefault(t => t.Name == "LocalModeToggle");
+            Check(localModeToggle is not null && localModeToggle.IsChecked == false,
+                "Settings local mode toggle starts unchecked in a networked room");
+
+            localModeToggle!.IsChecked = true;
+            window.UpdateLayout();
+            Check(vm.IsLocalModePending && !vm.IsLocalMode && vm.IsInNetworkedRoom &&
+                  vm.LocalModeMessage.Contains("close", StringComparison.OrdinalIgnoreCase),
+                "enabling local mode while hosting prompts and explains that the room will close");
+            await Until(() => localModeToggle.IsChecked == false,
+                "local mode toggle stays unchecked while confirmation modal is open");
+
+            var cancelLocalMode = window.FindControl<Button>("CancelLocalModeButton")!;
+            await Until(() => cancelLocalMode.IsFocused, "local mode confirmation focuses cancel");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && !vm.IsLocalMode && vm.IsInNetworkedRoom && localModeToggle.IsChecked == false,
+                "Escape cancels local mode confirmation and keeps the user in the room");
+
+            vm.ToggleLocalModeCommand.Execute(null);
+            Check(vm.IsLocalModePending && !vm.IsLocalMode && vm.IsInNetworkedRoom,
+                "ToggleLocalModeCommand also prompts when in a networked room");
+            vm.ConfirmLocalModeCommand.Execute(null);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && vm.IsLocalMode && !vm.IsInNetworkedRoom && localModeToggle.IsChecked == true,
+                "confirming local mode leaves the room and enables local mode");
+
+            vm.IsLocalMode = false;
+            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "disabling local mode works immediately");
+
             Console.WriteLine("PASS: slider scroll tooltips and Space playback shortcut");
         }
         finally
@@ -406,17 +748,24 @@ internal static class ExperienceChecks
         public event Action<TimeSpan>? PositionChanged;
         public event Action<TimeSpan>? DurationChanged;
         public event Action<bool>? PlaybackStateChanged;
-        public event Action? MediaEnded
+        public event Action<bool>? BufferingChanged
         {
             add { }
             remove { }
         }
+        public event Action? MediaEnded;
+        public void RaiseEnded() => MediaEnded?.Invoke();
         public event Action<string>? PlaybackError
         {
             add { }
             remove { }
         }
         public event Action<int, bool>? ExternalAudioChanged
+        {
+            add { }
+            remove { }
+        }
+        public event Action<MediaQualityInfo?>? MediaQualityChanged
         {
             add { }
             remove { }
@@ -515,6 +864,7 @@ internal static class ExperienceChecks
         await vm.AddLocalFilesAsync([audio, audio, audio]);
         vm.Player.PlayPauseCommand.Execute(null);
         await SaveAsync("room");
+        vm.LinkDraft = "https://youtu.be/aqz-KE_bpKQ";
         await CheckQualityPickersAsync(vm, window);
         vm.LinkDraft = "daft punk";
         await SaveAsync("draft");
@@ -522,7 +872,6 @@ internal static class ExperienceChecks
         vm.ImportFormat = "Audio only";
         vm.DiscoverOpen = true;
         await SaveAsync("discover");
-        await CheckQualityPickersAsync(vm, window);
         vm.DiscoverOpen = false;
         if (sample != null)
         {
@@ -538,6 +887,7 @@ internal static class ExperienceChecks
             await SaveAsync("expanded-idle");
         }
         vm.LeaveRoomCommand.Execute(null);
+        await PreviewSyncDetailsAsync(vm, sample ?? audio, folder, SaveAsync);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
         vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
         vm.JoinForm = true;
@@ -546,6 +896,77 @@ internal static class ExperienceChecks
         await SaveAsync("compact");
         vm.IsLocalMode = true;
         await SaveAsync("solo");
+    }
+
+    // joins a real room as a guest, then fills the two minutes before it with made-up numbers for the charts
+    private static async Task PreviewSyncDetailsAsync(MainWindowViewModel vm, string media, string folder,
+        Func<string, Task> saveAsync)
+    {
+        using var engine = new LibVlcMediaPlayer();
+        using var host = new MainWindowViewModel(() => { }, engine,
+            new JsonSettingsService(Path.Combine(folder, "sync-preview.json")));
+        host.CreateRoomCommand.Execute(null);
+        await host.AddLocalFilesAsync([media]);
+        vm.JoinInput = host.CurrentRoom!.JoinCode;
+        await ((IAsyncRelayCommand)vm.JoinInputCommand).ExecuteAsync(null);
+        Check(vm.CurrentRoom is { IsHost: false, IsLocal: false }, "preview guest joined");
+        host.PlayTrackCommand.Execute(host.Queue[0]);
+        await Until(() => vm.Player.Position > 1, "preview guest playing");
+
+        vm.Preset = vm.Presets.First();
+        vm.SelectedDokiTheme = null;
+        vm.SyncDetails.History.Clear();
+        var now = Environment.TickCount64;
+        for (var age = 118; age > 0; age--)
+        {
+            var slow = age is > 48 and < 75;
+            var speed = (slow ? 620_000 : 3_400_000) + 350_000 * Math.Sin(age / 3d);
+            var stalled = age is > 52 and < 60;
+            vm.SyncDetails.History.Add(new SyncSample(now - age * 1000, speed, 0,
+                slow ? Math.Max(0, (age - 59) * 2.4) : Math.Min(54, (118 - age) * 1.6 + 8),
+                age is > 90 and < 95 ? null : stalled ? -60 * (60 - age) : 14 * Math.Sin(age / 5d),
+                42 + 9 * Math.Sin(age / 2d) + (slow ? 60 : 0), stalled));
+        }
+
+        vm.OpenSyncDetails(null);
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark, ThemePreference.Black })
+        {
+            vm.ThemePreference = theme;
+            await saveAsync($"sync-{theme}".ToLowerInvariant());
+        }
+
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark })
+        {
+            vm.ThemePreference = theme;
+            // start right after a live refresh, so the next one cannot replace the made-up state before the capture
+            var previous = vm.SyncDetails.LastSnapshot;
+            await Until(() => vm.SyncDetails.LastSnapshot != previous, "sync details refreshed");
+            var live = vm.SyncDetails.LastSnapshot!;
+            var slow = live.Transfer! with
+            {
+                CachedPercent = 12, PendingFetches = 4, RecentBytesPerSecond = 90_000, BufferedAheadSeconds = 2,
+                IsReadAheadWindowFull = false, ReachedEnd = false,
+            };
+            vm.SyncDetails.ApplySnapshot(live with { Transfer = slow }, vm.Player.CurrentTrack);
+            await saveAsync($"sync-warning-{theme}".ToLowerInvariant());
+            vm.SyncDetails.ApplySnapshot(live with { Transfer = slow with { RecentTimeouts = 2 } }, vm.Player.CurrentTrack);
+            await saveAsync($"sync-problem-{theme}".ToLowerInvariant());
+        }
+
+        vm.SyncDetails.Charts[0].HoverTick = vm.SyncDetails.History.Samples[60].TickMs;
+        await saveAsync("sync-hover");
+        vm.SyncDetails.Charts[0].HoverTick = null;
+        if (vm.Player.HasVideo)
+        {
+            vm.ShowVideoLarge = true;
+            await saveAsync("sync-expanded");
+            vm.ShowVideoLarge = false;
+        }
+
+        vm.SyncDetails.Close();
+        vm.LeaveRoomCommand.Execute(null);
+        host.LeaveRoomCommand.Execute(null);
+        File.Delete(Path.Combine(folder, "sync-preview.json"));
     }
 
     // needs real fonts, so it runs with the rendered previews

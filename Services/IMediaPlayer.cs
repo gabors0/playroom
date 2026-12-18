@@ -25,12 +25,17 @@ public interface IMediaPlayer : IDisposable
 
     event Action<bool>? PlaybackStateChanged;
 
+    event Action<bool>? BufferingChanged;
+
     event Action? MediaEnded;
 
     event Action<string>? PlaybackError;
 
     // raised when the OS audio mixer (PipeWire/PulseAudio/WASAPI) changes stream volume or mute externally
     event Action<int, bool>? ExternalAudioChanged;
+
+    // raised when the media engine parses or updates stream codec/quality metadata
+    event Action<MediaQualityInfo?>? MediaQualityChanged;
 
     bool Play(MediaSource source, TimeSpan? startPosition = null);
 

@@ -61,6 +61,7 @@ internal static class Program
                     LanChecks.CheckAddresses();
                     await SyncChecks.CheckTimingAsync();
                     await StreamingChecks.RunAsync();
+                    await BufferingChecks.RunAsync(directory);
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
                     await OsMediaChecks.RunAsync(directory, path, shorter);
@@ -74,6 +75,11 @@ internal static class Program
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
                     await OsMediaChecks.RunAsync(directory, path, shorter);
+                }
+                else if (args is ["--buffering"])
+                {
+                    await StreamingChecks.RunAsync();
+                    await BufferingChecks.RunAsync(directory);
                 }
                 else if (args is ["--missing-webrtc"])
                 {
@@ -186,6 +192,8 @@ internal static class Program
         Check(_vm.Queue.Count == 2, "queued shorter second track");
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.Position.TotalSeconds > 0.4, "host playing");
+        Check(_vm.CanSyncTrack(_vm.Queue[0]) && !_vm.CanSyncTrack(_vm.Queue[1]),
+            "sync now enabled for current local track, disabled for non-current local track");
 
         if (service != null)
         {
@@ -241,9 +249,13 @@ internal static class Program
         _vm.CreateRoomCommand.Execute(null);
         Check(_vm.CurrentRoom?.IsHost == true, "port reusable");
         _vm.IsLocalMode = true;
+        Check(_vm.IsLocalModePending && !_vm.IsLocalMode && _vm.CurrentRoom?.IsHost == true,
+            "enabling local mode while hosting requires confirmation");
+        _vm.ConfirmLocalModeCommand.Execute(null);
         await _vm.AddLocalFilesAsync([path]);
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.IsPlaying && _vm.CurrentRoom?.IsLocal == true, "solo mode still plays");
+        Check(!_vm.CanSyncTrack(_vm.Queue[0]), "sync now disabled in solo mode");
         _vm.IsLocalMode = false;
         Console.WriteLine(service == null ? "PASS: two-process room and solo playback" :
             "PASS: two-process WebRTC playback, upload and relay");

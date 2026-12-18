@@ -77,6 +77,14 @@ public sealed class QueueTrackViewModel : ViewModelBase
 
     public string? Album { get; }
 
+    public string ArtistText => string.IsNullOrWhiteSpace(Artist) ? "-" : Artist;
+
+    public string AlbumText => string.IsNullOrWhiteSpace(Album) ? "-" : Album;
+
+    public string? ArtistTooltip => string.IsNullOrWhiteSpace(Artist) ? null : Artist;
+
+    public string? AlbumTooltip => string.IsNullOrWhiteSpace(Album) ? null : Album;
+
     public string FileName { get; }
 
     public string DisplayTitle { get; }

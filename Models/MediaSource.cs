@@ -47,5 +47,5 @@ public sealed record TrackMetadata(
     string FileName)
 {
     public string DisplayTitle =>
-        string.IsNullOrWhiteSpace(Artist) ? Title : $"{Artist} — {Title}";
+        string.IsNullOrWhiteSpace(Artist) ? Title : $"{Artist} - {Title}";
 }

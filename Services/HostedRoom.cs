@@ -13,24 +13,33 @@ internal sealed class HostedRoom
     internal const string CodeMismatchError = "That room code does not match the host.";
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     internal const int MaxTracks = 250;
+    internal const long AutoPauseCooldownMs = 3000;
+    internal const long ManualOverrideCooldownMs = 5000;
+
     private readonly Dictionary<Guid, RoomMember> _members = new();
     private readonly Dictionary<Guid, Guid> _tokens = new();
     private readonly Dictionary<Guid, (RoomRole Role, long Expires)> _returning = new();
     private readonly List<RoomTrack> _queue = new();
+    private readonly HashSet<Guid> _buffering = new();
+    private readonly Func<long> _clock;
     private readonly string _password;
     private readonly string _name;
     private Playback _playback = Playback.Stopped;
+    private bool _pauseOnBuffer;
+    private bool _pausedForBuffer;
+    private long _autoPauseBlockedUntilMs;
 
     public Guid OwnerId { get; } = Guid.NewGuid();
     public string Code { get; }
 
-    public HostedRoom(string ownerName, string roomName, string password)
+    public HostedRoom(string ownerName, string roomName, string password, Func<long>? clock = null)
     {
         if (!ValidName(ownerName) || roomName.Length > 80 || password.Length > 128)
         {
             throw new InvalidDataException("Use a display name up to 48 characters, room name up to 80 and password up to 128.");
         }
 
+        _clock = clock ?? (() => Environment.TickCount64);
         _name = string.IsNullOrWhiteSpace(roomName) ? $"{ownerName}'s room" : roomName.Trim();
         _password = password;
         Code = RandomNumberGenerator.GetString(Alphabet, 7).Insert(4, "-");
@@ -54,7 +63,7 @@ internal sealed class HostedRoom
     public RoomUpdate Snapshot(Guid id) => new(
         new Welcome(id, _name, Code, _password.Length != 0, RoomSession.Protocol,
             _tokens.TryGetValue(id, out var token) ? token : null),
-        [.. _members.Values], [.. _queue], _playback);
+        [.. _members.Values], [.. _queue], _playback, Buffering: CurrentBuffering());
 
     public RoomUpdate Join(Guid id, JoinRequest request)
     {
@@ -76,7 +85,7 @@ internal sealed class HostedRoom
         var role = RoomRole.Guest;
         if (request.ReconnectToken is { } ticket)
         {
-            if (!_returning.Remove(ticket, out var previous) || previous.Expires <= Environment.TickCount64)
+            if (!_returning.Remove(ticket, out var previous) || previous.Expires <= _clock())
             {
                 return new(Error: "The previous connection cannot be resumed.");
             }
@@ -100,7 +109,7 @@ internal sealed class HostedRoom
         _members.Remove(id);
         if (_tokens.Remove(id, out var token) && interrupted && !kicked)
         {
-            var now = Environment.TickCount64;
+            var now = _clock();
             foreach (var expired in _returning.Where(pair => pair.Value.Expires <= now).Select(p => p.Key).ToArray())
             {
                 _returning.Remove(expired);
@@ -117,18 +126,43 @@ internal sealed class HostedRoom
         var update = MembershipChanged(kicked ? $"{member.Name} was removed by the owner." :
             $"{member.Name} left the room.");
         var removed = _queue.RemoveAll(t => t.UploaderId == id && !cached(t.File.FileId));
-        if (removed == 0)
+        if (removed > 0 && _queue.All(t => t.Id != _playback.TrackId))
         {
-            return update;
-        }
-
-        if (_queue.All(t => t.Id != _playback.TrackId))
-        {
+            var cleared = ClearBufferingState();
+            _autoPauseBlockedUntilMs = 0;
             _playback = Playback.Stopped;
-            return update with { Queue = [.. _queue], Playback = _playback };
+            return update with
+            {
+                Queue = [.. _queue],
+                Playback = _playback,
+                Buffering = cleared ? CurrentBuffering() : null,
+            };
         }
 
-        return update with { Queue = [.. _queue] };
+        if (removed > 0)
+        {
+            update = update with { Queue = [.. _queue] };
+        }
+
+        if (_buffering.Remove(id))
+        {
+            if (_pausedForBuffer && _buffering.Count == 0)
+            {
+                _pausedForBuffer = false;
+                var now = _clock();
+                _autoPauseBlockedUntilMs = now + AutoPauseCooldownMs;
+                var currentIndex = _queue.FindIndex(t => t.Id == _playback.TrackId);
+                if (currentIndex >= 0)
+                {
+                    var resumed = Select(currentIndex, true, _playback.PositionAt(now));
+                    return update with { Playback = resumed.Playback, Buffering = CurrentBuffering() };
+                }
+            }
+
+            return update with { Buffering = CurrentBuffering() };
+        }
+
+        return update;
     }
 
     private RoomUpdate MembershipChanged(string message) =>
@@ -175,6 +209,9 @@ internal sealed class HostedRoom
 
                 return Leave(command.Target, cached, kicked: true);
 
+            case RoomAction.SetBuffering:
+                return HandleBuffering(sender, command.Target, command.Flag == true);
+
             case RoomAction.ReplaceVideo when role.CanEditQueue():
                 var active = _queue.FindIndex(t => t.Id == command.Target && t.UploaderId == sender);
                 if (active < 0 || _playback.TrackId != command.Target ||
@@ -184,8 +221,11 @@ internal sealed class HostedRoom
                     _queue.Any(t => t.File.FileId == replacement.FileId))
                     return new(Error: "The video changed before the new quality was ready.");
                 _queue[active] = new RoomTrack(Guid.NewGuid(), replacement, sender, member.Name);
-                return Select(active, _playback.Playing, _playback.PositionAt(Environment.TickCount64))
-                    with { Queue = [.. _queue] };
+                var shouldPlayOnReplace = _playback.Playing || _pausedForBuffer;
+                var clearedOnReplace = ClearBufferingState();
+                _autoPauseBlockedUntilMs = 0;
+                return Select(active, shouldPlayOnReplace, _playback.PositionAt(_clock()))
+                    with { Queue = [.. _queue], Buffering = clearedOnReplace ? CurrentBuffering() : null };
 
             case RoomAction.Add when role.CanAddMedia():
                 if (command.Tracks is not { Length: > 0 } tracks || tracks.Length > MaxTracks - _queue.Count)
@@ -225,52 +265,206 @@ internal sealed class HostedRoom
 
                 if (command.Target == _playback.TrackId)
                 {
+                    var clearedOnRemove = ClearBufferingState();
+                    _autoPauseBlockedUntilMs = 0;
                     _playback = Playback.Stopped;
-                    return new(Queue: [.. _queue], Playback: _playback);
+                    return new(Queue: [.. _queue], Playback: _playback,
+                        Buffering: clearedOnRemove ? CurrentBuffering() : null);
                 }
 
                 return new(Queue: [.. _queue]);
 
             case RoomAction.Clear when role.CanEditQueue():
                 _queue.Clear();
-                return new(Queue: [], Playback: _playback = Playback.Stopped);
+                var clearedOnClear = ClearBufferingState();
+                _autoPauseBlockedUntilMs = 0;
+                return new(Queue: [], Playback: _playback = Playback.Stopped,
+                    Buffering: clearedOnClear ? CurrentBuffering() : null);
         }
 
         if (!role.CanControlPlayback())
         {
-            return Denied();
+            return Denied(command.Action);
         }
 
         var index = _queue.FindIndex(track => track.Id == _playback.TrackId);
         switch (command.Action)
         {
+            case RoomAction.SetPauseOnBuffer:
+                var enabled = command.Flag == true;
+                if (_pauseOnBuffer == enabled)
+                {
+                    return new(Buffering: CurrentBuffering());
+                }
+
+                _pauseOnBuffer = enabled;
+                if (!enabled && HasActiveBufferingState())
+                {
+                    var wasAutoPaused = _pausedForBuffer;
+                    ClearBufferingState();
+                    _autoPauseBlockedUntilMs = 0;
+                    if (wasAutoPaused && index >= 0)
+                    {
+                        return Select(index, true, _playback.PositionAt(_clock())) with
+                        {
+                            Buffering = CurrentBuffering()
+                        };
+                    }
+                }
+
+                return new(Buffering: CurrentBuffering());
             case RoomAction.Play:
                 var requested = _queue.FindIndex(track => track.Id == command.Target);
-                return requested == -1 ? new(Error: "That track is no longer queued.") : Select(requested, true);
+                if (requested == -1)
+                {
+                    return new(Error: "That track is no longer queued.");
+                }
+
+                var sameTrack = _queue[requested].Id == _playback.TrackId;
+                var clearedOnPlay = ClearBufferingState();
+                _autoPauseBlockedUntilMs = sameTrack && clearedOnPlay ? _clock() + ManualOverrideCooldownMs : 0;
+                return Select(requested, true) with { Buffering = clearedOnPlay ? CurrentBuffering() : null };
             case RoomAction.Resume:
-                return index == -1 ? Select(0, true) : Select(index, true, _playback.PositionAt(Environment.TickCount64));
+                var clearedOnResume = ClearBufferingState();
+                if (clearedOnResume)
+                {
+                    _autoPauseBlockedUntilMs = _clock() + ManualOverrideCooldownMs;
+                }
+
+                var resumed = index == -1 ? Select(0, true) : Select(index, true, _playback.PositionAt(_clock()));
+                return clearedOnResume ? resumed with { Buffering = CurrentBuffering() } : resumed;
             case RoomAction.Pause when index >= 0:
-                return Select(index, false, _playback.PositionAt(Environment.TickCount64));
+                var clearedOnPause = ClearBufferingState();
+                _autoPauseBlockedUntilMs = 0;
+                var paused = Select(index, false, _playback.PositionAt(_clock()));
+                return clearedOnPause ? paused with { Buffering = CurrentBuffering() } : paused;
             case RoomAction.Seek when index >= 0 && command.Target == _playback.TrackId:
-                return Select(index, _playback.Playing, command.PositionMs);
+                var shouldPlayOnSeek = _playback.Playing || _pausedForBuffer;
+                var clearedOnSeek = ClearBufferingState();
+                if (clearedOnSeek)
+                {
+                    _autoPauseBlockedUntilMs = 0;
+                }
+
+                var sought = Select(index, shouldPlayOnSeek, command.PositionMs);
+                return clearedOnSeek ? sought with { Buffering = CurrentBuffering() } : sought;
             case RoomAction.Previous when index >= 0:
-                return Select(index == 0 || _playback.PositionAt(Environment.TickCount64) > 3000 ? index : index - 1,
-                    _playback.Playing);
+                var prevIndex = index == 0 || _playback.PositionAt(_clock()) > 3000 ? index : index - 1;
+                var shouldPlayOnPrev = _playback.Playing || _pausedForBuffer;
+                var clearedOnPrev = ClearBufferingState();
+                if (clearedOnPrev || prevIndex != index)
+                {
+                    _autoPauseBlockedUntilMs = 0;
+                }
+
+                var prev = Select(prevIndex, shouldPlayOnPrev);
+                return clearedOnPrev ? prev with { Buffering = CurrentBuffering() } : prev;
             case RoomAction.Next:
-                return Select(index + 1, _playback.Playing);
+                var shouldPlayOnNext = _playback.Playing || _pausedForBuffer;
+                var clearedOnNext = ClearBufferingState();
+                _autoPauseBlockedUntilMs = 0;
+                var next = Select(index + 1, shouldPlayOnNext);
+                return clearedOnNext ? next with { Buffering = CurrentBuffering() } : next;
             case RoomAction.Ended when sender == OwnerId && command.Target == _playback.TrackId &&
                                        _playback.Playing:
-                return Select(index + 1, true);
+                var clearedOnEnd = ClearBufferingState();
+                _autoPauseBlockedUntilMs = 0;
+                var ended = Select(index + 1, true);
+                return clearedOnEnd ? ended with { Buffering = CurrentBuffering() } : ended;
             case RoomAction.Failed when sender == OwnerId && command.Target == _playback.TrackId:
-                return new(Playback: _playback = Playback.Stopped);
+                var clearedOnFail = ClearBufferingState();
+                _autoPauseBlockedUntilMs = 0;
+                return new(Playback: _playback = Playback.Stopped,
+                    Buffering: clearedOnFail ? CurrentBuffering() : null);
             case RoomAction.Previous or RoomAction.Pause or RoomAction.Seek:
                 return new(Playback: _playback);
             default:
-                return Denied();
+                return Denied(command.Action);
         }
     }
 
-    private static RoomUpdate Denied() => new(Error: "Your role cannot perform this action.");
+    private RoomUpdate HandleBuffering(Guid sender, Guid targetTrackId, bool isBuffering)
+    {
+        if (!_pauseOnBuffer || targetTrackId == Guid.Empty || targetTrackId != _playback.TrackId ||
+            !CurrentTrackIsVideo())
+        {
+            return new();
+        }
+
+        var index = _queue.FindIndex(t => t.Id == _playback.TrackId);
+        if (index < 0)
+        {
+            return new();
+        }
+
+        var now = _clock();
+        if (isBuffering)
+        {
+            if (_pausedForBuffer)
+            {
+                return _buffering.Add(sender) ? new(Buffering: CurrentBuffering()) : new();
+            }
+
+            if (!_playback.Playing || now < _autoPauseBlockedUntilMs)
+            {
+                return new();
+            }
+
+            _buffering.Add(sender);
+            _pausedForBuffer = true;
+            return Select(index, false, _playback.PositionAt(now)) with { Buffering = CurrentBuffering() };
+        }
+
+        if (!_buffering.Remove(sender))
+        {
+            return new();
+        }
+
+        if (_pausedForBuffer && _buffering.Count == 0)
+        {
+            _pausedForBuffer = false;
+            _autoPauseBlockedUntilMs = now + AutoPauseCooldownMs;
+            return Select(index, true, _playback.PositionAt(now)) with { Buffering = CurrentBuffering() };
+        }
+
+        return new(Buffering: CurrentBuffering());
+    }
+
+    private RoomBuffering CurrentBuffering() => new(_pauseOnBuffer, _pausedForBuffer, [.. _buffering]);
+
+    private bool HasActiveBufferingState() => _pausedForBuffer || _buffering.Count > 0;
+
+    private bool ClearBufferingState()
+    {
+        var changed = _pausedForBuffer || _buffering.Count > 0;
+        _pausedForBuffer = false;
+        _buffering.Clear();
+        return changed;
+    }
+
+    private bool CurrentTrackIsVideo()
+    {
+        var current = _queue.Find(t => t.Id == _playback.TrackId);
+        return current is not null && MediaSource.VideoExtension(current.File.Extension);
+    }
+
+    // names the roles and permission needed, derived directly from RoomRoleExtensions
+    private static RoomUpdate Denied(RoomAction action)
+    {
+        var message = action switch
+        {
+            RoomAction.SetRole or RoomAction.Kick =>
+                $"Only the {RoomRoleExtensions.AllowedRolesText(r => r.CanManageMembers())} role can manage members.",
+            RoomAction.Add =>
+                $"Requires the {RoomRoleExtensions.AllowedRolesText(r => r.CanAddMedia())} role to add tracks.",
+            RoomAction.MoveUp or RoomAction.MoveDown or RoomAction.Remove or RoomAction.Clear or RoomAction.ReplaceVideo =>
+                $"Requires the {RoomRoleExtensions.AllowedRolesText(r => r.CanEditQueue())} role to edit the queue.",
+            RoomAction.Play or RoomAction.Resume or RoomAction.Pause or RoomAction.Seek or RoomAction.Previous or RoomAction.Next or RoomAction.SetPauseOnBuffer =>
+                $"Requires the {RoomRoleExtensions.AllowedRolesText(r => r.CanControlPlayback())} role to control playback.",
+            _ => "Your role cannot perform this action.",
+        };
+        return new(Error: message);
+    }
 
     private RoomUpdate Select(int index, bool playing, long position = 0)
     {
@@ -282,7 +476,7 @@ internal sealed class HostedRoom
         var track = _queue[index];
         var duration = (long)track.File.Metadata.Duration.TotalMilliseconds;
         position = Math.Clamp(position, 0, duration > 0 ? duration : (long)TimeSpan.FromDays(7).TotalMilliseconds);
-        var start = Environment.TickCount64 + (playing ? PlaybackSync.StartLeadMs : 0);
+        var start = _clock() + (playing ? PlaybackSync.StartLeadMs : 0);
         _playback = new Playback(track.Id, playing, position, start);
         return new(Playback: _playback);
     }

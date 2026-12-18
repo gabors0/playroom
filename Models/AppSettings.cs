@@ -18,7 +18,8 @@ public sealed record AppSettings(
     string CustomBackgroundPath = "",
     double BackgroundOpacity = 0.30,
     bool AudioOnly = false,
-    bool SignalingDisabled = false)
+    bool SignalingDisabled = false,
+    bool ShowMediaQuality = false)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
 }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia;
@@ -65,6 +66,33 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ThemePreference[] ThemePreferences { get; } =
         Enum.GetValues<ThemePreference>();
 
+    // reads the app version from assembly metadata, stripping any +git-sha suffix
+    public string AppVersionLabel { get; } = ReadAppVersionLabel();
+
+    private static string ReadAppVersionLabel()
+    {
+        var assembly = typeof(MainWindowViewModel).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plusIndex = informational.IndexOf('+');
+            var clean = (plusIndex >= 0 ? informational[..plusIndex] : informational).Trim();
+            if (clean.Length > 0)
+            {
+                return clean.StartsWith('v') || clean.StartsWith('V') ? clean : $"v{clean}";
+            }
+        }
+
+        var version = assembly.GetName().Version;
+        if (version is not null)
+        {
+            var build = version.Build >= 0 ? version.Build : 0;
+            return $"v{version.Major}.{version.Minor}.{build}";
+        }
+
+        return "v0.0.0";
+    }
+
     // when enabled, runs a solo local room and hides room/chat UI
     private bool _isLocalMode;
 
@@ -73,16 +101,19 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         get => _isLocalMode;
         set
         {
-            if (SetProperty(ref _isLocalMode, value))
+            if (value == _isLocalMode)
             {
-                SaveSettings(_settings with { LocalMode = value });
-                ApplyLocalMode(value);
-                OnPropertyChanged(nameof(IsInNetworkedRoom));
-                OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
-                OnPropertyChanged(nameof(IsReconnectingInRoom));
-                OnPropertyChanged(nameof(ImportLabel));
-                _sendChatMessageCommand.NotifyCanExecuteChanged();
+                return;
             }
+
+            if (value && IsInNetworkedRoom)
+            {
+                OnPropertyChanged(nameof(LocalModeMessage));
+                IsLocalModePending = true;
+                return;
+            }
+
+            SetLocalMode(value);
         }
     }
 
@@ -96,7 +127,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _currentRoom, value))
             {
+                if (value is null)
+                {
+                    IsLocalModePending = false;
+                }
                 OnPropertyChanged(nameof(IsUserInRoom));
+                OnPropertyChanged(nameof(LocalModeMessage));
                 OnPropertyChanged(nameof(InviteLink));
                 OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
@@ -328,6 +364,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ICommand ClearQueueCommand => _clearQueueCommand;
     public ICommand ConfirmClearQueueCommand { get; }
     public ICommand CancelClearQueueCommand { get; }
+    public ICommand ConfirmLocalModeCommand { get; }
+    public ICommand CancelLocalModeCommand { get; }
 
     private bool _isClearQueuePending;
     public bool IsClearQueuePending
@@ -339,6 +377,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public string ClearQueueMessage =>
         $"Remove {(Queue.Count == 1 ? "1 track" : $"all {Queue.Count} tracks")}" +
         (IsInNetworkedRoom ? " and stop playback for everyone?" : " and stop playback?");
+
+    private bool _isLocalModePending;
+    public bool IsLocalModePending
+    {
+        get => _isLocalModePending;
+        private set => SetProperty(ref _isLocalModePending, value);
+    }
+
+    public string LocalModeMessage => CurrentRoom?.IsHost == true
+        ? "Enabling local mode will close the current room and disconnect everyone."
+        : "Enabling local mode will leave the current room and stop synced playback.";
 
     public MainWindowViewModel()
         : this(static () => { }, new NullMediaPlayer())
@@ -433,6 +482,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }, () => CanEditQueue && HasQueueTracks);
         ConfirmClearQueueCommand = new RelayCommand(ConfirmClearQueue);
         CancelClearQueueCommand = new RelayCommand(() => IsClearQueuePending = false);
+        ConfirmLocalModeCommand = new RelayCommand(ConfirmLocalMode);
+        CancelLocalModeCommand = new RelayCommand(CancelLocalMode);
         CreateRoomCommand = new RelayCommand(CreateRoom);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
         JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
@@ -820,6 +871,34 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         NewRoomPasswordDraft = string.Empty;
         ClearStatusError();
         ClearCopyFeedback();
+    }
+
+    private void SetLocalMode(bool value)
+    {
+        IsLocalModePending = false;
+        if (SetProperty(ref _isLocalMode, value, nameof(IsLocalMode)))
+        {
+            SaveSettings(_settings with { LocalMode = value });
+            ApplyLocalMode(value);
+            OnPropertyChanged(nameof(IsInNetworkedRoom));
+            OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
+            OnPropertyChanged(nameof(IsReconnectingInRoom));
+            OnPropertyChanged(nameof(ImportLabel));
+            _sendChatMessageCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private void ConfirmLocalMode()
+    {
+        if (!IsLocalModePending) return;
+        SetLocalMode(true);
+    }
+
+    private void CancelLocalMode()
+    {
+        if (!IsLocalModePending) return;
+        IsLocalModePending = false;
+        OnPropertyChanged(nameof(IsLocalMode));
     }
 
     private void ApplyLocalMode(bool enabled)

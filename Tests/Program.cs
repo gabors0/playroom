@@ -249,6 +249,9 @@ internal static class Program
         _vm.CreateRoomCommand.Execute(null);
         Check(_vm.CurrentRoom?.IsHost == true, "port reusable");
         _vm.IsLocalMode = true;
+        Check(_vm.IsLocalModePending && !_vm.IsLocalMode && _vm.CurrentRoom?.IsHost == true,
+            "enabling local mode while hosting requires confirmation");
+        _vm.ConfirmLocalModeCommand.Execute(null);
         await _vm.AddLocalFilesAsync([path]);
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.IsPlaying && _vm.CurrentRoom?.IsLocal == true, "solo mode still plays");

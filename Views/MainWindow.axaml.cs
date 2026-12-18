@@ -149,6 +149,14 @@ public partial class MainWindow : Window
             }, DispatcherPriority.Input);
         }
 
+        if (e.PropertyName == nameof(MainWindowViewModel.IsLocalModePending) && _viewModel?.IsLocalModePending == true)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_viewModel?.IsLocalModePending == true) CancelLocalModeButton.Focus();
+            }, DispatcherPriority.Input);
+        }
+
         if (e.PropertyName is nameof(MainWindowViewModel.Preset)
             or nameof(MainWindowViewModel.ThemePreference)
             or nameof(MainWindowViewModel.AccentMode)
@@ -729,6 +737,32 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void OnCancelLocalMode(object? sender, PointerPressedEventArgs e)
+    {
+        _viewModel?.CancelLocalModeCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnLocalModeToggleChanged(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleSwitch toggle || _viewModel is null)
+        {
+            return;
+        }
+
+        var desired = toggle.IsChecked == true;
+        if (desired == _viewModel.IsLocalMode)
+        {
+            return;
+        }
+
+        _viewModel.IsLocalMode = desired;
+        if (toggle.IsChecked != _viewModel.IsLocalMode)
+        {
+            toggle.SetCurrentValue(ToggleSwitch.IsCheckedProperty, _viewModel.IsLocalMode);
+        }
+    }
+
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (_viewModel is null)
@@ -741,6 +775,16 @@ public partial class MainWindow : Window
             if (e.Key == Key.Escape)
             {
                 _viewModel.CancelClearQueueCommand.Execute(null);
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (_viewModel.IsLocalModePending)
+        {
+            if (e.Key == Key.Escape)
+            {
+                _viewModel.CancelLocalModeCommand.Execute(null);
                 e.Handled = true;
             }
             return;
@@ -1064,7 +1108,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_viewModel.IsClearQueuePending && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
+        if (!_viewModel.IsClearQueuePending && !_viewModel.IsLocalModePending && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
         {
             e.Handled = true;
         }

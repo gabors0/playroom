@@ -39,28 +39,34 @@ internal static class ExperienceChecks
         {
             Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
                 "17 unique inline single-color presets");
-            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.Preset.IsSelected &&
-                  vm.Presets.Count(p => p.IsSelected) == 1 && vm.CanCustomizeAccent && !vm.HasDokiTheme,
-                "first launch uses the Default classic theme with selection indicator");
+            Check(vm.Preset.Name == "Default" && vm.Preset.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
+                  !vm.IsDokiTheme && vm.ShowsAccentPicker && vm.Background == BackgroundSource.None &&
+                  !vm.IsSystemAccentSelected && !vm.IsCustomAccentSelected,
+                "first launch uses the default accent with one selected circle and no background");
 
-            // test Black (AMOLED) + custom & system accent controls on Default theme
+            // accent choices work on Black (AMOLED) and only one circle is ever selected
             vm.ThemePreference = ThemePreference.Black;
-            Check(vm.IsAmoledBlack, "Black (AMOLED) theme flag active");
+            Check(vm.IsAmoledBlack && vm.ShowsAccentPicker, "Black (AMOLED) theme keeps the accent picker");
+            vm.ToggleCustomAccentEditorCommand.Execute(null);
+            Check(vm.IsCustomAccentEditorOpen, "custom accent editor opens from the + circle");
             vm.CustomAccentDraft = "bad";
             vm.SaveCustomAccentCommand.Execute(null);
-            Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default, "invalid custom accent hex rejected");
-            vm.SelectAccentSwatchCommand.Execute("#E11D48");
-            Check(vm.AccentMode == AccentSource.Custom && vm.CustomAccent == "#E11D48" && vm.IsCustomAccentMode &&
-                  vm.AccentSwatches.Single(s => s.IsSelected).Hex == "#E11D48",
-                "accent swatch switches to custom accent and highlights active circle");
-            vm.AccentMode = AccentSource.System;
-            Check(vm.AccentMode == AccentSource.System && !vm.IsCustomAccentMode, "system accent mode selectable");
-
-            // test inline single-color preset selection
+            Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default && vm.IsCustomAccentEditorOpen,
+                "invalid custom accent hex rejected");
+            vm.CustomAccentDraft = "#E11D48";
+            vm.SaveCustomAccentCommand.Execute(null);
+            Check(vm.IsCustomAccentSelected && vm.CustomAccent == "#E11D48" && !vm.IsCustomAccentEditorOpen &&
+                  vm.Presets.All(p => !p.IsSelected) && !vm.IsSystemAccentSelected,
+                "custom accent is the only selected circle");
             var aurora = vm.Presets.Single(p => p.Name == "Aurora");
             vm.SelectPresetCommand.Execute(aurora);
-            Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 && !vm.CanCustomizeAccent,
-                "inline color circle activates preset and updates selection indicator");
+            Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
+                  !vm.IsCustomAccentSelected && !vm.IsSystemAccentSelected,
+                "palette circle works on Black and is the only selected circle");
+            vm.SelectSystemAccentCommand.Execute(null);
+            Check(vm.IsSystemAccentSelected && vm.AccentMode == AccentSource.System && vm.Presets.All(p => !p.IsSelected),
+                "system accent is the only selected circle");
+            vm.SelectPresetCommand.Execute(aurora);
 
             // test Doki theme catalog, alphabetical ordering, filter, selection, and local custom background image
             Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
@@ -79,27 +85,32 @@ internal static class ExperienceChecks
             var doki = vm.FilteredDokiThemes[0];
             selectedDokiId = doki.Id;
             vm.SelectedDokiTheme = doki;
-            Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork && vm.Presets.All(p => !p.IsSelected),
-                "Doki theme selected without auto-downloading artwork and clears palette circle indicator");
+            Check(vm.IsDokiTheme && vm.ThemePreference == ThemePreference.Doki && !vm.ShowsAccentPicker &&
+                  vm.DokiAccentNote.Contains(doki.Name) && vm.Background == BackgroundSource.None,
+                "picking a Doki theme switches Theme to Doki without auto-downloading artwork");
+            vm.Background = BackgroundSource.DokiArtwork;
+            Check(vm.Background == BackgroundSource.DokiArtwork && vm.IsBackgroundDokiArtwork, "Doki artwork background selected");
+            vm.ThemePreference = ThemePreference.Light;
+            Check(!vm.IsDokiTheme && vm.Background == BackgroundSource.None && vm.ShowsAccentPicker && aurora.IsSelected,
+                "leaving Doki drops the artwork background and restores the accent picker");
+            vm.ThemePreference = ThemePreference.Doki;
+            Check(vm.SelectedDokiTheme == doki, "returning to Doki restores the last Doki theme");
             vm.SetCustomBackground(sampleBg);
-            Check(vm.HasCustomBackground && vm.CustomBackgroundName == "custom-bg.png",
-                "custom background metadata updated");
-            vm.ThemePreference = ThemePreference.Black;
+            Check(vm.Background == BackgroundSource.Image && vm.IsBackgroundImage && vm.CustomBackgroundName == "custom-bg.png",
+                "choosing an image selects the Image background");
         }
         using var restored = new MainWindowViewModel(() => { }, null, settings);
-        Check(restored.Preset.Name == "Aurora" &&
-            restored.ThemePreference == ThemePreference.Black &&
-            restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48" &&
-            restored.HasDokiTheme && restored.SelectedDokiTheme?.Id == selectedDokiId &&
+        Check(restored.Preset.Name == "Aurora" && restored.AccentMode == AccentSource.Default &&
+            restored.ThemePreference == ThemePreference.Doki &&
+            restored.CustomAccent == "#E11D48" &&
+            restored.SelectedDokiTheme?.Id == selectedDokiId &&
             restored.FilteredDokiThemes.Contains(restored.SelectedDokiTheme) &&
             IsAlphabetical(restored.FilteredDokiThemes) &&
-            restored.HasCustomBackground,
-            "theme, AMOLED black, accent, sorted Doki theme selection, and custom background survive restart");
+            restored.Background == BackgroundSource.Image,
+            "theme, accent, Doki theme and background survive restart");
         restored.ClearCustomBackgroundCommand.Execute(null);
-        Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage, "clearing custom background removes image");
-        restored.UseDefaultThemeCommand.Execute(null);
-        Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
-            "UseDefaultThemeCommand restores Default preset and clears Doki theme");
+        Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage &&
+            restored.Background == BackgroundSource.None, "clearing custom background removes image");
         restored.ThemePreference = ThemePreference.System;
         CheckRolePermissions();
         await CheckVideoQualityMenuAsync(directory);
@@ -294,15 +305,15 @@ internal static class ExperienceChecks
                 ("Dark 100%", ThemePreference.Dark, null, 1.00),
                 ("AMOLED 30%", ThemePreference.Black, null, 0.30),
                 ("AMOLED 100%", ThemePreference.Black, null, 1.00),
-                ("Doki 30%", ThemePreference.Dark, doki, 0.30),
-                ("Doki 100%", ThemePreference.Dark, doki, 1.00),
+                ("Doki 30%", ThemePreference.Doki, doki, 0.30),
+                ("Doki 100%", ThemePreference.Doki, doki, 1.00),
             };
 
             byte? lowAlpha = null;
             byte? highAlpha = null;
             foreach (var s in scenarios)
             {
-                vm.SelectedDokiTheme = s.Doki;
+                if (s.Doki is not null) vm.SelectedDokiTheme = s.Doki;
                 vm.ThemePreference = s.Theme;
                 vm.BackgroundOpacity = s.Opacity;
                 window.UpdateLayout();
@@ -354,7 +365,7 @@ internal static class ExperienceChecks
             }
 
             vm.ClearCustomBackgroundCommand.Execute(null);
-            vm.SelectedDokiTheme = null;
+            vm.ThemePreference = ThemePreference.System;
             vm.LeaveRoomCommand.Execute(null);
         }
         finally
@@ -900,13 +911,13 @@ internal static class ExperienceChecks
         vm.ThemePreference = ThemePreference.Light;
         await SaveAsync("home");
         vm.ThemePreference = ThemePreference.Black;
-        vm.SelectAccentSwatchCommand.Execute("#E11D48");
+        vm.CustomAccentDraft = "#E11D48";
+        vm.SaveCustomAccentCommand.Execute(null);
         var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
         wideTabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
         await SaveAsync("amoled-settings");
         var doki = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
         vm.SelectedDokiTheme = doki;
-        vm.ThemePreference = ThemePreference.Dark;
         await SaveAsync("doki-settings");
         var bgPath = CreateTestPng(new DirectoryInfo(folder), "sample-bg.png");
         vm.SetCustomBackground(bgPath);

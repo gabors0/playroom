@@ -240,6 +240,11 @@ internal static class MediaImportChecks
             ("https://www.vimeo.com/1084537/abc123?share=copy", "Vimeo", "https://vimeo.com/1084537/abc123"),
             ("https://dailymotion.com/video/x123?foo=1", "Dailymotion", "https://www.dailymotion.com/video/x123"),
             ("https://soundcloud.com/artist/song-1/?si=1", "SoundCloud", "https://soundcloud.com/artist/song-1"),
+            ("https://example.com/song.mp3", MediaLink.WebProvider, "https://example.com/song.mp3"),
+            ("https://archive.org/details/clip?x=1#t=5", MediaLink.WebProvider, "https://archive.org/details/clip?x=1"),
+            ("https://cdn.example.org/live/stream.m3u8", MediaLink.WebProvider, "https://cdn.example.org/live/stream.m3u8"),
+            // a lookalike host is never treated as youtube
+            ("https://youtu.be.example.com/aqz-KE_bpKQ", MediaLink.WebProvider, "https://youtu.be.example.com/aqz-KE_bpKQ"),
         })
         {
             var link = MediaLink.Parse(input);
@@ -249,9 +254,11 @@ internal static class MediaImportChecks
 
         foreach (var input in new[]
         {
-            "", "relative.mp4", "file:///local.mp4", "https://example.com/song.mp3",
+            "", "relative.mp4", "file:///local.mp4", "http://example.com/song.mp3",
+            "https://localhost/clip.mp4", "https://192.168.1.20/clip.mp4", "https://[::1]/clip.mp4",
+            "https://open.spotify.com/album/abc", "https://gaming.youtube.com/channel/x",
             "http://youtu.be/aqz-KE_bpKQ", "https://youtu.be:8080/aqz-KE_bpKQ",
-            "https://user@youtu.be/aqz-KE_bpKQ", "https://youtu.be.example.com/aqz-KE_bpKQ",
+            "https://user@youtu.be/aqz-KE_bpKQ",
             "https://youtube.com/watch?v=short", "https://www.youtube.com/playlist?list=mix",
             "https://www.tiktok.com/@artist", "https://www.tiktok.com/@artist/video/wrong",
             "https://soundcloud.com/artist/sets/playlist", youtube + "&x=" + new string('a', 2048),
@@ -267,6 +274,19 @@ internal static class MediaImportChecks
             }
             throw new InvalidOperationException($"Unexpectedly accepted unsupported link {input}");
         }
+
+        var page = MediaLink.Parse("https://example.com/watch/1");
+        Check(LinkImport.FailureMessage(page, "ERROR: Unsupported URL: https://example.com/watch/1")
+            .StartsWith("No video found on this page", StringComparison.Ordinal), "web page without a video explains why");
+        Check(LinkImport.FailureMessage(MediaLink.Parse(youtube), "ERROR: Unsupported URL")
+            .StartsWith("YouTube could not provide", StringComparison.Ordinal), "known providers keep the generic failure");
+        Check(LinkImport.FailureMessage(page, "ERROR: this video requires login").Contains("sign-in", StringComparison.Ordinal),
+            "web page sign-in failure");
+        foreach (var address in new[] { "93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c" })
+            Check(LinkImport.IsPublicAddress(System.Net.IPAddress.Parse(address)), $"public address {address} allowed");
+        foreach (var address in new[] { "127.0.0.1", "10.0.0.5", "172.16.4.1", "192.168.1.20", "169.254.1.1",
+            "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "fe80::1", "fd00::1", "::ffff:192.168.1.20" })
+            Check(!LinkImport.IsPublicAddress(System.Net.IPAddress.Parse(address)), $"local address {address} refused");
     }
 
     private static void CheckSources()

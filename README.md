@@ -48,7 +48,7 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 
 ### Share a video or song
 
-1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Only share media you have permission to share.
+1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Other web pages work when the video is in the page itself (a `<video>` tag, `og:video` or an HLS/DASH stream). Direct audio file links are added as songs. Pages that load their player with scripts, DRM services and links to your own machine or local network do not work. Only share media you have permission to share.
 2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other members receive media through the room and need no extra tools.
 3. The owner or an Admin can double-click the item to play it for everyone. Use **Maximize in window** (`T`) to fill the app window while keeping it resizable, **Enter fullscreen** (`F`) for fullscreen, switch freely between them, and press `Esc` to restore the queue. The video overlay controls and cursor hide after 2.5 seconds of inactivity, even when paused. Move the pointer or press a key to bring them back.
 

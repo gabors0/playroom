@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -68,18 +69,16 @@ public partial class MainWindow
         if (_viewModel == null) return;
         var preset = _viewModel.Preset;
         var dark = ActualThemeVariant == ThemeVariant.Dark || _viewModel.IsAmoledBlack;
-        Color? accentOverride = null;
-        if (_viewModel.IsDefaultPreset)
+        // palette colors carry a dark-mode variant; system and custom accents override it
+        var usePaletteColor = _viewModel.AccentMode == AccentSource.Default && !_viewModel.IsDefaultPreset;
+        Color? accentOverride = _viewModel.AccentMode switch
         {
-            accentOverride = _viewModel.AccentMode switch
-            {
-                AccentSource.System => ThemeAccentResolver.GetSystemAccentColor(),
-                AccentSource.Custom when ThemeAccentResolver.TryParseHexColor(_viewModel.CustomAccent, out var custom) => custom,
-                _ => null,
-            };
-        }
+            AccentSource.System => ThemeAccentResolver.GetSystemAccentColor(),
+            AccentSource.Custom when ThemeAccentResolver.TryParseHexColor(_viewModel.CustomAccent, out var custom) => custom,
+            _ => null,
+        };
 
-        DokiPaletteColors? dokiPalette = _viewModel.SelectedDokiTheme is { } doki
+        DokiPaletteColors? dokiPalette = _viewModel.IsDokiTheme && _viewModel.SelectedDokiTheme is { } doki
             ? new DokiPaletteColors(
                 doki.Dark,
                 Color.Parse(doki.Accent),
@@ -94,7 +93,7 @@ public partial class MainWindow
         var input = new ThemePaletteInput(
             IsDark: dark,
             IsBlack: _viewModel.IsAmoledBlack,
-            IsDefaultPreset: _viewModel.IsDefaultPreset,
+            UseAccentOverride: !usePaletteColor,
             AccentOverride: accentOverride,
             PresetAccent: Color.Parse(preset.Accent),
             PresetBright: Color.Parse(preset.Bright),
@@ -107,7 +106,24 @@ public partial class MainWindow
         ThemeResourceApplier.Apply(this, input);
     }
 
-    private async void OnChooseBackgroundImageClick(object? sender, RoutedEventArgs e)
+    // the Image option reuses the remembered file, or asks for one the first time
+    private async void OnBackgroundImageClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        if (_viewModel.CanReuseCustomBackground)
+        {
+            _viewModel.Background = BackgroundSource.Image;
+            return;
+        }
+
+        await ChooseBackgroundImageAsync();
+        // a canceled picker leaves the previous choice, so put the radio buttons back on it
+        _viewModel.RefreshBackgroundSelection();
+    }
+
+    private async void OnChooseBackgroundImageClick(object? sender, RoutedEventArgs e) => await ChooseBackgroundImageAsync();
+
+    private async Task ChooseBackgroundImageAsync()
     {
         if (_viewModel is null || StorageProvider is not { } storageProvider)
         {
@@ -158,6 +174,14 @@ public partial class MainWindow
         if (sender is Button button) await OpenLinkAsync(button, GitHubUrl);
     }
 
+    private async void OnOpenUpdateClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && _viewModel is { HasUpdateAvailable: true } vm)
+        {
+            await OpenLinkAsync(button, vm.UpdateReleaseUrl);
+        }
+    }
+
     private async void OnPreviewMatch(object? sender, RoutedEventArgs e)
     {
         var match = sender switch
@@ -197,7 +221,7 @@ public partial class MainWindow
 
     private void OnStudioDragOver(object? sender, DragEventArgs e)
     {
-        var allowed = _viewModel is { IsClearQueuePending: false, CanAddMedia: true } &&
+        var allowed = _viewModel is { HasPendingConfirmation: false, CanAddMedia: true } &&
                       (e.DataTransfer.Contains(DataFormat.File) || e.DataTransfer.Contains(DataFormat.Text));
         e.DragEffects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
@@ -205,7 +229,7 @@ public partial class MainWindow
 
     private async void OnStudioDrop(object? sender, DragEventArgs e)
     {
-        if (_viewModel is not { IsClearQueuePending: false } vm) return;
+        if (_viewModel is not { HasPendingConfirmation: false } vm) return;
         e.Handled = true;
         var paths = e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>()
             .Select(f => f.TryGetLocalPath()).OfType<string>().ToArray();

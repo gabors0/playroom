@@ -44,7 +44,7 @@ internal static class OsMediaChecks
         Check(vm.WindowTitle == "playroom", "idle window title is playroom");
         Check(fakeInhibitor.Mode == SleepInhibitMode.None, "sleep inhibitor idle before playback");
 
-        vm.IsLocalMode = true;
+        vm.SetLocalMode(true);
         await vm.AddLocalFilesAsync([audioPath, secondAudioPath]);
         Check(fakeBackend.LastSnapshot.CanPlay && !fakeBackend.LastSnapshot.CanPause,
             "queued solo tracks enable Play before starting");
@@ -145,7 +145,7 @@ internal static class OsMediaChecks
         await Until(() => raiseCalled && quitCalled, "OS Raise and Quit callbacks dispatched");
 
         // Permission check: Guest in a networked room cannot control playback via OS, but still gets metadata + local volume
-        vm.IsLocalMode = false;
+        vm.SetLocalMode(false);
         vm.UserName = "Host";
         vm.EnterRoom(RoomSession.Create("Host", "OS Media Room", "", port: 0, System.Net.IPAddress.Loopback));
         await Until(() => vm.CurrentRoom is { IsHost: true, Members.Count: 1 }, "host room ready");
@@ -221,7 +221,7 @@ internal static class OsMediaChecks
             "MPRIS2 root Identity and DesktopEntry match Playroom");
 
         // Queue tracks and play via D-Bus
-        vm.IsLocalMode = true;
+        vm.SetLocalMode(true);
         await vm.AddLocalFilesAsync([audioPath, secondAudioPath]);
 
         await CallVoidAsync(client, busName, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "Play");
@@ -320,7 +320,7 @@ internal static class OsMediaChecks
 
         var settings = new JsonSettingsService(Path.Combine(directory.FullName, "os-media-mixer.json"));
         using var vm = new MainWindowViewModel(() => { }, engine, settings);
-        vm.IsLocalMode = true;
+        vm.SetLocalMode(true);
         await vm.AddLocalFilesAsync([audioPath]);
         vm.Player.Play();
         await Until(() => engine.IsPlaying && engine.Position.TotalMilliseconds > 250, "real LibVLC stream active for mixer test");

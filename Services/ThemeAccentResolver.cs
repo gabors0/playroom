@@ -13,19 +13,6 @@ public static class ThemeAccentResolver
     // dark ink used on bright accents so button labels stay readable
     private static readonly Color DarkForeground = Color.Parse("#121522");
 
-    // curated accent swatches offered in Settings
-    public static readonly string[] QuickSwatches =
-    [
-        "#0064FA",
-        "#6646D7",
-        "#00897B",
-        "#E11D48",
-        "#D97706",
-        "#16A34A",
-        "#DB2777",
-        "#0284C7",
-    ];
-
     // accepts #RRGGBB or RRGGBB with exactly 6 hex digits
     public static bool TryParseHexColor(string? input, out Color color)
     {

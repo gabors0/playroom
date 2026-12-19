@@ -53,18 +53,27 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         get => _themePreference;
         set
         {
-            if (SetProperty(ref _themePreference, value))
+            if (!Enum.IsDefined(value) || !SetProperty(ref _themePreference, value))
             {
-                SaveSettings(_settings with { Theme = value });
-                ApplyTheme(value);
-                OnPropertyChanged(nameof(IsAmoledBlack));
+                return;
             }
+
+            SaveSettings(_settings with { Theme = value });
+            if (value == ThemePreference.Doki && _selectedDokiTheme is null && DokiThemes.Count > 0)
+            {
+                // first visit to Doki picks a theme so the window never shows an empty Doki state
+                SelectedDokiTheme = DokiThemes[0];
+            }
+
+            if (value != ThemePreference.Doki && Background == BackgroundSource.DokiArtwork)
+            {
+                Background = BackgroundSource.None;
+            }
+
+            ApplyTheme(value);
+            OnThemeChanged();
         }
     }
-
-    // provides each theme choice to the combo box
-    public ThemePreference[] ThemePreferences { get; } =
-        Enum.GetValues<ThemePreference>();
 
     // reads the app version from assembly metadata, stripping any +git-sha suffix
     public string AppVersionLabel { get; } = ReadAppVersionLabel();
@@ -106,14 +115,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            if (value && IsInNetworkedRoom)
-            {
-                OnPropertyChanged(nameof(LocalModeMessage));
-                IsLocalModePending = true;
-                return;
-            }
-
-            SetLocalMode(value);
+            SetPendingLocalMode(value);
         }
     }
 
@@ -146,12 +148,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _currentRoom, value))
             {
-                if (value is null)
-                {
-                    IsLocalModePending = false;
-                }
                 OnPropertyChanged(nameof(IsUserInRoom));
-                OnPropertyChanged(nameof(LocalModeMessage));
+                NotifyLocalModePrompt();
                 OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
@@ -412,23 +410,49 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public bool IsClearQueuePending
     {
         get => _isClearQueuePending;
-        private set => SetProperty(ref _isClearQueuePending, value);
+        private set
+        {
+            if (SetProperty(ref _isClearQueuePending, value))
+            {
+                OnPropertyChanged(nameof(HasPendingConfirmation));
+            }
+        }
     }
 
     public string ClearQueueMessage =>
         $"Remove {(Queue.Count == 1 ? "1 track" : $"all {Queue.Count} tracks")}" +
         (IsInNetworkedRoom ? " and stop playback for everyone?" : " and stop playback?");
 
-    private bool _isLocalModePending;
-    public bool IsLocalModePending
-    {
-        get => _isLocalModePending;
-        private set => SetProperty(ref _isLocalModePending, value);
-    }
+    private bool? _pendingLocalMode;
+    public bool IsLocalModePending => _pendingLocalMode is not null;
 
-    public string LocalModeMessage => CurrentRoom?.IsHost == true
-        ? "Enabling local mode will close the current room and disconnect everyone."
-        : "Enabling local mode will leave the current room and stop synced playback.";
+    public bool HasPendingConfirmation => IsClearQueuePending || IsLocalModePending;
+
+    private bool PendingSwitchesToLocal => _pendingLocalMode ?? !IsLocalMode;
+
+    public string LocalModeTitle => PendingSwitchesToLocal
+        ? "Switch to local mode?"
+        : "Switch to online mode?";
+
+    public string LocalModeConfirmLabel => PendingSwitchesToLocal
+        ? "Switch to local mode"
+        : "Switch to online mode";
+
+    public bool IsLocalModeConfirmDanger => PendingSwitchesToLocal
+        ? IsInNetworkedRoom || IsConnecting
+        : HasQueueTracks || Player.HasCurrentTrack || IsImporting;
+
+    public string LocalModeMessage => PendingSwitchesToLocal
+        ? IsInNetworkedRoom
+            ? CurrentRoom?.IsHost == true
+                ? "Switching to local mode will close the current room and disconnect everyone."
+                : "Switching to local mode will leave the current room and stop synced playback."
+            : IsConnecting
+                ? "Switching to local mode will cancel joining the room and start a solo local session."
+                : "Switching to local mode starts a solo session and hides room and chat features."
+        : HasQueueTracks || Player.HasCurrentTrack || IsImporting
+            ? "Switching to online mode will stop local playback and clear the current queue."
+            : "Switching to online mode ends your local session and opens room and chat features.";
 
     public MainWindowViewModel()
         : this(static () => { }, new NullMediaPlayer())
@@ -542,13 +566,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
         ToggleSyncDetailsCommand = new RelayCommand(() => SyncDetails.Toggle());
-        SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
-        SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
-        UseDefaultThemeCommand = new RelayCommand(() =>
-        {
-            SelectedDokiTheme = null;
-            Preset = Presets[0];
-        });
+        InitializeAppearanceCommands();
 
         Queue.CollectionChanged += (_, _) =>
         {
@@ -558,6 +576,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(HasQueueTracks));
             OnPropertyChanged(nameof(IsQueueEmptyInRoom));
             OnPropertyChanged(nameof(QueueCountText));
+            if (IsLocalModePending) NotifyLocalModePrompt();
             _clearQueueCommand.NotifyCanExecuteChanged();
         };
 
@@ -673,6 +692,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Player.Dispose();
         DisposeMatchItems();
         DisposeDoki();
+        DisposeUpdateCheck();
         _cover?.Dispose();
         _cover = null;
         _coverBytes = null;
@@ -767,7 +787,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        if (preference != ThemePreference.Black && _selectedDokiTheme is { } doki)
+        if (preference == ThemePreference.Doki && _selectedDokiTheme is { } doki)
         {
             Application.Current.RequestedThemeVariant = doki.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
             return;
@@ -918,9 +938,40 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ClearCopyFeedback();
     }
 
-    private void SetLocalMode(bool value)
+    private void SetPendingLocalMode(bool? target)
     {
-        IsLocalModePending = false;
+        var wasPending = IsLocalModePending;
+        if (_pendingLocalMode == target)
+        {
+            if (target is not null)
+            {
+                NotifyLocalModePrompt();
+            }
+
+            return;
+        }
+
+        _pendingLocalMode = target;
+        if (IsLocalModePending != wasPending)
+        {
+            OnPropertyChanged(nameof(IsLocalModePending));
+            OnPropertyChanged(nameof(HasPendingConfirmation));
+        }
+
+        NotifyLocalModePrompt();
+    }
+
+    private void NotifyLocalModePrompt()
+    {
+        OnPropertyChanged(nameof(LocalModeTitle));
+        OnPropertyChanged(nameof(LocalModeMessage));
+        OnPropertyChanged(nameof(LocalModeConfirmLabel));
+        OnPropertyChanged(nameof(IsLocalModeConfirmDanger));
+    }
+
+    internal void SetLocalMode(bool value)
+    {
+        SetPendingLocalMode(null);
         if (SetProperty(ref _isLocalMode, value, nameof(IsLocalMode)))
         {
             SaveSettings(_settings with { LocalMode = value });
@@ -935,14 +986,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void ConfirmLocalMode()
     {
-        if (!IsLocalModePending) return;
-        SetLocalMode(true);
+        if (_pendingLocalMode is not { } target) return;
+        SetLocalMode(target);
     }
 
     private void CancelLocalMode()
     {
-        if (!IsLocalModePending) return;
-        IsLocalModePending = false;
+        if (_pendingLocalMode is null) return;
+        SetPendingLocalMode(null);
         OnPropertyChanged(nameof(IsLocalMode));
     }
 

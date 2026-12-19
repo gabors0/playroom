@@ -270,7 +270,6 @@
                             Padding="8 5">
                         <StackPanel Spacing="4">
                             <Grid ColumnDefinitions="*,Auto"
-                                  ColumnSpacing="6"
                                   IsVisible="{Binding !IsImporting}">
                                 <TextBox Text="{Binding LinkDraft, Mode=TwoWay}"
                                          MaxLength="2048"
@@ -283,10 +282,12 @@
                                                     Command="{Binding ImportCommand}" />
                                     </TextBox.KeyBindings>
                                 </TextBox>
-                                <!-- a stack panel leaves no gap when the format picker is hidden -->
+                                <!-- hide actions when empty so there is no no-op button or trailing gap -->
                                 <StackPanel Grid.Column="1"
                                             Orientation="Horizontal"
-                                            Spacing="6">
+                                            Spacing="6"
+                                            Margin="6 0 0 0"
+                                            IsVisible="{Binding ShowImportAction}">
                                     <ComboBox Width="108"
                                               MinHeight="28"
                                               FontSize="12"
@@ -294,7 +295,8 @@
                                               SelectedItem="{Binding ImportFormat, Mode=TwoWay}"
                                               IsVisible="{Binding ShowImportFormat}"
                                               ToolTip.Tip="Audio only, or preferred video quality. The queue shows the actual resolution." />
-                                    <Button Classes="Primary"
+                                    <Button x:Name="ImportActionButton"
+                                            Classes="Primary"
                                             Content="{Binding ImportLabel}"
                                             Command="{Binding ImportCommand}"
                                             MinHeight="28"
@@ -1065,196 +1067,79 @@
                         </Grid>
                     </StackPanel>
 
-                    <!-- appearance -->
+                    <!-- appearance: one control per decision (theme, accent, background) -->
                     <TextBlock Text="Appearance"
                                FontSize="16"
                                FontWeight="SemiBold"
                                Margin="0 12 0 0" />
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
-                    <StackPanel Spacing="12">
-                        <!-- appearance -> theme -->
-                        <Grid ColumnDefinitions="100,Auto"
+                    <StackPanel Spacing="14">
+                        <!-- appearance -> theme (Doki brings its own light/dark palette) -->
+                        <Grid ColumnDefinitions="100,*"
                               ColumnSpacing="16">
                             <Label Grid.Column="0"
                                    Content="Theme"
                                    Classes="muted"
                                    Padding="0"
-                                   VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1"
-                                      Width="200"
-                                      ItemsSource="{Binding ThemePreferences}"
-                                      SelectedItem="{Binding ThemePreference, Mode=TwoWay}" />
-                        </Grid>
-
-                        <!-- appearance -> single-color palette -->
-                        <Grid ColumnDefinitions="100,*"
-                              ColumnSpacing="16">
-                            <Label Grid.Column="0"
-                                   Content="Palette"
-                                   Classes="muted"
-                                   Padding="0"
-                                   VerticalAlignment="Top"
-                                   Margin="0 2 0 0" />
-                            <StackPanel Grid.Column="1" Spacing="6">
-                                <TextBlock Text="{Binding Preset.Name}"
-                                           FontSize="12"
-                                           Classes="muted" />
-                                <ItemsControl ItemsSource="{Binding Presets}"
-                                              MaxWidth="306"
-                                              HorizontalAlignment="Left">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:StudioPreset">
-                                            <Border Margin="0 0 4 4"
-                                                    Classes="swatchRing"
-                                                    Classes.selected="{Binding IsSelected}">
-                                                <Button Padding="0"
-                                                        Width="22"
-                                                        Height="22"
-                                                        MinWidth="0"
-                                                        MinHeight="0"
-                                                        CornerRadius="11"
-                                                        BorderBrush="{DynamicResource SemiColorBorder}"
-                                                        BorderThickness="1"
-                                                        Background="{Binding Swatch}"
-                                                        ToolTip.Tip="{Binding Name}"
-                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectPresetCommand}"
-                                                        CommandParameter="{Binding}">
-                                                    <PathIcon Width="11"
-                                                              Height="11"
-                                                              Data="{StaticResource CheckmarkRegular}"
-                                                              Foreground="{Binding CheckBrush}"
-                                                              IsVisible="{Binding IsSelected}" />
-                                                </Button>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- appearance -> accent color (Default and Black AMOLED themes) -->
-                        <Grid ColumnDefinitions="100,*"
-                              ColumnSpacing="16">
-                            <Label Grid.Column="0"
-                                   Content="Accent"
-                                   Classes="muted"
-                                   Padding="0"
                                    VerticalAlignment="Top"
                                    Margin="0 6 0 0" />
                             <StackPanel Grid.Column="1" Spacing="8">
-                                <ComboBox Width="200"
-                                          IsVisible="{Binding CanCustomizeAccent}"
-                                          ItemsSource="{Binding AccentModes}"
-                                          SelectedItem="{Binding AccentMode, Mode=TwoWay}" />
-
-                                <StackPanel Spacing="6"
-                                            IsVisible="{Binding IsCustomAccentMode}">
-                                    <ItemsControl ItemsSource="{Binding AccentSwatches}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel Orientation="Horizontal" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:AccentSwatch">
-                                                <Border Margin="0 0 4 4"
-                                                        Classes="swatchRing"
-                                                        Classes.selected="{Binding IsSelected}">
-                                                    <Button Padding="0"
-                                                            Width="22"
-                                                            Height="22"
-                                                            MinWidth="0"
-                                                            MinHeight="0"
-                                                            CornerRadius="11"
-                                                            BorderBrush="{DynamicResource SemiColorBorder}"
-                                                            BorderThickness="1"
-                                                            Background="{Binding Brush}"
-                                                            ToolTip.Tip="{Binding Hex}"
-                                                            Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectAccentSwatchCommand}"
-                                                            CommandParameter="{Binding Hex}">
-                                                        <PathIcon Width="11"
-                                                                  Height="11"
-                                                                  Data="{StaticResource CheckmarkRegular}"
-                                                                  Foreground="{Binding CheckBrush}"
-                                                                  IsVisible="{Binding IsSelected}" />
-                                                    </Button>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Border Width="24"
-                                                Height="24"
-                                                CornerRadius="4"
-                                                Background="{DynamicResource PlayroomAccent}"
-                                                BorderBrush="{DynamicResource SemiColorBorder}"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Center" />
-                                        <TextBox Text="{Binding CustomAccentDraft, Mode=TwoWay}"
-                                                 Width="104"
-                                                 MaxLength="7"
-                                                 FontFamily="monospace"
-                                                 PlaceholderText="#0064FA">
-                                            <TextBox.KeyBindings>
-                                                <KeyBinding Gesture="Enter"
-                                                            Command="{Binding SaveCustomAccentCommand}" />
-                                            </TextBox.KeyBindings>
-                                        </TextBox>
-                                        <Button Content="Apply"
-                                                Classes="Primary"
-                                                Command="{Binding SaveCustomAccentCommand}" />
-                                    </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceTheme"
+                                                 Content="System"
+                                                 IsChecked="{Binding IsThemeSystem, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="{x:Static models:ThemePreference.System}" />
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceTheme"
+                                                 Content="Light"
+                                                 IsChecked="{Binding IsThemeLight, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="{x:Static models:ThemePreference.Light}" />
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceTheme"
+                                                 Content="Dark"
+                                                 IsChecked="{Binding IsThemeDark, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="{x:Static models:ThemePreference.Dark}" />
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceTheme"
+                                                 Content="Black"
+                                                 ToolTip.Tip="Pure black for OLED screens"
+                                                 IsChecked="{Binding IsAmoledBlack, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="{x:Static models:ThemePreference.Black}" />
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceTheme"
+                                                 Content="Doki"
+                                                 ToolTip.Tip="Anime character palettes from the Doki Theme project"
+                                                 IsChecked="{Binding IsDokiTheme, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="{x:Static models:ThemePreference.Doki}" />
                                 </StackPanel>
 
-                                <StackPanel Spacing="6"
-                                            IsVisible="{Binding HasAccentHint}">
-                                    <TextBlock Text="{Binding AccentHint}"
-                                               Classes="muted"
-                                               FontSize="12"
-                                               TextWrapping="Wrap" />
-                                    <Button Content="Use Default theme"
-                                            IsVisible="{Binding !CanCustomizeAccent}"
-                                            Command="{Binding UseDefaultThemeCommand}"
-                                            HorizontalAlignment="Left" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- appearance -> Doki theme (MIT color palettes + opt-in artwork) -->
-                        <Grid ColumnDefinitions="100,*"
-                              ColumnSpacing="16">
-                            <Label Grid.Column="0"
-                                   Content="Doki theme"
-                                   Classes="muted"
-                                   Padding="0"
-                                   VerticalAlignment="Top"
-                                   Margin="0 6 0 0" />
-                            <StackPanel Grid.Column="1" Spacing="8" HorizontalAlignment="Left" Width="320">
-                                <TextBox Text="{Binding DokiFilter, Mode=TwoWay}"
-                                         MaxLength="64"
-                                         PlaceholderText="Filter Doki themes…" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <ComboBox Width="252"
-                                              MaxWidth="252"
+                                <StackPanel Spacing="8" Width="320" HorizontalAlignment="Left"
+                                            IsVisible="{Binding IsDokiTheme}">
+                                    <TextBox Text="{Binding DokiFilter, Mode=TwoWay}"
+                                             MaxLength="64"
+                                             PlaceholderText="Filter Doki themes…" />
+                                    <ComboBox Width="320"
+                                              MaxWidth="320"
                                               MaxDropDownHeight="300"
                                               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                              PlaceholderText="None"
+                                              PlaceholderText="Pick a Doki theme"
                                               ItemsSource="{Binding FilteredDokiThemes}"
                                               SelectedItem="{Binding SelectedDokiTheme, Mode=TwoWay}">
                                         <ComboBox.Styles>
                                             <Style Selector="ComboBoxItem">
-                                                <Setter Property="MaxWidth" Value="248" />
+                                                <Setter Property="MaxWidth" Value="316" />
                                             </Style>
                                         </ComboBox.Styles>
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate x:DataType="models:DokiTheme">
-                                                <Grid Width="212" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                <Grid Width="280" ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                                     <Ellipse Grid.Column="0"
                                                              Width="10"
                                                              Height="10"
@@ -1268,33 +1153,174 @@
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                    <Button Content="Clear"
-                                            IsVisible="{Binding HasDokiTheme}"
-                                            Command="{Binding ClearDokiThemeCommand}"
-                                            VerticalAlignment="Center" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- appearance -> accent (system, palette colors, custom hex; hidden for Doki themes) -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16"
+                              IsVisible="{Binding ShowsAccentPicker}">
+                            <Label Grid.Column="0"
+                                   Content="Accent"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 6 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <!-- 18 circles at 34px wrap into two even rows of 9 -->
+                                <ItemsControl ItemsSource="{Binding AccentChoices}"
+                                              MaxWidth="306"
+                                              HorizontalAlignment="Left">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.DataTemplates>
+                                        <DataTemplate x:DataType="vm:SystemAccentOption">
+                                                <Border Margin="0 0 4 4"
+                                                        Classes="swatchRing"
+                                                        Classes.selected="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsSystemAccentSelected}">
+                                                    <Button Padding="0"
+                                                            Width="22"
+                                                            Height="22"
+                                                            MinWidth="0"
+                                                            MinHeight="0"
+                                                            CornerRadius="11"
+                                                            BorderBrush="{DynamicResource SemiColorBorder}"
+                                                            BorderThickness="1"
+                                                            Background="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SystemAccentBrush}"
+                                                            ToolTip.Tip="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SystemAccentTip}"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectSystemAccentCommand}">
+                                                        <PathIcon Width="11"
+                                                                  Height="11"
+                                                                  Data="{StaticResource CheckmarkRegular}"
+                                                                  Foreground="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SystemAccentCheckBrush}"
+                                                                  IsVisible="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsSystemAccentSelected}" />
+                                                    </Button>
+                                                </Border>
+                                        </DataTemplate>
+                                        <DataTemplate x:DataType="vm:StudioPreset">
+                                                <Border Margin="0 0 4 4"
+                                                        Classes="swatchRing"
+                                                        Classes.selected="{Binding IsSelected}">
+                                                    <Button Padding="0"
+                                                            Width="22"
+                                                            Height="22"
+                                                            MinWidth="0"
+                                                            MinHeight="0"
+                                                            CornerRadius="11"
+                                                            BorderBrush="{DynamicResource SemiColorBorder}"
+                                                            BorderThickness="1"
+                                                            Background="{Binding Swatch}"
+                                                            ToolTip.Tip="{Binding Name}"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectPresetCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <PathIcon Width="11"
+                                                                  Height="11"
+                                                                  Data="{StaticResource CheckmarkRegular}"
+                                                                  Foreground="{Binding CheckBrush}"
+                                                                  IsVisible="{Binding IsSelected}" />
+                                                    </Button>
+                                                </Border>
+                                        </DataTemplate>
+                                        <DataTemplate x:DataType="vm:CustomAccentOption">
+                                                <Border Margin="0 0 4 4"
+                                                        Classes="swatchRing"
+                                                        Classes.selected="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsCustomAccentSelected}">
+                                                    <Button Padding="0"
+                                                            Width="22"
+                                                            Height="22"
+                                                            MinWidth="0"
+                                                            MinHeight="0"
+                                                            CornerRadius="11"
+                                                            BorderBrush="{DynamicResource SemiColorBorder}"
+                                                            BorderThickness="1"
+                                                            Background="{DynamicResource SemiColorFill1}"
+                                                            ToolTip.Tip="Custom color"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).ToggleCustomAccentEditorCommand}">
+                                                        <Panel>
+                                                            <Ellipse Width="20"
+                                                                     Height="20"
+                                                                     Fill="{DynamicResource PlayroomAccent}"
+                                                                     IsVisible="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsCustomAccentSelected}" />
+                                                            <PathIcon Width="10"
+                                                                      Height="10"
+                                                                      Data="{StaticResource AddRegular}"
+                                                                      Foreground="{DynamicResource SemiColorText0}"
+                                                                      IsVisible="{Binding !$parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsCustomAccentSelected}" />
+                                                        </Panel>
+                                                    </Button>
+                                                </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.DataTemplates>
+                                </ItemsControl>
+                                <StackPanel Orientation="Horizontal" Spacing="8"
+                                            IsVisible="{Binding IsCustomAccentEditorOpen}">
+                                    <TextBox Text="{Binding CustomAccentDraft, Mode=TwoWay}"
+                                             Width="104"
+                                             MaxLength="7"
+                                             FontFamily="monospace"
+                                             PlaceholderText="#0064FA">
+                                        <TextBox.KeyBindings>
+                                            <KeyBinding Gesture="Enter"
+                                                        Command="{Binding SaveCustomAccentCommand}" />
+                                        </TextBox.KeyBindings>
+                                    </TextBox>
+                                    <Button Content="Apply"
+                                            Classes="Primary"
+                                            Command="{Binding SaveCustomAccentCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- appearance -> background (one explicit source) -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Background"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Top"
+                                   Margin="0 6 0 0" />
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceBackground"
+                                                 Content="None"
+                                                 IsChecked="{Binding IsBackgroundNone, Mode=OneWay}"
+                                                 Command="{Binding SetBackgroundCommand}"
+                                                 CommandParameter="{x:Static models:BackgroundSource.None}" />
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceBackground"
+                                                 Content="Doki artwork"
+                                                 IsVisible="{Binding IsDokiTheme}"
+                                                 IsChecked="{Binding IsBackgroundDokiArtwork, Mode=OneWay}"
+                                                 Command="{Binding SetBackgroundCommand}"
+                                                 CommandParameter="{x:Static models:BackgroundSource.DokiArtwork}" />
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 GroupName="AppearanceBackground"
+                                                 Content="Image"
+                                                 IsChecked="{Binding IsBackgroundImage, Mode=OneWay}"
+                                                 Click="OnBackgroundImageClick" />
                                 </StackPanel>
 
-                                <StackPanel Spacing="6" IsVisible="{Binding HasDokiTheme}">
-                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <!-- doki artwork: opt-in download, never bundled -->
+                                <StackPanel Spacing="6" IsVisible="{Binding IsBackgroundDokiArtwork}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Button Content="Download artwork"
                                                 Classes="Primary"
-                                                VerticalAlignment="Center"
                                                 IsVisible="{Binding !IsDokiArtworkCached}"
                                                 IsEnabled="{Binding CanDownloadDokiArtwork}"
                                                 Command="{Binding DownloadDokiArtworkCommand}" />
                                         <Button Content="Cancel"
-                                                VerticalAlignment="Center"
                                                 IsVisible="{Binding IsDownloadingArtwork}"
                                                 Command="{Binding CancelArtworkDownloadCommand}" />
-                                        <CheckBox Content="Show artwork"
-                                                  VerticalAlignment="Center"
-                                                  IsVisible="{Binding IsDokiArtworkCached}"
-                                                  IsChecked="{Binding ShowDokiArtwork, Mode=TwoWay}" />
                                         <Button Content="Remove artwork"
                                                 Theme="{DynamicResource BorderlessButton}"
                                                 Padding="8 4"
                                                 MinHeight="0"
-                                                VerticalAlignment="Center"
                                                 IsVisible="{Binding IsDokiArtworkCached}"
                                                 IsEnabled="{Binding !IsDownloadingArtwork}"
                                                 Command="{Binding ClearDokiArtworkCommand}" />
@@ -1310,35 +1336,20 @@
                                                FontSize="11"
                                                TextWrapping="Wrap" />
                                 </StackPanel>
-                            </StackPanel>
-                        </Grid>
 
-                        <!-- appearance -> custom local background image (overrides Doki art on any theme) -->
-                        <Grid ColumnDefinitions="100,*"
-                              ColumnSpacing="16">
-                            <Label Grid.Column="0"
-                                   Content="Background"
-                                   Classes="muted"
-                                   Padding="0"
-                                   VerticalAlignment="Top"
-                                   Margin="0 6 0 0" />
-                            <StackPanel Grid.Column="1" Spacing="6">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="Choose image…"
-                                            Click="OnChooseBackgroundImageClick" />
-                                    <Button Content="Clear"
-                                            IsVisible="{Binding HasCustomBackground}"
-                                            Command="{Binding ClearCustomBackgroundCommand}" />
+                                <!-- local image -->
+                                <StackPanel Orientation="Horizontal" Spacing="8"
+                                            IsVisible="{Binding IsBackgroundImage}">
                                     <TextBlock Text="{Binding CustomBackgroundName}"
                                                Classes="muted"
                                                FontSize="12"
+                                               MaxWidth="220"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" />
+                                    <Button Content="Change…"
+                                            Click="OnChooseBackgroundImageClick" />
                                 </StackPanel>
-                                <TextBlock Text="Show any local PNG, JPEG or WebP subtly behind the main window on any theme."
-                                           Classes="muted"
-                                           FontSize="11"
-                                           TextWrapping="Wrap" />
+
                                 <Grid ColumnDefinitions="Auto,*,Auto"
                                       ColumnSpacing="8"
                                       Width="320"
@@ -1562,6 +1573,53 @@
                                            FontSize="12"
                                            VerticalAlignment="Center" />
                             </StackPanel>
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="8"
+                                        VerticalAlignment="Center">
+                                <Button x:Name="AboutUpdateButton"
+                                        Theme="{DynamicResource BorderlessButton}"
+                                        IsVisible="{Binding HasUpdateAvailable}"
+                                        Click="OnOpenUpdateClick"
+                                        Padding="0"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        Cursor="Hand"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="{Binding UpdateTooltip}">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="4"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding UpdateAboutLabel}"
+                                                   Foreground="{DynamicResource SemiColorLink}"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <PathIcon Data="{StaticResource OpenRegular}"
+                                                  Width="11" Height="11"
+                                                  Foreground="{DynamicResource SemiColorLink}"
+                                                  VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        IsVisible="{Binding !HasUpdateAvailable}"
+                                        IsEnabled="{Binding !IsCheckingForUpdates}"
+                                        Command="{Binding CheckForUpdatesCommand}"
+                                        Padding="0"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        Cursor="Hand"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="Check for updates"
+                                               Foreground="{DynamicResource SemiColorLink}"
+                                               VerticalAlignment="Center" />
+                                </Button>
+                                <TextBlock Text="{Binding UpdateCheckStatus}"
+                                           IsVisible="{Binding HasUpdateCheckStatus}"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
@@ -1673,7 +1731,7 @@
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
         </Panel>
         <!-- main grid: content, playback controls, status bar -->
-        <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !IsClearQueuePending}">
+        <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !HasPendingConfirmation}">
             <!-- large window: queue + tabs -->
             <Grid x:Name="WideMainContent"
                   Grid.Row="0"
@@ -1951,7 +2009,7 @@
             <Border Grid.Row="2"
                     Padding="10 0"
                     Background="{DynamicResource PlayroomToolbarBackground}">
-                <Grid ColumnDefinitions="*,Auto"
+                <Grid ColumnDefinitions="*,Auto,Auto"
                       ColumnSpacing="12">
                     <Grid Grid.Column="0"
                           ColumnDefinitions="Auto,*"
@@ -1978,7 +2036,54 @@
                                    VerticalAlignment="Center" />
                     </Grid>
 
-                    <Panel Grid.Column="1"
+                    <Border x:Name="UpdateStatusBadge"
+                            Grid.Column="1"
+                            IsVisible="{Binding ShowStatusBarUpdate}"
+                            Background="{DynamicResource SemiColorFill0}"
+                            BorderBrush="{DynamicResource SemiColorBorder}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="6 1"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
+                            <Button x:Name="UpdateStatusButton"
+                                    Theme="{DynamicResource BorderlessButton}"
+                                    Click="OnOpenUpdateClick"
+                                    Padding="0"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    FontSize="11"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="{Binding UpdateTooltip}">
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="4"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding UpdateLabel}"
+                                               Foreground="{DynamicResource SemiColorLink}"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <PathIcon Data="{StaticResource OpenRegular}"
+                                              Width="10" Height="10"
+                                              Foreground="{DynamicResource SemiColorLink}"
+                                              VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Theme="{DynamicResource BorderlessButton}"
+                                    Content="×"
+                                    Command="{Binding DismissUpdateCommand}"
+                                    Padding="2 0"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    FontSize="11"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="Dismiss update notice" />
+                        </StackPanel>
+                    </Border>
+
+                    <Panel Grid.Column="2"
                            MaxWidth="560"
                            VerticalAlignment="Center">
                         <TextBlock Text="{Binding Player.EngineWarning}"
@@ -2928,7 +3033,7 @@
             </Border>
         </Panel>
 
-        <!-- confirm before leaving a networked room to enable local mode -->
+        <!-- confirm before switching between local and online mode -->
         <Panel IsVisible="{Binding IsLocalModePending}" KeyboardNavigation.TabNavigation="Cycle">
             <Border Background="{DynamicResource SemiColorOverlayBackground}" PointerPressed="OnCancelLocalMode" />
             <Border HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -2936,13 +3041,16 @@
                     Background="{DynamicResource PlayroomModalBackground}"
                     BorderBrush="{DynamicResource SemiColorBorder}" BorderThickness="1">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Enable local mode?" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding LocalModeTitle}" FontSize="20" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding LocalModeMessage}" TextWrapping="Wrap"
                                Foreground="{DynamicResource SemiColorText1}" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0 10 0 0">
                         <Button x:Name="CancelLocalModeButton" Content="Cancel"
                                 Command="{Binding CancelLocalModeCommand}" />
-                        <Button Classes="Danger" Content="Enable local mode"
+                        <Button x:Name="ConfirmLocalModeButton"
+                                Classes.Danger="{Binding IsLocalModeConfirmDanger}"
+                                Classes.Primary="{Binding !IsLocalModeConfirmDanger}"
+                                Content="{Binding LocalModeConfirmLabel}"
                                 Command="{Binding ConfirmLocalModeCommand}" />
                     </StackPanel>
                 </StackPanel>

@@ -37,30 +37,37 @@ internal static class ExperienceChecks
         string selectedDokiId;
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
-                "17 unique inline single-color presets");
-            Check(vm.Preset.Name == "Default" && vm.IsDefaultPreset && vm.Preset.IsSelected &&
-                  vm.Presets.Count(p => p.IsSelected) == 1 && vm.CanCustomizeAccent && !vm.HasDokiTheme,
-                "first launch uses the Default classic theme with selection indicator");
+            Check(vm.Presets.Length == 16 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length &&
+                  vm.Presets.All(p => p.Name != "Cobalt"),
+                "16 unique inline single-color presets, without the near-duplicate Cobalt blue");
+            Check(vm.Preset.Name == "Default" && vm.Preset.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
+                  !vm.IsDokiTheme && vm.ShowsAccentPicker && vm.Background == BackgroundSource.None &&
+                  !vm.IsSystemAccentSelected && !vm.IsCustomAccentSelected,
+                "first launch uses the default accent with one selected circle and no background");
 
-            // test Black (AMOLED) + custom & system accent controls on Default theme
+            // accent choices work on Black (AMOLED) and only one circle is ever selected
             vm.ThemePreference = ThemePreference.Black;
-            Check(vm.IsAmoledBlack, "Black (AMOLED) theme flag active");
+            Check(vm.IsAmoledBlack && vm.ShowsAccentPicker, "Black (AMOLED) theme keeps the accent picker");
+            vm.ToggleCustomAccentEditorCommand.Execute(null);
+            Check(vm.IsCustomAccentEditorOpen, "custom accent editor opens from the + circle");
             vm.CustomAccentDraft = "bad";
             vm.SaveCustomAccentCommand.Execute(null);
-            Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default, "invalid custom accent hex rejected");
-            vm.SelectAccentSwatchCommand.Execute("#E11D48");
-            Check(vm.AccentMode == AccentSource.Custom && vm.CustomAccent == "#E11D48" && vm.IsCustomAccentMode &&
-                  vm.AccentSwatches.Single(s => s.IsSelected).Hex == "#E11D48",
-                "accent swatch switches to custom accent and highlights active circle");
-            vm.AccentMode = AccentSource.System;
-            Check(vm.AccentMode == AccentSource.System && !vm.IsCustomAccentMode, "system accent mode selectable");
-
-            // test inline single-color preset selection
+            Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default && vm.IsCustomAccentEditorOpen,
+                "invalid custom accent hex rejected");
+            vm.CustomAccentDraft = "#E11D48";
+            vm.SaveCustomAccentCommand.Execute(null);
+            Check(vm.IsCustomAccentSelected && vm.CustomAccent == "#E11D48" && !vm.IsCustomAccentEditorOpen &&
+                  vm.Presets.All(p => !p.IsSelected) && !vm.IsSystemAccentSelected,
+                "custom accent is the only selected circle");
             var aurora = vm.Presets.Single(p => p.Name == "Aurora");
             vm.SelectPresetCommand.Execute(aurora);
-            Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 && !vm.CanCustomizeAccent,
-                "inline color circle activates preset and updates selection indicator");
+            Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
+                  !vm.IsCustomAccentSelected && !vm.IsSystemAccentSelected,
+                "palette circle works on Black and is the only selected circle");
+            vm.SelectSystemAccentCommand.Execute(null);
+            Check(vm.IsSystemAccentSelected && vm.AccentMode == AccentSource.System && vm.Presets.All(p => !p.IsSelected),
+                "system accent is the only selected circle");
+            vm.SelectPresetCommand.Execute(aurora);
 
             // test Doki theme catalog, alphabetical ordering, filter, selection, and local custom background image
             Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
@@ -79,27 +86,44 @@ internal static class ExperienceChecks
             var doki = vm.FilteredDokiThemes[0];
             selectedDokiId = doki.Id;
             vm.SelectedDokiTheme = doki;
-            Check(vm.HasDokiTheme && !vm.CanCustomizeAccent && !vm.ShowDokiArtwork && vm.Presets.All(p => !p.IsSelected),
-                "Doki theme selected without auto-downloading artwork and clears palette circle indicator");
+            Check(vm.IsDokiTheme && vm.ThemePreference == ThemePreference.Doki && !vm.ShowsAccentPicker &&
+                  vm.Background == BackgroundSource.None,
+                "picking a Doki theme switches Theme to Doki, hides the Accent row, and skips auto-downloading artwork");
+            vm.DokiFilter = "no theme matches this";
+            Check(vm.FilteredDokiThemes.Contains(doki), "filtering keeps the selected Doki theme in the list");
+            vm.SelectedDokiTheme = null;
+            Check(vm.SelectedDokiTheme == doki && vm.IsDokiTheme, "the Doki list cannot clear the theme while Doki is active");
+            vm.DokiFilter = "";
+            vm.Background = BackgroundSource.DokiArtwork;
+            Check(vm.Background == BackgroundSource.DokiArtwork && vm.IsBackgroundDokiArtwork, "Doki artwork background selected");
+            vm.ThemePreference = ThemePreference.Light;
+            Check(!vm.IsDokiTheme && vm.Background == BackgroundSource.None && vm.ShowsAccentPicker && aurora.IsSelected,
+                "leaving Doki drops the artwork background and restores the accent picker");
+            vm.ThemePreference = ThemePreference.Doki;
+            Check(vm.SelectedDokiTheme == doki, "returning to Doki restores the last Doki theme");
             vm.SetCustomBackground(sampleBg);
-            Check(vm.HasCustomBackground && vm.CustomBackgroundName == "custom-bg.png",
-                "custom background metadata updated");
-            vm.ThemePreference = ThemePreference.Black;
+            Check(vm.Background == BackgroundSource.Image && vm.IsBackgroundImage && vm.CustomBackgroundName == "custom-bg.png",
+                "choosing an image selects the Image background");
+            var goneBg = CreateTestPng(directory, "gone-bg.png");
+            vm.SetCustomBackground(goneBg);
+            vm.Background = BackgroundSource.None;
+            File.Delete(goneBg);
+            Check(!vm.CanReuseCustomBackground, "a deleted background image is not reused by the Image option");
+            vm.SetCustomBackground(sampleBg);
+            Check(vm.CanReuseCustomBackground, "an existing background image is reused by the Image option");
         }
         using var restored = new MainWindowViewModel(() => { }, null, settings);
-        Check(restored.Preset.Name == "Aurora" &&
-            restored.ThemePreference == ThemePreference.Black &&
-            restored.AccentMode == AccentSource.System && restored.CustomAccent == "#E11D48" &&
-            restored.HasDokiTheme && restored.SelectedDokiTheme?.Id == selectedDokiId &&
+        Check(restored.Preset.Name == "Aurora" && restored.AccentMode == AccentSource.Default &&
+            restored.ThemePreference == ThemePreference.Doki &&
+            restored.CustomAccent == "#E11D48" &&
+            restored.SelectedDokiTheme?.Id == selectedDokiId &&
             restored.FilteredDokiThemes.Contains(restored.SelectedDokiTheme) &&
             IsAlphabetical(restored.FilteredDokiThemes) &&
-            restored.HasCustomBackground,
-            "theme, AMOLED black, accent, sorted Doki theme selection, and custom background survive restart");
+            restored.Background == BackgroundSource.Image,
+            "theme, accent, Doki theme and background survive restart");
         restored.ClearCustomBackgroundCommand.Execute(null);
-        Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage, "clearing custom background removes image");
-        restored.UseDefaultThemeCommand.Execute(null);
-        Check(restored.IsDefaultPreset && !restored.HasDokiTheme && restored.CanCustomizeAccent,
-            "UseDefaultThemeCommand restores Default preset and clears Doki theme");
+        Check(!restored.HasCustomBackground && !restored.HasWindowBackgroundImage &&
+            restored.Background == BackgroundSource.None, "clearing custom background removes image");
         restored.ThemePreference = ThemePreference.System;
         CheckRolePermissions();
         await CheckVideoQualityMenuAsync(directory);
@@ -107,6 +131,90 @@ internal static class ExperienceChecks
         await CheckVideoFullscreenAsync(directory);
         await CheckControlsAsync(directory);
         await CheckUnreadChatIndicatorAsync(directory);
+        await CheckUpdateCheckerAsync(directory);
+    }
+
+    private static async Task CheckUpdateCheckerAsync(DirectoryInfo directory)
+    {
+        // version parsing and GitHub releases selection
+        const string sampleReleases = """
+            [
+              { "tag_name": "v0.9", "draft": true, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.9" },
+              { "tag_name": "v0.4", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4" },
+              { "tag_name": "v0.3", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.3" }
+            ]
+            """;
+
+        Check(UpdateChecker.FindNewerRelease(sampleReleases, "v0.4.0") is null,
+            "v0.4 matches v0.4.0 and ignores draft releases");
+        var found = UpdateChecker.FindNewerRelease(sampleReleases, "v0.3.0");
+        Check(found is { TagName: "v0.4", IsPrerelease: true, ReleaseUrl: "https://github.com/gabors0/playroom/releases/tag/v0.4" },
+            "finds newer prerelease tag v0.4 for v0.3.0");
+
+        const string stableVsPrerelease = """
+            [
+              { "tag_name": "v0.4.0-rc.1", "draft": false, "prerelease": true, "html_url": "https://evil.example/phish" },
+              { "tag_name": "v0.4.0", "draft": false, "prerelease": false, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4.0" }
+            ]
+            """;
+        var stable = UpdateChecker.FindNewerRelease(stableVsPrerelease, "v0.4.0-rc.1");
+        Check(stable is { TagName: "v0.4.0", IsPrerelease: false },
+            "stable release sorts ahead of same-version prerelease");
+        Check(UpdateChecker.SanitizeReleaseUrl("https://evil.example/phish") == UpdateChecker.ReleasesPageUrl,
+            "untrusted release URL falls back to official GitHub releases page");
+
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "update-check.json"));
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var badge = window.FindControl<Border>("UpdateStatusBadge")!;
+            Check(!vm.HasUpdateAvailable && !badge.IsEffectivelyVisible,
+                "update badge starts hidden before a check finds a newer release");
+
+            vm.UpdateFetcher = (_, _) => Task.FromResult<UpdateInfo?>(
+                new UpdateInfo("v0.4", "https://github.com/gabors0/playroom/releases/tag/v0.4", IsPrerelease: true));
+            await vm.CheckForUpdatesAsync(userInitiated: false);
+            window.UpdateLayout();
+
+            Check(vm.HasUpdateAvailable && vm.ShowStatusBarUpdate &&
+                  vm.UpdateLabel == "New prerelease available" &&
+                  vm.UpdateAboutLabel == "New prerelease available (v0.4)" &&
+                  badge.IsEffectivelyVisible,
+                "newer prerelease shows 'New prerelease available' in status bar");
+
+            window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+            window.UpdateLayout();
+            var aboutButton = window.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.Name == "AboutUpdateButton" && b.IsEffectivelyVisible);
+            Check(aboutButton is not null, "Settings About section shows the prerelease update link");
+
+            vm.DismissUpdateCommand.Execute(null);
+            window.UpdateLayout();
+            Check(!vm.ShowStatusBarUpdate && !badge.IsEffectivelyVisible && vm.HasUpdateAvailable &&
+                  aboutButton!.IsEffectivelyVisible,
+                "dismissing status bar update hides the badge while keeping the About link");
+
+            vm.UpdateFetcher = (_, _) => Task.FromResult<UpdateInfo?>(null);
+            await vm.CheckForUpdatesAsync(userInitiated: true);
+            Check(!vm.HasUpdateAvailable && vm.UpdateCheckStatus == "Up to date",
+                "manual check when up to date clears update notice and reports Up to date");
+
+            vm.UpdateFetcher = (_, _) => throw new System.Net.Http.HttpRequestException("offline");
+            await vm.CheckForUpdatesAsync(userInitiated: false);
+            Check(vm.UpdateCheckStatus == "Up to date",
+                "silent startup check does not overwrite status on network error");
+            await vm.CheckForUpdatesAsync(userInitiated: true);
+            Check(vm.UpdateCheckStatus == "Could not check for updates.",
+                "manual check reports network failure cleanly");
+
+            Console.WriteLine("PASS: GitHub prerelease update checker and UI notice");
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static async Task CheckUnreadChatIndicatorAsync(DirectoryInfo directory)
@@ -294,15 +402,15 @@ internal static class ExperienceChecks
                 ("Dark 100%", ThemePreference.Dark, null, 1.00),
                 ("AMOLED 30%", ThemePreference.Black, null, 0.30),
                 ("AMOLED 100%", ThemePreference.Black, null, 1.00),
-                ("Doki 30%", ThemePreference.Dark, doki, 0.30),
-                ("Doki 100%", ThemePreference.Dark, doki, 1.00),
+                ("Doki 30%", ThemePreference.Doki, doki, 0.30),
+                ("Doki 100%", ThemePreference.Doki, doki, 1.00),
             };
 
             byte? lowAlpha = null;
             byte? highAlpha = null;
             foreach (var s in scenarios)
             {
-                vm.SelectedDokiTheme = s.Doki;
+                if (s.Doki is not null) vm.SelectedDokiTheme = s.Doki;
                 vm.ThemePreference = s.Theme;
                 vm.BackgroundOpacity = s.Opacity;
                 window.UpdateLayout();
@@ -354,7 +462,7 @@ internal static class ExperienceChecks
             }
 
             vm.ClearCustomBackgroundCommand.Execute(null);
-            vm.SelectedDokiTheme = null;
+            vm.ThemePreference = ThemePreference.System;
             vm.LeaveRoomCommand.Execute(null);
         }
         finally
@@ -566,7 +674,7 @@ internal static class ExperienceChecks
                 "playback bar buttons place tooltips above the bottom bar");
 
             // test wheel scrolling on sliders even when tooltips are open
-            vm.IsLocalMode = true;
+            vm.SetLocalMode(true);
             await vm.AddLocalFilesAsync([wavPath]);
             vm.Player.PlayPauseCommand.Execute(null);
             Check(vm.Player.IsPlaying && vm.CanSeek, "local track loaded and playing for control checks");
@@ -665,41 +773,108 @@ internal static class ExperienceChecks
                 "confirmed solo clear stops playback and empties the queue");
 
             // test Space key when playback cannot be controlled still blocks Button activation
-            vm.IsLocalMode = false;
+            vm.SetLocalMode(false);
             Check(!vm.CanControlPlayback, "playback disabled outside room");
             testButton.Focus();
             var (blockedDown, blockedUp) = RaiseSpace(testButton);
             Check(blockedDown.Handled && blockedUp.Handled && !buttonClicked,
                 "Space still prevents focused Button click when playback control is unavailable");
 
-            // local mode toggles immediately outside a room, and confirms before leaving a networked room
+            // switching between local and online mode always asks for confirmation
             vm.ToggleLocalModeCommand.Execute(null);
-            Check(vm.IsLocalMode && !vm.IsLocalModePending, "local mode enables immediately outside a room");
-            vm.ToggleLocalModeCommand.Execute(null);
-            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "local mode disables immediately without a prompt");
+            Check(vm.IsLocalModePending && !vm.IsLocalMode && !vm.IsLocalModeConfirmDanger &&
+                  vm.LocalModeTitle == "Switch to local mode?" &&
+                  vm.LocalModeConfirmLabel == "Switch to local mode",
+                "enabling local mode outside a room prompts for confirmation");
+            var cancelLocalMode = window.FindControl<Button>("CancelLocalModeButton")!;
+            await Until(() => cancelLocalMode.IsFocused, "mode confirmation focuses cancel");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && !vm.IsLocalMode,
+                "Escape cancels switching to local mode outside a room");
 
-            vm.NewRoomNameDraft = "Local Mode Check";
-            vm.CreateRoomCommand.Execute(null);
-            await Until(() => vm.IsInNetworkedRoom, "host room created for local mode confirmation check");
+            vm.ToggleLocalModeCommand.Execute(null);
+            vm.ConfirmLocalModeCommand.Execute(null);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && vm.IsLocalMode,
+                "confirming switches from online mode to local mode outside a room");
+
+            // queue smart bar hides the action button when empty (unless tools still need setup)
+            var importActionButton = window.FindControl<TabControl>("CompactTabControl")!
+                .GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.Name == "ImportActionButton");
+            Check(importActionButton is not null &&
+                  importActionButton.IsEffectivelyVisible == vm.NeedsTool,
+                "empty queue search bar hides the no-op action button");
+            vm.LinkDraft = "daft punk";
+            window.UpdateLayout();
+            Check(importActionButton!.IsEffectivelyVisible &&
+                  (string?)importActionButton.Content == "Search",
+                "typing a search query shows the Search button");
+            vm.LinkDraft = "";
+            window.UpdateLayout();
+            Check(importActionButton.IsEffectivelyVisible == vm.NeedsTool,
+                "clearing the search bar hides the action button again");
 
             // open Settings tab so the LocalModeToggle in SettingsView is realized
             window.KeyPressQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
             window.KeyReleaseQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
             window.UpdateLayout();
             var localModeToggle = window.GetVisualDescendants().OfType<ToggleSwitch>()
-                .FirstOrDefault(t => t.Name == "LocalModeToggle");
+                .FirstOrDefault(t => t.Name == "LocalModeToggle" && t.IsEffectivelyVisible);
+            Check(localModeToggle is not null && localModeToggle.IsChecked == true,
+                "Settings local mode toggle is checked while in local mode");
+
+            // switching from local mode to online mode also confirms (empty queue)
+            localModeToggle!.IsChecked = false;
+            window.UpdateLayout();
+            Check(vm.IsLocalModePending && vm.IsLocalMode && !vm.IsLocalModeConfirmDanger &&
+                  vm.LocalModeTitle == "Switch to online mode?" &&
+                  vm.LocalModeConfirmLabel == "Switch to online mode",
+                "switching to online mode from an empty local session prompts");
+            await Until(() => localModeToggle.IsChecked == true,
+                "local mode toggle stays checked while online switch confirmation is open");
+            await Until(() => cancelLocalMode.IsFocused, "online switch confirmation focuses cancel");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && vm.IsLocalMode && localModeToggle.IsChecked == true,
+                "Escape cancels switching to online mode and keeps local mode");
+
+            // switching from local mode to online mode with queued tracks warns about clearing queue
+            await vm.AddLocalFilesAsync([wavPath]);
+            localModeToggle.IsChecked = false;
+            window.UpdateLayout();
+            Check(vm.IsLocalModePending && vm.IsLocalMode && vm.IsLocalModeConfirmDanger &&
+                  vm.LocalModeMessage.Contains("clear", StringComparison.OrdinalIgnoreCase),
+                "switching to online mode with queued tracks warns and marks confirm as danger");
+            vm.ConfirmLocalModeCommand.Execute(null);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && !vm.IsLocalMode && vm.Queue.Count == 0 && localModeToggle.IsChecked == false,
+                "confirming switches from local mode to online mode and clears local queue");
+
+            vm.NewRoomNameDraft = "Local Mode Check";
+            vm.CreateRoomCommand.Execute(null);
+            await Until(() => vm.IsInNetworkedRoom, "host room created for local mode confirmation check");
+
+            // re-locate toggle in the wide Settings tab now that online mode is active
+            window.KeyPressQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
+            window.KeyReleaseQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
+            window.UpdateLayout();
+            localModeToggle = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .FirstOrDefault(t => t.Name == "LocalModeToggle" && t.IsEffectivelyVisible);
             Check(localModeToggle is not null && localModeToggle.IsChecked == false,
                 "Settings local mode toggle starts unchecked in a networked room");
 
             localModeToggle!.IsChecked = true;
             window.UpdateLayout();
-            Check(vm.IsLocalModePending && !vm.IsLocalMode && vm.IsInNetworkedRoom &&
+            Check(vm.IsLocalModePending && !vm.IsLocalMode && vm.IsInNetworkedRoom && vm.IsLocalModeConfirmDanger &&
                   vm.LocalModeMessage.Contains("close", StringComparison.OrdinalIgnoreCase),
                 "enabling local mode while hosting prompts and explains that the room will close");
             await Until(() => localModeToggle.IsChecked == false,
                 "local mode toggle stays unchecked while confirmation modal is open");
 
-            var cancelLocalMode = window.FindControl<Button>("CancelLocalModeButton")!;
             await Until(() => cancelLocalMode.IsFocused, "local mode confirmation focuses cancel");
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
@@ -712,11 +887,15 @@ internal static class ExperienceChecks
                 "ToggleLocalModeCommand also prompts when in a networked room");
             vm.ConfirmLocalModeCommand.Execute(null);
             window.UpdateLayout();
-            Check(!vm.IsLocalModePending && vm.IsLocalMode && !vm.IsInNetworkedRoom && localModeToggle.IsChecked == true,
+            localModeToggle = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .FirstOrDefault(t => t.Name == "LocalModeToggle" && t.IsEffectivelyVisible);
+            Check(!vm.IsLocalModePending && vm.IsLocalMode && !vm.IsInNetworkedRoom && localModeToggle?.IsChecked == true,
                 "confirming local mode leaves the room and enables local mode");
 
             vm.IsLocalMode = false;
-            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "disabling local mode works immediately");
+            Check(vm.IsLocalModePending && vm.IsLocalMode, "setting IsLocalMode to false always prompts");
+            vm.ConfirmLocalModeCommand.Execute(null);
+            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "confirming disables local mode");
 
             Console.WriteLine("PASS: slider scroll tooltips and Space playback shortcut");
         }
@@ -900,13 +1079,13 @@ internal static class ExperienceChecks
         vm.ThemePreference = ThemePreference.Light;
         await SaveAsync("home");
         vm.ThemePreference = ThemePreference.Black;
-        vm.SelectAccentSwatchCommand.Execute("#E11D48");
+        vm.CustomAccentDraft = "#E11D48";
+        vm.SaveCustomAccentCommand.Execute(null);
         var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
         wideTabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
         await SaveAsync("amoled-settings");
         var doki = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
         vm.SelectedDokiTheme = doki;
-        vm.ThemePreference = ThemePreference.Dark;
         await SaveAsync("doki-settings");
         var bgPath = CreateTestPng(new DirectoryInfo(folder), "sample-bg.png");
         vm.SetCustomBackground(bgPath);
@@ -948,7 +1127,7 @@ internal static class ExperienceChecks
         window.Width = 560;
         window.Height = 650;
         await SaveAsync("compact");
-        vm.IsLocalMode = true;
+        vm.SetLocalMode(true);
         await SaveAsync("solo");
     }
 

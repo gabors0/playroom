@@ -10,6 +10,8 @@ namespace playroom.Services;
 /// <summary>One pinned LibVLC output buffer. The UI samples completed frames at its own rate.</summary>
 internal sealed class VideoFrames
 {
+    private const double MaxWidth = 1920, MaxHeight = 1080;
+
     private readonly object _gate = new();
     private byte[]? _pixels;
     private int _offset, _width, _height, _pitch;
@@ -28,7 +30,8 @@ internal sealed class VideoFrames
         ref uint pitches, ref uint lines)
     {
         if (width == 0 || height == 0) return 0;
-        var scale = Math.Min(1, 3840d / Math.Max(width, height));
+        // fit within 1080p so a 4k source doesn't hold 4k-sized frame copies in memory
+        var scale = Math.Min(1, Math.Min(MaxWidth / width, MaxHeight / height));
         width = (uint)Math.Max(1, Math.Round(width * scale));
         height = (uint)Math.Max(1, Math.Round(height * scale));
         pitches = (width * 4 + 31) & ~31u;

@@ -110,8 +110,12 @@ internal static class MediaImportChecks
         {
             var settings = new JsonSettingsService(Path.Combine(temp.FullName, "settings.json"));
             using var vm = new MainWindowViewModel(() => { }, null, settings);
-            Check(!vm.IsSearchQueryDraft && !vm.ShowImportFormat,
-                "empty link draft hides the format picker");
+            Check(!vm.IsSearchQueryDraft && !vm.ShowImportFormat && vm.ShowImportAction == vm.NeedsTool,
+                "empty link draft hides the format picker and no-op action button");
+            vm.LinkDraft = "   ";
+            Check(!vm.IsSearchQueryDraft && !vm.ShowImportFormat && vm.ShowImportAction == vm.NeedsTool,
+                "whitespace-only link draft also hides the action button");
+            vm.LinkDraft = "";
             Check(vm.SearchSongs && !vm.SearchVideos, "search starts with songs");
             vm.SearchVideos = true;
             Check(!vm.SearchSongs && !vm.IsSearching, "switching category before a search starts nothing");
@@ -119,11 +123,11 @@ internal static class MediaImportChecks
 
             vm.LinkDraft = "daft punk instant crush";
             Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
-                  !vm.ShowImportFormat,
+                  !vm.ShowImportFormat && vm.ShowImportAction,
                 "plain text in queue bar switches to Search mode");
 
             vm.LinkDraft = "https://youtu.be/aqz-KE_bpKQ";
-            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
+            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat && vm.ShowImportAction,
                 "YouTube URL in queue bar enables media options");
             vm.ImportFormat = "720p";
             Check(!vm.AudioOnly && vm.VideoQuality == "720p", "picking a resolution selects video");
@@ -133,7 +137,7 @@ internal static class MediaImportChecks
 
             vm.LinkDraft = "https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy";
             Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
-                  !vm.ShowImportFormat,
+                  !vm.ShowImportFormat && vm.ShowImportAction,
                 "Spotify song link in queue bar switches to Search mode");
         }
         finally { temp.Delete(recursive: true); }

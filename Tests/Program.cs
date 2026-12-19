@@ -257,6 +257,10 @@ internal static class Program
         await Until(() => _engine.IsPlaying && _vm.CurrentRoom?.IsLocal == true, "solo mode still plays");
         Check(!_vm.CanSyncTrack(_vm.Queue[0]), "sync now disabled in solo mode");
         _vm.IsLocalMode = false;
+        Check(_vm.IsLocalModePending && _vm.IsLocalMode,
+            "switching back to online mode requires confirmation");
+        _vm.ConfirmLocalModeCommand.Execute(null);
+        Check(!_vm.IsLocalModePending && !_vm.IsLocalMode, "confirmed switch back to online mode");
         Console.WriteLine(service == null ? "PASS: two-process room and solo playback" :
             "PASS: two-process WebRTC playback, upload and relay");
     }

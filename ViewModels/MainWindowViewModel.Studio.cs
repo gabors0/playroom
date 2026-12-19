@@ -130,6 +130,8 @@ public partial class MainWindowViewModel
     public ICommand CancelJoinCommand { get; private set; } = null!;
     public ICommand TheaterCommand { get; private set; } = null!;
     public ICommand MaximizeVideoCommand { get; private set; } = null!;
+    public ICommand CheckForUpdatesCommand { get; private set; } = null!;
+    public ICommand DismissUpdateCommand { get; private set; } = null!;
     internal VideoFrames? Frames { get; private set; }
 
     private void InitializeStudio(IMediaPlayer? player)
@@ -155,6 +157,142 @@ public partial class MainWindowViewModel
         CancelJoinCommand = new RelayCommand(() => _joining?.Cancel());
         TheaterCommand = new RelayCommand(() => VideoViewMode = IsVideoFullscreen ? VideoViewMode.Inline : VideoViewMode.Fullscreen);
         MaximizeVideoCommand = new RelayCommand(() => VideoViewMode = IsVideoWindowMaximized ? VideoViewMode.Inline : VideoViewMode.Window);
+        CheckForUpdatesCommand = new AsyncRelayCommand(() => CheckForUpdatesAsync(userInitiated: true));
+        DismissUpdateCommand = new RelayCommand(DismissUpdate);
+    }
+
+    // update check state against GitHub Releases (including prereleases)
+    private UpdateInfo? _availableUpdate;
+    private bool _isUpdateDismissed;
+    private bool _isCheckingForUpdates;
+    private bool _startupUpdateChecked;
+    private bool _updateDisposed;
+    private string _updateCheckStatus = "";
+    private CancellationTokenSource? _updateCheck;
+
+    internal Func<string, CancellationToken, Task<UpdateInfo?>> UpdateFetcher { get; set; } = UpdateChecker.CheckAsync;
+
+    public bool HasUpdateAvailable => _availableUpdate is not null;
+
+    public bool ShowStatusBarUpdate => HasUpdateAvailable && !_isUpdateDismissed;
+
+    public bool IsCheckingForUpdates
+    {
+        get => _isCheckingForUpdates;
+        private set => SetProperty(ref _isCheckingForUpdates, value);
+    }
+
+    public string UpdateReleaseUrl => _availableUpdate?.ReleaseUrl ?? UpdateChecker.ReleasesPageUrl;
+
+    public string UpdateLabel => _availableUpdate?.IsPrerelease == false
+        ? "New release available"
+        : "New prerelease available";
+
+    public string UpdateAboutLabel => _availableUpdate is { } info
+        ? $"{UpdateLabel} ({info.TagName})"
+        : "";
+
+    public string UpdateTooltip => _availableUpdate is { } info
+        ? $"Playroom {info.TagName} - open release on GitHub"
+        : "";
+
+    public string UpdateCheckStatus
+    {
+        get => _updateCheckStatus;
+        private set
+        {
+            if (SetProperty(ref _updateCheckStatus, value))
+                OnPropertyChanged(nameof(HasUpdateCheckStatus));
+        }
+    }
+
+    public bool HasUpdateCheckStatus => !string.IsNullOrEmpty(_updateCheckStatus);
+
+    internal void CheckForUpdatesOnStartup()
+    {
+        if (_startupUpdateChecked || _updateDisposed) return;
+        _startupUpdateChecked = true;
+        _ = CheckForUpdatesAsync(userInitiated: false);
+    }
+
+    internal async Task CheckForUpdatesAsync(bool userInitiated = false)
+    {
+        if (_updateDisposed || _isCheckingForUpdates) return;
+
+        IsCheckingForUpdates = true;
+        if (userInitiated) UpdateCheckStatus = "Checking…";
+
+        var cts = new CancellationTokenSource();
+        _updateCheck?.Cancel();
+        _updateCheck?.Dispose();
+        _updateCheck = cts;
+
+        try
+        {
+            var result = await UpdateFetcher(AppVersionLabel, cts.Token);
+            if (_updateDisposed || cts.IsCancellationRequested) return;
+
+            _availableUpdate = result;
+            if (result is not null)
+            {
+                if (userInitiated) _isUpdateDismissed = false;
+                UpdateCheckStatus = "";
+            }
+            else if (userInitiated)
+            {
+                UpdateCheckStatus = "Up to date";
+            }
+
+            NotifyUpdateProperties();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            if (userInitiated && !_updateDisposed && !cts.IsCancellationRequested)
+            {
+                UpdateCheckStatus = "Could not check for updates.";
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_updateCheck, cts))
+            {
+                _updateCheck = null;
+            }
+            cts.Dispose();
+            if (!_updateDisposed)
+            {
+                IsCheckingForUpdates = false;
+            }
+        }
+    }
+
+    private void DismissUpdate()
+    {
+        if (_isUpdateDismissed) return;
+        _isUpdateDismissed = true;
+        OnPropertyChanged(nameof(ShowStatusBarUpdate));
+    }
+
+    private void NotifyUpdateProperties()
+    {
+        OnPropertyChanged(nameof(HasUpdateAvailable));
+        OnPropertyChanged(nameof(ShowStatusBarUpdate));
+        OnPropertyChanged(nameof(UpdateReleaseUrl));
+        OnPropertyChanged(nameof(UpdateLabel));
+        OnPropertyChanged(nameof(UpdateAboutLabel));
+        OnPropertyChanged(nameof(UpdateTooltip));
+    }
+
+    private void DisposeUpdateCheck()
+    {
+        _updateDisposed = true;
+        var cts = _updateCheck;
+        _updateCheck = null;
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     public VideoViewMode VideoViewMode
@@ -318,6 +456,7 @@ public partial class MainWindowViewModel
             if (!SetProperty(ref _linkDraft, value)) return;
             OnPropertyChanged(nameof(IsSearchQueryDraft));
             OnPropertyChanged(nameof(ShowImportFormat));
+            OnPropertyChanged(nameof(ShowImportAction));
             OnPropertyChanged(nameof(ImportLabel));
         }
     }
@@ -347,6 +486,9 @@ public partial class MainWindowViewModel
 
     // only show the format/resolution picker when a direct media link is pasted
     public bool ShowImportFormat => !string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft;
+
+    // hide the action button when the bar is empty unless link tools still need setup
+    public bool ShowImportAction => !string.IsNullOrWhiteSpace(LinkDraft) || NeedsTool;
 
     public string LinkStatus
     {

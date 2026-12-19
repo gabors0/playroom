@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -70,6 +71,10 @@ public partial class MainWindow : Window
     {
         ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint);
         AttachOsMedia();
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime)
+        {
+            _viewModel?.CheckForUpdatesOnStartup();
+        }
     }
 
     private void AttachOsMedia()
@@ -166,6 +171,7 @@ public partial class MainWindow : Window
             or nameof(MainWindowViewModel.AccentMode)
             or nameof(MainWindowViewModel.CustomAccent)
             or nameof(MainWindowViewModel.SelectedDokiTheme)
+            or nameof(MainWindowViewModel.Background)
             or nameof(MainWindowViewModel.HasWindowBackgroundImage)
             or nameof(MainWindowViewModel.BackgroundOpacity))
         {

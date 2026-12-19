@@ -32,6 +32,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private bool _disposed;
 
     private bool _isPlaying;
+    private bool _wantPlaying;
     private bool _isBuffering;
     private TimeSpan _position;
     private TimeSpan _duration;
@@ -189,6 +190,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             generation = Interlocked.Increment(ref _playbackId);
+            _wantPlaying = true;
             _isBuffering = false;
             Frames.Reset();
             previousMedia = _currentMedia;
@@ -221,9 +223,17 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         if (!started)
         {
+            lock (_stateLock)
+            {
+                if (Volatile.Read(ref _playbackId) == generation)
+                {
+                    _wantPlaying = false;
+                    Volatile.Write(ref _isPlaying, false);
+                }
+            }
+
             if (Volatile.Read(ref _playbackId) == generation)
             {
-                Volatile.Write(ref _isPlaying, false);
                 DispatchError($"Could not start playback for {Path.GetFileName(source.Location)}.");
             }
 
@@ -242,6 +252,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         lock (_stateLock)
         {
+            _wantPlaying = false;
             if (_mediaPlayer.State is VLCState.Playing or VLCState.Buffering or VLCState.Opening)
             {
                 _mediaPlayer.SetPause(true);
@@ -263,6 +274,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
+            _wantPlaying = true;
             // unpause even if a preceding Pause() or Seek() has not transitioned LibVLC to Paused yet
             if (_mediaPlayer.State is VLCState.Paused or VLCState.Playing or VLCState.Buffering or VLCState.Opening)
             {
@@ -287,6 +299,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         lock (_stateLock)
         {
             Interlocked.Increment(ref _playbackId);
+            _wantPlaying = false;
             _pendingSeekMs = null;
             _startupSeekTargetMs = null;
             _startupSeekGuardUntilMs = 0;
@@ -581,6 +594,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             long? pendingSeek;
             long lengthMs = 0;
             MediaQualityInfo? qualityUpdate;
+            bool shouldPause;
 
             lock (_stateLock)
             {
@@ -589,7 +603,12 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                     return;
                 }
 
-                Volatile.Write(ref _isPlaying, true);
+                shouldPause = !_wantPlaying;
+                if (!shouldPause)
+                {
+                    Volatile.Write(ref _isPlaying, true);
+                }
+
                 pendingSeek = _pendingSeekMs;
                 _pendingSeekMs = null;
 
@@ -616,6 +635,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 }
 
                 qualityUpdate = TryExtractMediaQualityLocked();
+                if (shouldPause)
+                {
+                    _mediaPlayer.SetPause(true);
+                }
             }
 
             if (lengthMs > 0)
@@ -628,7 +651,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 MediaQualityChanged?.Invoke(qualityUpdate);
             }
 
-            PlaybackStateChanged?.Invoke(true);
+            if (!shouldPause)
+            {
+                PlaybackStateChanged?.Invoke(true);
+            }
         });
     }
 
@@ -669,9 +695,20 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            lock (_stateLock)
             {
-                return;
+                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                {
+                    return;
+                }
+
+                // LibVLC ignores SetPause(false) if an earlier SetPause(true) has not entered Paused yet;
+                // once that delayed Paused event arrives, re-issue SetPause(false) to honor Resume().
+                if (_wantPlaying && _currentMedia is not null && _mediaPlayer is not null)
+                {
+                    _mediaPlayer.SetPause(false);
+                    return;
+                }
             }
 
             ClearBuffering(gen);
@@ -691,9 +728,14 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            lock (_stateLock)
             {
-                return;
+                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                {
+                    return;
+                }
+
+                _wantPlaying = false;
             }
 
             ClearBuffering(gen);
@@ -708,9 +750,14 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            lock (_stateLock)
             {
-                return;
+                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                {
+                    return;
+                }
+
+                _wantPlaying = false;
             }
 
             ClearBuffering(gen);
@@ -726,9 +773,14 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            if (_disposed || gen != Volatile.Read(ref _playbackId))
+            lock (_stateLock)
             {
-                return;
+                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                {
+                    return;
+                }
+
+                _wantPlaying = false;
             }
 
             ClearBuffering(gen);

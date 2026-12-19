@@ -2130,7 +2130,7 @@
                                         VerticalAlignment="Center">
                                 <TextBlock Text="{Binding StatusError}"
                                            FontSize="12"
-                                           MaxWidth="320"
+                                           MaxWidth="530"
                                            Foreground="{DynamicResource SemiColorDanger}"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip.Tip="{Binding StatusError}"

@@ -274,6 +274,19 @@ internal static class MediaImportChecks
             }
             throw new InvalidOperationException($"Unexpectedly accepted unsupported link {input}");
         }
+
+        var page = MediaLink.Parse("https://example.com/watch/1");
+        Check(LinkImport.FailureMessage(page, "ERROR: Unsupported URL: https://example.com/watch/1")
+            .StartsWith("No video found on this page", StringComparison.Ordinal), "web page without a video explains why");
+        Check(LinkImport.FailureMessage(MediaLink.Parse(youtube), "ERROR: Unsupported URL")
+            .StartsWith("YouTube could not provide", StringComparison.Ordinal), "known providers keep the generic failure");
+        Check(LinkImport.FailureMessage(page, "ERROR: this video requires login").Contains("sign-in", StringComparison.Ordinal),
+            "web page sign-in failure");
+        foreach (var address in new[] { "93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c" })
+            Check(LinkImport.IsPublicAddress(System.Net.IPAddress.Parse(address)), $"public address {address} allowed");
+        foreach (var address in new[] { "127.0.0.1", "10.0.0.5", "172.16.4.1", "192.168.1.20", "169.254.1.1",
+            "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "fe80::1", "fd00::1", "::ffff:192.168.1.20" })
+            Check(!LinkImport.IsPublicAddress(System.Net.IPAddress.Parse(address)), $"local address {address} refused");
     }
 
     private static void CheckSources()

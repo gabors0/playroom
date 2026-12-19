@@ -1140,6 +1140,15 @@ internal static class ExperienceChecks
         await CheckQualityPickersAsync(vm, window);
         vm.LinkDraft = "daft punk";
         await SaveAsync("draft");
+        if (!LinkImport.NeedsSetup)
+        {
+            // a long link error must fit the statusbar without trimming
+            vm.LinkDraft = "https://localtest.me/clip.mp4";
+            await ((IAsyncRelayCommand)vm.ImportCommand).ExecuteAsync(null);
+            Check(vm.HasStatusError, "local network link shows a statusbar error");
+            await SaveAsync("status-error");
+            vm.ClearStatusError();
+        }
         vm.LinkDraft = "";
         vm.ImportFormat = "Audio only";
         vm.DiscoverOpen = true;
@@ -1319,7 +1328,11 @@ internal static class ExperienceChecks
         }
         Check(host.Queue.Count == 1, $"provider returned playable media {host.StatusError}".Trim());
         await Until(() => remote.Queue.Count == 1, "link shared with listener");
-        var video = MediaLink.Parse(url).Provider != "SoundCloud";
+        // soundcloud and direct audio file links play as songs
+        var linkPath = new Uri(url).AbsolutePath;
+        var audioFile = AudioMetadataReader.IsSupportedAudioFile(linkPath) &&
+            !MediaSource.VideoExtension(Path.GetExtension(linkPath));
+        var video = MediaLink.Parse(url).Provider != "SoundCloud" && !audioFile;
         var path = host.Queue[0].Source.Location;
         Check(host.Queue[0].Title == remote.Queue[0].Title && remote.Queue[0].Source.IsVideo == video &&
             remote.Queue[0].IsRemote && new Uri(remote.Queue[0].Source.Location).IsLoopback,

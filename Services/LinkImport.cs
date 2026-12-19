@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -232,6 +234,43 @@ internal static partial class LinkImport
         return args.ToArray();
     }
 
+    // turns a yt-dlp error log into a message for the uploader
+    internal static string FailureMessage(MediaLink link, string diagnostic)
+    {
+        if (diagnostic.Contains("sign in", StringComparison.OrdinalIgnoreCase) ||
+            diagnostic.Contains("logged-in", StringComparison.OrdinalIgnoreCase) ||
+            diagnostic.Contains("login", StringComparison.OrdinalIgnoreCase))
+            return $"{link.Provider} requires sign-in. Choose a public clip.";
+        if (link.IsWebPage && diagnostic.Contains("Unsupported URL", StringComparison.OrdinalIgnoreCase))
+            return "No video found on this page. Players loaded by scripts and DRM aren't supported.";
+        return $"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip under 1 GiB.";
+    }
+
+    // only public internet addresses, so a pasted page cannot reach this machine or the local network
+    internal static bool IsPublicAddress(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return false;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+            return !RoomAddress.IsLan(ip) && ip.GetAddressBytes() is not ([0, ..] or [100, >= 64 and <= 127, ..] or [>= 224, ..]);
+        return !ip.IsIPv6LinkLocal && !ip.IsIPv6SiteLocal && !ip.IsIPv6UniqueLocal && !ip.IsIPv6Multicast;
+    }
+
+    private static async Task EnsurePublicHostAsync(MediaLink link, CancellationToken cancellation)
+    {
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(new Uri(link.Url).IdnHost, cancellation);
+        }
+        catch (SocketException)
+        {
+            throw new InvalidDataException("This web address could not be found.");
+        }
+        if (addresses.Length == 0 || !addresses.All(IsPublicAddress))
+            throw new InvalidDataException("Links to this machine or the local network are not supported.");
+    }
+
     public static async Task<LocalTrack> PrepareAsync(MediaLink link, int quality, IProgress<string> progress,
         CancellationToken cancellation, bool audioOnly = false)
     {
@@ -241,6 +280,7 @@ internal static partial class LinkImport
         var ffmpeg = Find("ffmpeg") ?? throw new InvalidDataException("Set up FFmpeg to add HD video.");
         var runtime = Runtime ?? throw new InvalidDataException("Set up Deno to add links.");
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
+        if (link.IsWebPage) await EnsurePublicHostAsync(link, cancellation);
         Directory.CreateDirectory(AppPaths.Downloads);
         var temp = Directory.CreateDirectory(Path.Combine(AppPaths.Downloads, $"playroom-link-{Guid.NewGuid():N}"));
         try
@@ -301,15 +341,7 @@ internal static partial class LinkImport
             var text = (await output).Trim();
             var diagnostic = await errors;
             if (process.ExitCode != 0 || text.Length == 0)
-            {
-                if (diagnostic.Contains("sign in", StringComparison.OrdinalIgnoreCase) ||
-                    diagnostic.Contains("logged-in", StringComparison.OrdinalIgnoreCase) ||
-                    diagnostic.Contains("login", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"{link.Provider} requires sign-in. Choose a public clip.");
-                if (link.IsWebPage && diagnostic.Contains("Unsupported URL", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("No video was found on this page. Pages that load their player with scripts or use DRM are not supported.");
-                throw new InvalidDataException($"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip under 1 GiB.");
-            }
+                throw new InvalidDataException(FailureMessage(link, diagnostic));
 
             using var metadata = JsonDocument.Parse(text);
             var file = temp.EnumerateFiles("media.*").FirstOrDefault(f =>
@@ -330,6 +362,10 @@ internal static partial class LinkImport
                 else if (file.Extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
                     file.MoveTo(Path.ChangeExtension(file.FullName, ".m4a"));
             }
+            // a web page or file link may only hold audio, which plays as a song
+            if (!isAudioOnly && link.IsWebPage && Field("vcodec") == "none" && Field("acodec") != "none" &&
+                !MediaSource.VideoExtension(file.Extension))
+                isAudioOnly = true;
             if (isAudioOnly)
             {
                 if (Field("acodec") == "none" || MediaSource.VideoExtension(file.Extension))

@@ -21,7 +21,7 @@ internal readonly record struct DokiPaletteColors(
 internal readonly record struct ThemePaletteInput(
     bool IsDark,
     bool IsBlack,
-    bool IsDefaultPreset,
+    bool UseAccentOverride,
     Color? AccentOverride,
     Color PresetAccent,
     Color PresetBright,
@@ -56,7 +56,7 @@ internal static class ThemeResourceApplier
         var effectiveIsDark = input.IsBlack || (input.DokiPalette?.IsDark ?? input.IsDark);
         var rawAccent = input.DokiPalette is { } dokiAccentPalette
             ? dokiAccentPalette.Accent
-            : input.IsDefaultPreset
+            : input.UseAccentOverride
                 ? input.AccentOverride
                 : input.IsDark ? input.PresetBright : input.PresetAccent;
 
@@ -172,15 +172,15 @@ internal static class ThemeResourceApplier
         else
         {
             baseWindowColor = input.IsDark
-                ? input.IsDefaultPreset ? Color.Parse("#16161A") : Mix(Color.Parse("#16161A"), accent, 0.03)
-                : input.IsDefaultPreset ? Colors.White : Mix(Colors.White, accent, 0.03);
+                ? input.UseAccentOverride ? Color.Parse("#16161A") : Mix(Color.Parse("#16161A"), accent, 0.03)
+                : input.UseAccentOverride ? Colors.White : Mix(Colors.White, accent, 0.03);
 
             toolbarBaseColor = input.IsDark
-                ? input.IsDefaultPreset ? Color.Parse("#1E1E24") : Mix(Color.Parse("#1E1E24"), accent, 0.03)
-                : input.IsDefaultPreset ? Color.Parse("#F7F8FA") : Mix(Color.Parse("#F7F8FA"), accent, 0.03);
+                ? input.UseAccentOverride ? Color.Parse("#1E1E24") : Mix(Color.Parse("#1E1E24"), accent, 0.03)
+                : input.UseAccentOverride ? Color.Parse("#F7F8FA") : Mix(Color.Parse("#F7F8FA"), accent, 0.03);
 
             cardBaseColor = input.IsDark
-                ? input.IsDefaultPreset ? Color.Parse("#202027") : Mix(Color.Parse("#202027"), accent, 0.025)
+                ? input.UseAccentOverride ? Color.Parse("#202027") : Mix(Color.Parse("#202027"), accent, 0.025)
                 : Colors.White;
         }
     }

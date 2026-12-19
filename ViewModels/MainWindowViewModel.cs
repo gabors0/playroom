@@ -53,18 +53,27 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         get => _themePreference;
         set
         {
-            if (SetProperty(ref _themePreference, value))
+            if (!Enum.IsDefined(value) || !SetProperty(ref _themePreference, value))
             {
-                SaveSettings(_settings with { Theme = value });
-                ApplyTheme(value);
-                OnPropertyChanged(nameof(IsAmoledBlack));
+                return;
             }
+
+            SaveSettings(_settings with { Theme = value });
+            if (value == ThemePreference.Doki && _selectedDokiTheme is null && DokiThemes.Count > 0)
+            {
+                // first visit to Doki picks a theme so the window never shows an empty Doki state
+                SelectedDokiTheme = DokiThemes[0];
+            }
+
+            if (value != ThemePreference.Doki && Background == BackgroundSource.DokiArtwork)
+            {
+                Background = BackgroundSource.None;
+            }
+
+            ApplyTheme(value);
+            OnThemeChanged();
         }
     }
-
-    // provides each theme choice to the combo box
-    public ThemePreference[] ThemePreferences { get; } =
-        Enum.GetValues<ThemePreference>();
 
     // reads the app version from assembly metadata, stripping any +git-sha suffix
     public string AppVersionLabel { get; } = ReadAppVersionLabel();
@@ -557,13 +566,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
         ToggleSyncDetailsCommand = new RelayCommand(() => SyncDetails.Toggle());
-        SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
-        SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
-        UseDefaultThemeCommand = new RelayCommand(() =>
-        {
-            SelectedDokiTheme = null;
-            Preset = Presets[0];
-        });
+        InitializeAppearanceCommands();
 
         Queue.CollectionChanged += (_, _) =>
         {
@@ -784,7 +787,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        if (preference != ThemePreference.Black && _selectedDokiTheme is { } doki)
+        if (preference == ThemePreference.Doki && _selectedDokiTheme is { } doki)
         {
             Application.Current.RequestedThemeVariant = doki.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
             return;

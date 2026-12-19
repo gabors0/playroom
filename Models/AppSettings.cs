@@ -19,7 +19,9 @@ public sealed record AppSettings(
     double BackgroundOpacity = 0.30,
     bool AudioOnly = false,
     bool SignalingDisabled = false,
-    bool ShowMediaQuality = false)
+    bool ShowMediaQuality = false,
+    BackgroundSource Background = BackgroundSource.None,
+    int AppearanceVersion = 0)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
 }
@@ -33,14 +35,26 @@ public enum ThemePreference
     Dark = 1,
     Light = 2,
     Black = 3,
+    Doki = 4,
 }
 
 /// <summary>
-/// Selects which accent color drives the Default theme.
+/// Selects where the accent color comes from on non-Doki themes.
 /// </summary>
 public enum AccentSource
 {
+    // the palette color named by AppSettings.Preset
     Default = 0,
     System = 1,
     Custom = 2,
+}
+
+/// <summary>
+/// Selects the image shown behind the main window.
+/// </summary>
+public enum BackgroundSource
+{
+    None = 0,
+    DokiArtwork = 1,
+    Image = 2,
 }

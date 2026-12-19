@@ -32,16 +32,16 @@ internal static class MediaImportChecks
         var scArgs = LinkImport.BuildDownloadArguments(soundcloud, 1080, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
 
         Check(videoArgs.Contains("--merge-output-format") &&
-              videoArgs.Contains("bv*[filesize<?950M]+ba/b[filesize<?1G]") &&
+              videoArgs.Contains("bv*+ba/b") && !videoArgs.Contains("--max-filesize") &&
               videoArgs.Any(a => a.StartsWith("res:720,", StringComparison.Ordinal)),
             "video mode includes merge-output-format, video+audio format selector, and resolution sort");
         Check(!audioArgs.Contains("--merge-output-format") &&
-              audioArgs.Contains("ba[filesize<?1G]/ba") &&
+              audioArgs.Contains("ba") &&
               audioArgs.Contains("proto:https,acodec:aac,ext:m4a:opus:webm,abr") &&
               !audioArgs.Any(a => a.StartsWith("res:", StringComparison.Ordinal)),
             "audio-only mode omits video merge and selects audio-only stream");
         Check(!scArgs.Contains("--merge-output-format") &&
-              scArgs.Contains("ba[filesize<?1G]/b[filesize<?1G]"),
+              scArgs.Contains("ba/b"),
             "SoundCloud always uses audio-only arguments");
     }
 

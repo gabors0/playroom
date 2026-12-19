@@ -80,7 +80,6 @@ internal sealed record MediaLink(string Provider, string Url)
 /// <summary>Prepares one temporary original for the existing uploader and room cache.</summary>
 internal static partial class LinkImport
 {
-    private const long Limit = 1024L * 1024 * 1024;
     internal static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160];
     private static readonly string? Tools = AppPaths.Data is { } folder ? Path.Combine(folder, "tools") : null;
     private static string ProgramName(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
@@ -200,7 +199,7 @@ internal static partial class LinkImport
             "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-playlist",
             "--no-cache-dir", "--js-runtimes", runtime, "--encoding", "utf-8",
             "--socket-timeout", "15", "--retries", "2", "--extractor-retries", "1",
-            "--max-filesize", "1G", "--match-filters", "!is_live", "--no-progress",
+            "--match-filters", "!is_live", "--no-progress",
             "--playlist-end", "1", "--no-overwrites",
             "--ffmpeg-location", ffmpeg
         };
@@ -208,7 +207,7 @@ internal static partial class LinkImport
         if (isAudioOnly)
         {
             args.Add("-f");
-            args.Add(link.Provider == "SoundCloud" ? "ba[filesize<?1G]/b[filesize<?1G]" : "ba[filesize<?1G]/ba");
+            args.Add(link.Provider == "SoundCloud" ? "ba/b" : "ba");
             args.Add("--format-sort-force");
             args.Add("-S");
             args.Add("proto:https,acodec:aac,ext:m4a:opus:webm,abr");
@@ -217,9 +216,8 @@ internal static partial class LinkImport
         {
             args.Add("--merge-output-format");
             args.Add("mp4/mkv");
-            // allow room for the audio stream when choosing among known-size video variants
             args.Add("-f");
-            args.Add("bv*[filesize<?950M]+ba/b[filesize<?1G]");
+            args.Add("bv*+ba/b");
             args.Add("--format-sort-force");
             args.Add("-S");
             args.Add($"res:{quality},proto:https,vcodec:h264,acodec:aac,fps");
@@ -243,7 +241,7 @@ internal static partial class LinkImport
             return $"{link.Provider} requires sign-in. Choose a public clip.";
         if (link.IsWebPage && diagnostic.Contains("Unsupported URL", StringComparison.OrdinalIgnoreCase))
             return "No video found on this page. Players loaded by scripts and DRM aren't supported.";
-        return $"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip under 1 GiB.";
+        return $"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip.";
     }
 
     // only public internet addresses, so a pasted page cannot reach this machine or the local network
@@ -320,7 +318,6 @@ internal static partial class LinkImport
                     var parts = temp.EnumerateFiles().ToArray();
                     var merging = parts.Any(f => f.Name.Contains(".temp.", StringComparison.Ordinal));
                     var size = parts.Where(f => !f.Name.Contains(".temp.", StringComparison.Ordinal)).Sum(f => f.Length);
-                    if (size > Limit) throw new InvalidDataException("Choose a lower resolution or a clip under 1 GiB.");
                     if (size > 0) progress.Report(merging ? "Combining video and audio…" :
                         isAudioOnly ? $"{link.Provider} audio  ·  {size / 1048576d:0.0} MiB downloaded" :
                         $"{link.Provider}  ·  {size / 1048576d:0.0} MiB downloaded");
@@ -345,8 +342,8 @@ internal static partial class LinkImport
 
             using var metadata = JsonDocument.Parse(text);
             var file = temp.EnumerateFiles("media.*").FirstOrDefault(f =>
-                f.Name == "media" + f.Extension && AudioMetadataReader.IsSupportedAudioFile(f.Name) && f.Length is > 0 and <= Limit)
-                ?? throw new InvalidDataException("No playable file was available under 1 GiB. Try a lower resolution.");
+                f.Name == "media" + f.Extension && AudioMetadataReader.IsSupportedAudioFile(f.Name) && f.Length > 0)
+                ?? throw new InvalidDataException("No playable file was available. Try a lower resolution.");
             string? Field(string key)
             {
                 if (!metadata.RootElement.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String)

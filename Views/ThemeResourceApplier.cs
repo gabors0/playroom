@@ -38,20 +38,28 @@ internal static class ThemeResourceApplier
     private static readonly Color StockSemiDarkBlue = Color.Parse("#54A9FF");
     private static readonly Color DarkOnAccent = Color.Parse("#121522");
 
-    // single shared dictionary so repeated Apply calls update in place without leaking dictionaries
-    private static readonly ResourceDictionary ManagedResources = new();
+    // active off-tree-built dictionary swapped atomically into Application.Resources.MergedDictionaries
+    private static ResourceDictionary? _managedResources;
+    private static ThemePaletteInput? _lastInput;
 
     public static void Apply(Window window, ThemePaletteInput input)
     {
-        var app = Application.Current;
-        if (app is not null && !app.Resources.MergedDictionaries.Contains(ManagedResources))
+        if (window.Resources.ContainsKey("SemiColorPrimary"))
         {
-            app.Resources.MergedDictionaries.Add(ManagedResources);
+            window.Resources.Remove("SemiColorPrimary");
         }
 
-        // clear previous overrides so switching back to stock Semi light/dark restores defaults cleanly
-        ManagedResources.Clear();
-        window.Resources.Remove("SemiColorPrimary");
+        var app = Application.Current;
+        if (_lastInput == input &&
+            _managedResources is not null &&
+            (app is null || app.Resources.MergedDictionaries.Contains(_managedResources)))
+        {
+            return;
+        }
+
+        // build the full dictionary off-tree so Avalonia broadcasts one resource change instead of ~60
+        var resources = new ResourceDictionary();
+        void SetBrush(string key, Color color) => resources[key] = new SolidColorBrush(color);
 
         var effectiveIsDark = input.IsBlack || (input.DokiPalette?.IsDark ?? input.IsDark);
         var rawAccent = input.DokiPalette is { } dokiAccentPalette
@@ -144,14 +152,31 @@ internal static class ThemeResourceApplier
         if (input.IsBlack)
         {
             // AMOLED black keeps true black surfaces even when paired with a Doki character accent
-            ApplyBlackSurfaces();
+            ApplyBlackSurfaces(resources);
         }
         else if (input.DokiPalette is { } doki)
         {
-            ApplyDokiSurfaces(doki);
+            ApplyDokiSurfaces(resources, doki);
         }
 
-        ApplyPlayroomSurfaces(input, effectiveIsDark, baseWindowColor, toolbarBaseColor, cardBaseColor);
+        ApplyPlayroomSurfaces(resources, input, effectiveIsDark, baseWindowColor, toolbarBaseColor, cardBaseColor);
+
+        if (app is not null)
+        {
+            var merged = app.Resources.MergedDictionaries;
+            var index = _managedResources is not null ? merged.IndexOf(_managedResources) : -1;
+            if (index >= 0)
+            {
+                merged[index] = resources;
+            }
+            else
+            {
+                merged.Add(resources);
+            }
+        }
+
+        _managedResources = resources;
+        _lastInput = input;
     }
 
     private static void ResolveBaseSurfaces(ThemePaletteInput input, Color accent,
@@ -185,51 +210,51 @@ internal static class ThemeResourceApplier
         }
     }
 
-    private static void ApplyBlackSurfaces()
+    private static void ApplyBlackSurfaces(ResourceDictionary resources)
     {
-        SetBrush("SemiColorBackground0", Color.Parse("#000000"));
-        SetBrush("SemiColorBackground1", Color.Parse("#070707"));
-        SetBrush("SemiColorBackground2", Color.Parse("#0E0E0E"));
-        SetBrush("SemiColorBackground3", Color.Parse("#141414"));
-        SetBrush("SemiColorBackground4", Color.Parse("#1A1A1A"));
-        SetBrush("SemiColorNavBackground", Color.Parse("#000000"));
-        SetBrush("SemiColorFill0", Color.Parse("#0A0A0A"));
-        SetBrush("SemiColorFill1", Color.Parse("#141414"));
-        SetBrush("SemiColorFill2", Color.Parse("#1E1E1E"));
-        SetBrush("SemiColorBorder", Color.Parse("#242424"));
-        SetBrush("SemiColorOverlayBackground", Color.Parse("#CC000000"));
-        SetBrush("SemiColorText0", Color.Parse("#F5F5F5"));
-        SetBrush("SemiColorText1", Color.Parse("#D8D8D8"));
-        SetBrush("SemiColorText2", Color.Parse("#9E9E9E"));
-        SetBrush("SemiColorText3", Color.Parse("#6E6E6E"));
+        SetBrush(resources, "SemiColorBackground0", Color.Parse("#000000"));
+        SetBrush(resources, "SemiColorBackground1", Color.Parse("#070707"));
+        SetBrush(resources, "SemiColorBackground2", Color.Parse("#0E0E0E"));
+        SetBrush(resources, "SemiColorBackground3", Color.Parse("#141414"));
+        SetBrush(resources, "SemiColorBackground4", Color.Parse("#1A1A1A"));
+        SetBrush(resources, "SemiColorNavBackground", Color.Parse("#000000"));
+        SetBrush(resources, "SemiColorFill0", Color.Parse("#0A0A0A"));
+        SetBrush(resources, "SemiColorFill1", Color.Parse("#141414"));
+        SetBrush(resources, "SemiColorFill2", Color.Parse("#1E1E1E"));
+        SetBrush(resources, "SemiColorBorder", Color.Parse("#242424"));
+        SetBrush(resources, "SemiColorOverlayBackground", Color.Parse("#CC000000"));
+        SetBrush(resources, "SemiColorText0", Color.Parse("#F5F5F5"));
+        SetBrush(resources, "SemiColorText1", Color.Parse("#D8D8D8"));
+        SetBrush(resources, "SemiColorText2", Color.Parse("#9E9E9E"));
+        SetBrush(resources, "SemiColorText3", Color.Parse("#6E6E6E"));
     }
 
-    private static void ApplyDokiSurfaces(DokiPaletteColors doki)
+    private static void ApplyDokiSurfaces(ResourceDictionary resources, DokiPaletteColors doki)
     {
         var text0 = ThemeAccentResolver.EnsureContrast(doki.ForegroundColor, 7.0, doki.BaseBackground, doki.HeaderColor);
         var text2 = ThemeAccentResolver.EnsureContrast(doki.InfoForeground, 4.5, doki.BaseBackground, doki.HeaderColor);
         var text3 = ThemeAccentResolver.EnsureContrast(Mix(text2, doki.BaseBackground, 0.18), 3.2, doki.BaseBackground);
 
-        SetBrush("SemiColorBackground0", doki.BaseBackground);
-        SetBrush("SemiColorBackground1", doki.SecondaryBackground);
-        SetBrush("SemiColorBackground2", doki.HeaderColor);
-        SetBrush("SemiColorBackground3", Mix(doki.SecondaryBackground, text0, 0.05));
-        SetBrush("SemiColorBackground4", Mix(doki.SecondaryBackground, text0, 0.09));
-        SetBrush("SemiColorNavBackground", doki.HeaderColor);
-        SetBrush("SemiColorFill0", doki.HeaderColor);
-        SetBrush("SemiColorFill1", Mix(doki.HeaderColor, text0, 0.07));
-        SetBrush("SemiColorFill2", Mix(doki.HeaderColor, text0, 0.13));
-        SetBrush("SemiColorBorder", doki.BorderColor);
-        SetBrush("SemiColorText0", text0);
-        SetBrush("SemiColorText1", Mix(text0, doki.BaseBackground, 0.10));
-        SetBrush("SemiColorText2", text2);
-        SetBrush("SemiColorText3", text3);
+        SetBrush(resources, "SemiColorBackground0", doki.BaseBackground);
+        SetBrush(resources, "SemiColorBackground1", doki.SecondaryBackground);
+        SetBrush(resources, "SemiColorBackground2", doki.HeaderColor);
+        SetBrush(resources, "SemiColorBackground3", Mix(doki.SecondaryBackground, text0, 0.05));
+        SetBrush(resources, "SemiColorBackground4", Mix(doki.SecondaryBackground, text0, 0.09));
+        SetBrush(resources, "SemiColorNavBackground", doki.HeaderColor);
+        SetBrush(resources, "SemiColorFill0", doki.HeaderColor);
+        SetBrush(resources, "SemiColorFill1", Mix(doki.HeaderColor, text0, 0.07));
+        SetBrush(resources, "SemiColorFill2", Mix(doki.HeaderColor, text0, 0.13));
+        SetBrush(resources, "SemiColorBorder", doki.BorderColor);
+        SetBrush(resources, "SemiColorText0", text0);
+        SetBrush(resources, "SemiColorText1", Mix(text0, doki.BaseBackground, 0.10));
+        SetBrush(resources, "SemiColorText2", text2);
+        SetBrush(resources, "SemiColorText3", text3);
     }
 
-    private static void ApplyPlayroomSurfaces(ThemePaletteInput input, bool effectiveIsDark,
+    private static void ApplyPlayroomSurfaces(ResourceDictionary resources, ThemePaletteInput input, bool effectiveIsDark,
         Color baseWindowColor, Color toolbarBaseColor, Color cardBaseColor)
     {
-        SetBrush("PlayroomWindowBackground", baseWindowColor);
+        SetBrush(resources, "PlayroomWindowBackground", baseWindowColor);
 
         if (input.HasBackgroundImage)
         {
@@ -239,37 +264,38 @@ internal static class ThemeResourceApplier
             var artVisibility = 0.05 + 0.33 * Math.Pow(normalized, 0.72);
             var surfaceAlpha = (byte)Math.Clamp(Math.Round((1.0 - artVisibility) * 255.0), 0x98, 0xF2);
 
-            SetBrush("PlayroomSurfaceBackground", WithAlpha(baseWindowColor, surfaceAlpha));
-            SetBrush("PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, surfaceAlpha));
-            SetBrush("PlayroomTabStripBackground", WithAlpha(toolbarBaseColor, surfaceAlpha));
+            SetBrush(resources, "PlayroomSurfaceBackground", WithAlpha(baseWindowColor, surfaceAlpha));
+            SetBrush(resources, "PlayroomToolbarBackground", WithAlpha(toolbarBaseColor, surfaceAlpha));
+            SetBrush(resources, "PlayroomTabStripBackground", WithAlpha(toolbarBaseColor, surfaceAlpha));
 
             // cards and bordered lists sit on PlayroomSurfaceBackground, so use a light tint instead of stacking a second opaque layer
             var tint = effectiveIsDark ? Colors.White : Colors.Black;
             var cardTint = WithAlpha(tint, effectiveIsDark ? (byte)0x10 : (byte)0x08);
-            SetBrush("PlayroomCardBackground", cardTint);
-            SetBrush("PlayroomListBackground", cardTint);
-            SetBrush("PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
+            SetBrush(resources, "PlayroomCardBackground", cardTint);
+            SetBrush(resources, "PlayroomListBackground", cardTint);
+            SetBrush(resources, "PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
 
             // keep Semi control fills consistently translucent across Light, Dark, Black AMOLED and Doki themes
-            SetBrush("SemiColorFill0", WithAlpha(tint, effectiveIsDark ? (byte)0x1E : (byte)0x10));
-            SetBrush("SemiColorFill1", WithAlpha(tint, effectiveIsDark ? (byte)0x2B : (byte)0x1A));
-            SetBrush("SemiColorFill2", WithAlpha(tint, effectiveIsDark ? (byte)0x38 : (byte)0x24));
+            SetBrush(resources, "SemiColorFill0", WithAlpha(tint, effectiveIsDark ? (byte)0x1E : (byte)0x10));
+            SetBrush(resources, "SemiColorFill1", WithAlpha(tint, effectiveIsDark ? (byte)0x2B : (byte)0x1A));
+            SetBrush(resources, "SemiColorFill2", WithAlpha(tint, effectiveIsDark ? (byte)0x38 : (byte)0x24));
 
-            ManagedResources["PlayroomBgArtOpacity"] = 1.0;
+            resources["PlayroomBgArtOpacity"] = 1.0;
         }
         else
         {
-            SetBrush("PlayroomSurfaceBackground", baseWindowColor);
-            SetBrush("PlayroomToolbarBackground", toolbarBaseColor);
-            SetBrush("PlayroomTabStripBackground", Colors.Transparent);
-            SetBrush("PlayroomCardBackground", cardBaseColor);
-            SetBrush("PlayroomListBackground", Colors.Transparent);
-            SetBrush("PlayroomModalBackground", cardBaseColor);
-            ManagedResources["PlayroomBgArtOpacity"] = 0.0;
+            SetBrush(resources, "PlayroomSurfaceBackground", baseWindowColor);
+            SetBrush(resources, "PlayroomToolbarBackground", toolbarBaseColor);
+            SetBrush(resources, "PlayroomTabStripBackground", Colors.Transparent);
+            SetBrush(resources, "PlayroomCardBackground", cardBaseColor);
+            SetBrush(resources, "PlayroomListBackground", Colors.Transparent);
+            SetBrush(resources, "PlayroomModalBackground", cardBaseColor);
+            resources["PlayroomBgArtOpacity"] = 0.0;
         }
     }
 
-    private static void SetBrush(string key, Color color) => ManagedResources[key] = new SolidColorBrush(color);
+    private static void SetBrush(ResourceDictionary resources, string key, Color color) =>
+        resources[key] = new SolidColorBrush(color);
 
     private static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
 

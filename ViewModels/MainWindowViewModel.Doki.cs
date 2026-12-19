@@ -308,20 +308,31 @@ public partial class MainWindowViewModel
     private void RefreshDokiThemes()
     {
         var search = DokiFilter.Trim();
+        DokiTheme[] next;
         if (search.Length == 0)
         {
-            FilteredDokiThemes = SortDokiThemes(DokiThemes);
+            // DokiThemes is already sorted once in InitializeDoki
+            next = DokiThemes as DokiTheme[] ?? DokiThemes.ToArray();
+        }
+        else
+        {
+            var selected = _selectedDokiTheme;
+
+            bool Matches(string text) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
+                text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) >= 0;
+
+            // the selected theme always stays listed so the picker keeps showing what is applied
+            next = DokiThemes
+                .Where(t => ReferenceEquals(t, selected) || Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group))
+                .ToArray();
+        }
+
+        if (_filteredDokiThemes.SequenceEqual(next))
+        {
             return;
         }
 
-        var selected = _selectedDokiTheme;
-
-        bool Matches(string text) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
-            text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) >= 0;
-
-        // the selected theme always stays listed so the picker keeps showing what is applied
-        FilteredDokiThemes = SortDokiThemes(DokiThemes
-            .Where(t => ReferenceEquals(t, selected) || Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group)));
+        FilteredDokiThemes = next;
     }
 
     private async Task DownloadDokiArtworkAsync()

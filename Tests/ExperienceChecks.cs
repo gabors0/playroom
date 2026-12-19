@@ -107,6 +107,90 @@ internal static class ExperienceChecks
         await CheckVideoFullscreenAsync(directory);
         await CheckControlsAsync(directory);
         await CheckUnreadChatIndicatorAsync(directory);
+        await CheckUpdateCheckerAsync(directory);
+    }
+
+    private static async Task CheckUpdateCheckerAsync(DirectoryInfo directory)
+    {
+        // version parsing and GitHub releases selection
+        const string sampleReleases = """
+            [
+              { "tag_name": "v0.9", "draft": true, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.9" },
+              { "tag_name": "v0.4", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4" },
+              { "tag_name": "v0.3", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.3" }
+            ]
+            """;
+
+        Check(UpdateChecker.FindNewerRelease(sampleReleases, "v0.4.0") is null,
+            "v0.4 matches v0.4.0 and ignores draft releases");
+        var found = UpdateChecker.FindNewerRelease(sampleReleases, "v0.3.0");
+        Check(found is { TagName: "v0.4", IsPrerelease: true, ReleaseUrl: "https://github.com/gabors0/playroom/releases/tag/v0.4" },
+            "finds newer prerelease tag v0.4 for v0.3.0");
+
+        const string stableVsPrerelease = """
+            [
+              { "tag_name": "v0.4.0-rc.1", "draft": false, "prerelease": true, "html_url": "https://evil.example/phish" },
+              { "tag_name": "v0.4.0", "draft": false, "prerelease": false, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4.0" }
+            ]
+            """;
+        var stable = UpdateChecker.FindNewerRelease(stableVsPrerelease, "v0.4.0-rc.1");
+        Check(stable is { TagName: "v0.4.0", IsPrerelease: false },
+            "stable release sorts ahead of same-version prerelease");
+        Check(UpdateChecker.SanitizeReleaseUrl("https://evil.example/phish") == UpdateChecker.ReleasesPageUrl,
+            "untrusted release URL falls back to official GitHub releases page");
+
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "update-check.json"));
+        using var vm = new MainWindowViewModel(() => { }, new FakeMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var badge = window.FindControl<Border>("UpdateStatusBadge")!;
+            Check(!vm.HasUpdateAvailable && !badge.IsEffectivelyVisible,
+                "update badge starts hidden before a check finds a newer release");
+
+            vm.UpdateFetcher = (_, _) => Task.FromResult<UpdateInfo?>(
+                new UpdateInfo("v0.4", "https://github.com/gabors0/playroom/releases/tag/v0.4", IsPrerelease: true));
+            await vm.CheckForUpdatesAsync(userInitiated: false);
+            window.UpdateLayout();
+
+            Check(vm.HasUpdateAvailable && vm.ShowStatusBarUpdate &&
+                  vm.UpdateLabel == "New prerelease available" &&
+                  vm.UpdateAboutLabel == "New prerelease available (v0.4)" &&
+                  badge.IsEffectivelyVisible,
+                "newer prerelease shows 'New prerelease available' in status bar");
+
+            window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+            window.UpdateLayout();
+            var aboutButton = window.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.Name == "AboutUpdateButton" && b.IsEffectivelyVisible);
+            Check(aboutButton is not null, "Settings About section shows the prerelease update link");
+
+            vm.DismissUpdateCommand.Execute(null);
+            window.UpdateLayout();
+            Check(!vm.ShowStatusBarUpdate && !badge.IsEffectivelyVisible && vm.HasUpdateAvailable &&
+                  aboutButton!.IsEffectivelyVisible,
+                "dismissing status bar update hides the badge while keeping the About link");
+
+            vm.UpdateFetcher = (_, _) => Task.FromResult<UpdateInfo?>(null);
+            await vm.CheckForUpdatesAsync(userInitiated: true);
+            Check(!vm.HasUpdateAvailable && vm.UpdateCheckStatus == "Up to date",
+                "manual check when up to date clears update notice and reports Up to date");
+
+            vm.UpdateFetcher = (_, _) => throw new System.Net.Http.HttpRequestException("offline");
+            await vm.CheckForUpdatesAsync(userInitiated: false);
+            Check(vm.UpdateCheckStatus == "Up to date",
+                "silent startup check does not overwrite status on network error");
+            await vm.CheckForUpdatesAsync(userInitiated: true);
+            Check(vm.UpdateCheckStatus == "Could not check for updates.",
+                "manual check reports network failure cleanly");
+
+            Console.WriteLine("PASS: GitHub prerelease update checker and UI notice");
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static async Task CheckUnreadChatIndicatorAsync(DirectoryInfo directory)

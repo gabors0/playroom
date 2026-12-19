@@ -689,6 +689,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Player.Dispose();
         DisposeMatchItems();
         DisposeDoki();
+        DisposeUpdateCheck();
         _cover?.Dispose();
         _cover = null;
         _coverBytes = null;

@@ -158,6 +158,14 @@ public partial class MainWindow
         if (sender is Button button) await OpenLinkAsync(button, GitHubUrl);
     }
 
+    private async void OnOpenUpdateClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && _viewModel is { HasUpdateAvailable: true } vm)
+        {
+            await OpenLinkAsync(button, vm.UpdateReleaseUrl);
+        }
+    }
+
     private async void OnPreviewMatch(object? sender, RoutedEventArgs e)
     {
         var match = sender switch

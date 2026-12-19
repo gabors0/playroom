@@ -1564,6 +1564,53 @@
                                            FontSize="12"
                                            VerticalAlignment="Center" />
                             </StackPanel>
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="8"
+                                        VerticalAlignment="Center">
+                                <Button x:Name="AboutUpdateButton"
+                                        Theme="{DynamicResource BorderlessButton}"
+                                        IsVisible="{Binding HasUpdateAvailable}"
+                                        Click="OnOpenUpdateClick"
+                                        Padding="0"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        Cursor="Hand"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="{Binding UpdateTooltip}">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="4"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding UpdateAboutLabel}"
+                                                   Foreground="{DynamicResource SemiColorLink}"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <PathIcon Data="{StaticResource OpenRegular}"
+                                                  Width="11" Height="11"
+                                                  Foreground="{DynamicResource SemiColorLink}"
+                                                  VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Theme="{DynamicResource BorderlessButton}"
+                                        IsVisible="{Binding !HasUpdateAvailable}"
+                                        IsEnabled="{Binding !IsCheckingForUpdates}"
+                                        Command="{Binding CheckForUpdatesCommand}"
+                                        Padding="0"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        FontSize="12"
+                                        Cursor="Hand"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="Check for updates"
+                                               Foreground="{DynamicResource SemiColorLink}"
+                                               VerticalAlignment="Center" />
+                                </Button>
+                                <TextBlock Text="{Binding UpdateCheckStatus}"
+                                           IsVisible="{Binding HasUpdateCheckStatus}"
+                                           Classes="muted"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
@@ -1953,7 +2000,7 @@
             <Border Grid.Row="2"
                     Padding="10 0"
                     Background="{DynamicResource PlayroomToolbarBackground}">
-                <Grid ColumnDefinitions="*,Auto"
+                <Grid ColumnDefinitions="*,Auto,Auto"
                       ColumnSpacing="12">
                     <Grid Grid.Column="0"
                           ColumnDefinitions="Auto,*"
@@ -1980,7 +2027,54 @@
                                    VerticalAlignment="Center" />
                     </Grid>
 
-                    <Panel Grid.Column="1"
+                    <Border x:Name="UpdateStatusBadge"
+                            Grid.Column="1"
+                            IsVisible="{Binding ShowStatusBarUpdate}"
+                            Background="{DynamicResource SemiColorFill0}"
+                            BorderBrush="{DynamicResource SemiColorBorder}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="6 1"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
+                            <Button x:Name="UpdateStatusButton"
+                                    Theme="{DynamicResource BorderlessButton}"
+                                    Click="OnOpenUpdateClick"
+                                    Padding="0"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    FontSize="11"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="{Binding UpdateTooltip}">
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="4"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding UpdateLabel}"
+                                               Foreground="{DynamicResource SemiColorLink}"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <PathIcon Data="{StaticResource OpenRegular}"
+                                              Width="10" Height="10"
+                                              Foreground="{DynamicResource SemiColorLink}"
+                                              VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Theme="{DynamicResource BorderlessButton}"
+                                    Content="×"
+                                    Command="{Binding DismissUpdateCommand}"
+                                    Padding="2 0"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    FontSize="11"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="Dismiss update notice" />
+                        </StackPanel>
+                    </Border>
+
+                    <Panel Grid.Column="2"
                            MaxWidth="560"
                            VerticalAlignment="Center">
                         <TextBlock Text="{Binding Player.EngineWarning}"

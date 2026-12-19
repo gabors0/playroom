@@ -50,6 +50,13 @@ public partial class MainWindowViewModel
         get => _selectedDokiTheme;
         set
         {
+            if (value is null && IsDokiTheme)
+            {
+                // the Doki list can drop its selection while filtering; the active theme stays
+                OnPropertyChanged();
+                return;
+            }
+
             if (!SetProperty(ref _selectedDokiTheme, value))
             {
                 return;
@@ -157,6 +164,9 @@ public partial class MainWindowViewModel
     }
 
     public bool HasCustomBackground => !string.IsNullOrEmpty(CustomBackgroundPath);
+
+    // the Image option reuses the remembered file only while it is still a readable image
+    public bool CanReuseCustomBackground => DokiThemeService.IsValidLocalImage(CustomBackgroundPath);
 
     public string CustomBackgroundName => HasCustomBackground ? Path.GetFileName(CustomBackgroundPath) : "None";
 
@@ -305,11 +315,14 @@ public partial class MainWindowViewModel
             return;
         }
 
+        var selected = _selectedDokiTheme;
+
         bool Matches(string text) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
             text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) >= 0;
 
+        // the selected theme always stays listed so the picker keeps showing what is applied
         FilteredDokiThemes = SortDokiThemes(DokiThemes
-            .Where(t => Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group)));
+            .Where(t => ReferenceEquals(t, selected) || Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group)));
     }
 
     private async Task DownloadDokiArtworkAsync()

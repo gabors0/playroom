@@ -110,7 +110,7 @@ public partial class MainWindow
     private async void OnBackgroundImageClick(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null) return;
-        if (_viewModel.HasCustomBackground)
+        if (_viewModel.CanReuseCustomBackground)
         {
             _viewModel.Background = BackgroundSource.Image;
             return;

@@ -1173,8 +1173,9 @@
                                        TextWrapping="Wrap" />
                             <StackPanel Grid.Column="1" Spacing="8"
                                         IsVisible="{Binding ShowsAccentPicker}">
+                                <!-- 18 circles at 34px wrap into two even rows of 9 -->
                                 <ItemsControl ItemsSource="{Binding AccentChoices}"
-                                              MaxWidth="340"
+                                              MaxWidth="306"
                                               HorizontalAlignment="Left">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>

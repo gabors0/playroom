@@ -32,7 +32,7 @@ the screen always shows what is actually applied.
 the Doki filter + list under it. Doki replaces Black (no AMOLED Doki). The last
 Doki theme is remembered when switching away and back.
 
-**Accent** — one row: `System` circle first, then the 17 palette colors (the 8
+**Accent** — one row: `System` circle first, then the 16 palette colors (Cobalt was dropped as a near-duplicate of Default blue; the 8
 old quick swatches are dropped, each is near-duplicate of a palette color), then
 `+` for a custom hex (opens hex box + Apply). Works on every non-Doki theme.
 On Doki the circles hide and a line reads "Accent comes from <theme>".

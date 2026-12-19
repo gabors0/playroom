@@ -37,8 +37,9 @@ internal static class ExperienceChecks
         string selectedDokiId;
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.Presets.Length == 17 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length,
-                "17 unique inline single-color presets");
+            Check(vm.Presets.Length == 16 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length &&
+                  vm.Presets.All(p => p.Name != "Cobalt"),
+                "16 unique inline single-color presets, without the near-duplicate Cobalt blue");
             Check(vm.Preset.Name == "Default" && vm.Preset.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
                   !vm.IsDokiTheme && vm.ShowsAccentPicker && vm.Background == BackgroundSource.None &&
                   !vm.IsSystemAccentSelected && !vm.IsCustomAccentSelected,
@@ -88,6 +89,11 @@ internal static class ExperienceChecks
             Check(vm.IsDokiTheme && vm.ThemePreference == ThemePreference.Doki && !vm.ShowsAccentPicker &&
                   vm.DokiAccentNote.Contains(doki.Name) && vm.Background == BackgroundSource.None,
                 "picking a Doki theme switches Theme to Doki without auto-downloading artwork");
+            vm.DokiFilter = "no theme matches this";
+            Check(vm.FilteredDokiThemes.Contains(doki), "filtering keeps the selected Doki theme in the list");
+            vm.SelectedDokiTheme = null;
+            Check(vm.SelectedDokiTheme == doki && vm.IsDokiTheme, "the Doki list cannot clear the theme while Doki is active");
+            vm.DokiFilter = "";
             vm.Background = BackgroundSource.DokiArtwork;
             Check(vm.Background == BackgroundSource.DokiArtwork && vm.IsBackgroundDokiArtwork, "Doki artwork background selected");
             vm.ThemePreference = ThemePreference.Light;
@@ -98,6 +104,13 @@ internal static class ExperienceChecks
             vm.SetCustomBackground(sampleBg);
             Check(vm.Background == BackgroundSource.Image && vm.IsBackgroundImage && vm.CustomBackgroundName == "custom-bg.png",
                 "choosing an image selects the Image background");
+            var goneBg = CreateTestPng(directory, "gone-bg.png");
+            vm.SetCustomBackground(goneBg);
+            vm.Background = BackgroundSource.None;
+            File.Delete(goneBg);
+            Check(!vm.CanReuseCustomBackground, "a deleted background image is not reused by the Image option");
+            vm.SetCustomBackground(sampleBg);
+            Check(vm.CanReuseCustomBackground, "an existing background image is reused by the Image option");
         }
         using var restored = new MainWindowViewModel(() => { }, null, settings);
         Check(restored.Preset.Name == "Aurora" && restored.AccentMode == AccentSource.Default &&

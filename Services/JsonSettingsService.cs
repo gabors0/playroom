@@ -36,15 +36,16 @@ public sealed class JsonSettingsService
     // maps the old palette/accent/Doki/background rows onto the single theme, accent and background choices
     private static AppSettings MigrateAppearance(AppSettings stored, string? dokiThemeId, string? customBackgroundPath)
     {
-        var theme = !string.IsNullOrEmpty(dokiThemeId) && stored.Theme != ThemePreference.Black
-            ? ThemePreference.Doki
-            : stored.Theme;
+        // only a Doki theme that still exists replaces the saved light/dark choice
+        var knownDoki = !string.IsNullOrEmpty(dokiThemeId) && DokiThemeService.LoadCatalog()
+            .Any(t => string.Equals(t.Id, dokiThemeId, StringComparison.OrdinalIgnoreCase));
+        var theme = knownDoki && stored.Theme != ThemePreference.Black ? ThemePreference.Doki : stored.Theme;
         var accentMode = !string.IsNullOrWhiteSpace(stored.Preset) && stored.Preset != "Default"
             ? AccentSource.Default
             : stored.AccentMode;
         var background = DokiThemeService.IsValidLocalImage(customBackgroundPath)
             ? BackgroundSource.Image
-            : stored.ShowDokiArtwork ? BackgroundSource.DokiArtwork : BackgroundSource.None;
+            : stored.ShowDokiArtwork && theme == ThemePreference.Doki ? BackgroundSource.DokiArtwork : BackgroundSource.None;
         return stored with { Theme = theme, AccentMode = accentMode, Background = background };
     }
 
@@ -72,7 +73,8 @@ public sealed class JsonSettingsService
             }
 
             var background = Enum.IsDefined(stored.Background) ? stored.Background : BackgroundSource.None;
-            if (background == BackgroundSource.Image && !DokiThemeService.IsValidLocalImage(customBackgroundPath))
+            if ((background == BackgroundSource.Image && !DokiThemeService.IsValidLocalImage(customBackgroundPath)) ||
+                (background == BackgroundSource.DokiArtwork && stored.Theme != ThemePreference.Doki))
             {
                 background = BackgroundSource.None;
             }

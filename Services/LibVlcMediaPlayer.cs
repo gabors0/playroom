@@ -46,6 +46,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private long _localAudioWriteUntilMs;
     private long _volumeEventSeq;
     private long _muteEventSeq;
+    private long _bufferingSeq;
+    private long _appliedBufferingSeq;
 
     public LibVlcMediaPlayer()
     {
@@ -97,6 +99,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     public string? UnavailableReason { get; }
 
     public bool IsPlaying => Volatile.Read(ref _isPlaying);
+
+    public int VideoFrameCount => Frames.Displayed;
 
     public TimeSpan Position
     {
@@ -191,6 +195,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
             generation = Interlocked.Increment(ref _playbackId);
             _wantPlaying = true;
+            _appliedBufferingSeq = Interlocked.Increment(ref _bufferingSeq);
             _isBuffering = false;
             Frames.Reset();
             previousMedia = _currentMedia;
@@ -300,6 +305,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             Interlocked.Increment(ref _playbackId);
             _wantPlaying = false;
+            _appliedBufferingSeq = Interlocked.Increment(ref _bufferingSeq);
             _pendingSeekMs = null;
             _startupSeekTargetMs = null;
             _startupSeekGuardUntilMs = 0;
@@ -661,6 +667,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private void OnBuffering(object? sender, MediaPlayerBufferingEventArgs e)
     {
         var gen = Volatile.Read(ref _playbackId);
+        // LibVLC fires rapid buffering bursts; sequence numbers prevent an earlier <100% callback from overwriting 100%
+        var seq = Interlocked.Increment(ref _bufferingSeq);
         var buffering = e.Cache < 100f;
 
         ThreadPool.QueueUserWorkItem(_ =>
@@ -673,11 +681,12 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             bool changed;
             lock (_stateLock)
             {
-                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || seq < _appliedBufferingSeq)
                 {
                     return;
                 }
 
+                _appliedBufferingSeq = seq;
                 changed = _isBuffering != buffering;
                 _isBuffering = buffering;
             }
@@ -800,6 +809,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
+            _appliedBufferingSeq = Interlocked.Increment(ref _bufferingSeq);
             changed = _isBuffering;
             _isBuffering = false;
         }

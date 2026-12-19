@@ -275,8 +275,8 @@
                                          MaxLength="2048"
                                          MinHeight="28"
                                          FontSize="12"
-                                         PlaceholderText="Search YouTube or paste a link (YouTube, Spotify, TikTok…)"
-                                         ToolTip.Tip="Type a song or artist to search YouTube, or paste a YouTube, TikTok, Vimeo, Dailymotion or SoundCloud link. A Spotify song link finds the song on YouTube.">
+                                         PlaceholderText="Search YouTube or paste a link (YouTube, Jellyfin, Spotify, TikTok…)"
+                                         ToolTip.Tip="Type a song or artist to search YouTube, or paste a Jellyfin, YouTube, TikTok, Vimeo, Dailymotion or SoundCloud link. A Spotify song link finds the song on YouTube.">
                                     <TextBox.KeyBindings>
                                         <KeyBinding Gesture="Enter"
                                                     Command="{Binding ImportCommand}" />
@@ -1397,6 +1397,69 @@
                                     ToolTip.Tip="Reset to default signaling server" />
                         </Grid>
                         <TextBlock FontSize="12" Text="{Binding ServiceFeedback}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- jellyfin -->
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Jellyfin" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
+                        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                                   Text="Sign in to a Jellyfin server to paste track, album, playlist or video links in rooms. Friends signed in to the same server stream directly; everyone else receives chunks through the room. Tokens stay on this device." />
+                        <ItemsControl ItemsSource="{Binding JellyfinServers}"
+                                      IsVisible="{Binding HasJellyfinServers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:JellyfinServerItemViewModel">
+                                    <Border Background="{DynamicResource PlayroomSurfaceBackground}"
+                                            BorderBrush="{DynamicResource SemiColorBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="10 7"
+                                            Margin="0 0 0 6">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ServerName}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="13"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}"
+                                                           Classes="muted"
+                                                           FontSize="11"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="Remove"
+                                                    Command="{Binding RemoveCommand}"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBox Text="{Binding JellyfinUrlDraft, Mode=TwoWay}"
+                                 MaxLength="512"
+                                 PlaceholderText="Server URL (e.g. https://media.example.com or http://192.168.1.10:8096)" />
+                        <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                            <TextBox Grid.Column="0"
+                                     Text="{Binding JellyfinUsernameDraft, Mode=TwoWay}"
+                                     MaxLength="128"
+                                     PlaceholderText="Username" />
+                            <TextBox Grid.Column="1"
+                                     Text="{Binding JellyfinPasswordDraft, Mode=TwoWay}"
+                                     MaxLength="256"
+                                     PasswordChar="•"
+                                     PlaceholderText="Password">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter" Command="{Binding SignInJellyfinCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button Grid.Column="2"
+                                    Content="{Binding JellyfinSignInLabel}"
+                                    Command="{Binding SignInJellyfinCommand}" />
+                        </Grid>
+                        <TextBlock FontSize="12"
+                                   Text="{Binding JellyfinFeedback}"
+                                   IsVisible="{Binding HasJellyfinFeedback}"
+                                   TextWrapping="Wrap" />
                     </StackPanel>
 
                     <!-- cache & downloads -->

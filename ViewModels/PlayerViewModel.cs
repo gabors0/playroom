@@ -41,7 +41,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private long _nextCorrectionMs;
     private int _syncCorrectionCount;
     private SyncCorrectionInfo? _lastSyncCorrection;
+    private readonly long[] _recentAutoCorrectionTicks = new long[8];
+    private int _recentAutoCorrectionCursor;
+    private int _recentAutoCorrectionFilled;
     private int _consecutiveDriftCorrections;
+    private long _lastAutoCorrectionDriftMs;
+    private long _videoKeyframeDriftFloorMs;
 
     // debounce and watchdog timings for real stall detection (configurable in headless tests)
     internal int PreparingDebounceMs { get; set; } = 450;
@@ -60,6 +65,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private bool _engineBuffering;
     private long _engineBufferingSinceMs;
     private long _lastProgressTickMs;
+    private int _lastObservedVideoFrames;
+    private int _engineBufferingStartFrames;
     private TimeSpan _lastObservedEnginePosition;
     private bool _hasObservedEnginePosition;
     // longest gap between position reports that still counts as normal playback
@@ -84,7 +91,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _roomPlayback = null;
             _syncCorrectionCount = 0;
             _lastSyncCorrection = null;
+            ClearRecentAutoCorrections();
             _consecutiveDriftCorrections = 0;
+            _lastAutoCorrectionDriftMs = 0;
+            _videoKeyframeDriftFloorMs = 0;
             ResetBufferingState();
             ResetStallHistory();
             _session = value;
@@ -509,6 +519,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _isSeeking = false;
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
+        _lastAutoCorrectionDriftMs = 0;
+        _videoKeyframeDriftFloorMs = 0;
         var wasPaused = _roomPlayback is { Playing: false } previous && previous.TrackId == state.TrackId;
         var enginePositionMs = EstimateEnginePositionMs();
         var resume = wasPaused && _roomPlayback?.PositionMs == state.PositionMs;
@@ -540,10 +552,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (_hasLoadedCurrentTrack && (pausedSeek || PlaybackSync.NeedsCorrection(drift, true)))
             {
                 SeekEngine(Position);
-                // the seek also covers an outdated report, which is not a correction worth counting
-                if (!pausedSeek && PlaybackSync.NeedsCorrection(enginePositionMs - state.PositionMs, true))
+                // a small pause-time alignment (e.g. ~250 ms between VLC position ticks) is normal, not a drift fault
+                if (!pausedSeek && PlaybackSync.NeedsCorrection(enginePositionMs - state.PositionMs, onCommand: false))
                 {
-                    RecordSyncCorrection(enginePositionMs - state.PositionMs, manual: false);
+                    RecordSyncCorrection(enginePositionMs - state.PositionMs, manual: false, countAsAutoDrift: false);
                 }
             }
             else if (!_hasLoadedCurrentTrack)
@@ -603,9 +615,9 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (!resume || PlaybackSync.NeedsCorrection(drift, onCommand: true))
             {
                 SeekEngine(target / 1000d);
-                if (resume)
+                if (resume && PlaybackSync.NeedsCorrection(drift, onCommand: false))
                 {
-                    RecordSyncCorrection(drift, manual: false);
+                    RecordSyncCorrection(drift, manual: false, countAsAutoDrift: false);
                 }
             }
 
@@ -677,6 +689,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
         var targetSeconds = expectedMs / 1000d;
         _consecutiveDriftCorrections = 0;
+        _lastAutoCorrectionDriftMs = 0;
+        _videoKeyframeDriftFloorMs = 0;
         var currentLocalMs = _hasLoadedCurrentTrack
             ? (state.Playing ? EstimateEnginePositionMs() : (long)_mediaPlayer.Position.TotalMilliseconds)
             : (long)Math.Round(Position * 1000);
@@ -746,7 +760,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 DriftMs: null,
                 CorrectionCount: _syncCorrectionCount,
                 LastCorrection: _lastSyncCorrection,
-                Stalls: stalls);
+                Stalls: stalls,
+                RecentAutoCorrectionCount: CountRecentAutoCorrections(Environment.TickCount64));
         }
 
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, track.Duration);
@@ -765,13 +780,46 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             DriftMs: driftMs,
             CorrectionCount: _syncCorrectionCount,
             LastCorrection: _lastSyncCorrection,
-            Stalls: stalls);
+            Stalls: stalls,
+            RecentAutoCorrectionCount: CountRecentAutoCorrections(Environment.TickCount64));
     }
 
-    private void RecordSyncCorrection(long driftMs, bool manual)
+    private void RecordSyncCorrection(long driftMs, bool manual, bool countAsAutoDrift = true)
     {
+        var now = Environment.TickCount64;
         _syncCorrectionCount++;
-        _lastSyncCorrection = new SyncCorrectionInfo(driftMs, Environment.TickCount64, manual);
+        _lastSyncCorrection = new SyncCorrectionInfo(driftMs, now, manual);
+        if (!manual && countAsAutoDrift)
+        {
+            _recentAutoCorrectionTicks[_recentAutoCorrectionCursor] = now;
+            _recentAutoCorrectionCursor = (_recentAutoCorrectionCursor + 1) % _recentAutoCorrectionTicks.Length;
+            if (_recentAutoCorrectionFilled < _recentAutoCorrectionTicks.Length)
+            {
+                _recentAutoCorrectionFilled++;
+            }
+        }
+    }
+
+    private int CountRecentAutoCorrections(long nowMs)
+    {
+        var count = 0;
+        for (var i = 0; i < _recentAutoCorrectionFilled; i++)
+        {
+            var tick = _recentAutoCorrectionTicks[i];
+            if (tick > 0 && nowMs >= tick && nowMs - tick <= 60_000)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private void ClearRecentAutoCorrections()
+    {
+        Array.Clear(_recentAutoCorrectionTicks);
+        _recentAutoCorrectionCursor = 0;
+        _recentAutoCorrectionFilled = 0;
     }
 
     // records real playback stalls even while Sync details is closed, excluding start prep, manual seeks and pauses
@@ -868,12 +916,15 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _roomPlayback = null;
         _syncCorrectionCount = 0;
         _lastSyncCorrection = null;
+        ClearRecentAutoCorrections();
         _loadVersion++;
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
         _positionReport = null;
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
+        _lastAutoCorrectionDriftMs = 0;
+        _videoKeyframeDriftFloorMs = 0;
         ResetBufferingState();
         ResetStallHistory();
         _mediaPlayer.Stop();
@@ -1185,6 +1236,18 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             {
                 _lastObservedEnginePosition = position;
                 _hasObservedEnginePosition = true;
+                // receiving the first post-seek/start timestamp means the engine is alive; clear stale buffering flags
+                _lastProgressTickMs = measured;
+                if (_engineBuffering)
+                {
+                    _engineBuffering = false;
+                    _engineBufferingSinceMs = 0;
+                }
+
+                if (IsBuffering)
+                {
+                    IsBuffering = false;
+                }
             }
             else if (Math.Abs((position - _lastObservedEnginePosition).TotalMilliseconds) >= 25)
             {
@@ -1207,12 +1270,39 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             {
                 var expected = PlaybackSync.Position(state, measured + session.Clock.OffsetMs, CurrentTrack.Duration);
                 var drift = (long)position.TotalMilliseconds - expected;
-                if (Math.Abs(drift) < 250)
+                var absDrift = Math.Abs(drift);
+                if (absDrift < 250)
                 {
                     _consecutiveDriftCorrections = 0;
+                    _lastAutoCorrectionDriftMs = 0;
+                    _videoKeyframeDriftFloorMs = 0;
                 }
                 else if (PlaybackSync.NeedsCorrection(drift, onCommand: false))
                 {
+                    // movies with multi-second keyframe intervals cannot seek within 750 ms; stop thrashing once keyframe granularity is hit
+                    if (CurrentTrack.Source.IsVideo)
+                    {
+                        if (_videoKeyframeDriftFloorMs > 0)
+                        {
+                            var retriggerMs = Math.Max(5000L, _videoKeyframeDriftFloorMs + 1500L);
+                            if (absDrift <= retriggerMs)
+                            {
+                                SetPositionFromPlayer(position.TotalSeconds);
+                                return;
+                            }
+
+                            _videoKeyframeDriftFloorMs = 0;
+                            _consecutiveDriftCorrections = 0;
+                        }
+                        else if (_consecutiveDriftCorrections > 0 && absDrift <= 10_500 &&
+                            (_consecutiveDriftCorrections >= 2 || absDrift >= _lastAutoCorrectionDriftMs / 2))
+                        {
+                            _videoKeyframeDriftFloorMs = absDrift;
+                            SetPositionFromPlayer(position.TotalSeconds);
+                            return;
+                        }
+                    }
+
                     // avoid flushing the decoder while buffering or right after a stall clears
                     if (IsBuffering || measured - _lastBufferingClearedMs < 2000)
                     {
@@ -1239,6 +1329,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                         _ => 15000L,
                     };
                     _consecutiveDriftCorrections++;
+                    _lastAutoCorrectionDriftMs = absDrift;
                     _nextCorrectionMs = Environment.TickCount64 + cooldownMs;
                     var target = targetMs / 1000d;
                     SeekEngine(target);
@@ -1315,6 +1406,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 {
                     _engineBuffering = true;
                     _engineBufferingSinceMs = Environment.TickCount64;
+                    _engineBufferingStartFrames = _mediaPlayer.VideoFrameCount;
                 }
 
                 UpdateBufferingTimer();
@@ -1345,6 +1437,22 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // if video frames are actively rendering, the decoder is playing smoothly even if LibVLC delays TimeChanged or Buffering(100%)
+        if (CurrentTrack.Source.IsVideo)
+        {
+            var frames = _mediaPlayer.VideoFrameCount;
+            if (frames > _lastObservedVideoFrames)
+            {
+                _lastObservedVideoFrames = frames;
+                _lastProgressTickMs = now;
+                if (_engineBuffering && frames - _engineBufferingStartFrames >= 2)
+                {
+                    _engineBuffering = false;
+                    _engineBufferingSinceMs = 0;
+                }
+            }
+        }
+
         var engineStalled = _engineBuffering && _engineBufferingSinceMs > 0 &&
             now - _engineBufferingSinceMs >= EngineBufferingDebounceMs;
         var positionStalled = _hasLoadedCurrentTrack && _lastProgressTickMs > 0 &&
@@ -1359,6 +1467,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _hasObservedEnginePosition = false;
         _lastObservedEnginePosition = TimeSpan.Zero;
         _lastProgressTickMs = Environment.TickCount64;
+        _lastObservedVideoFrames = _mediaPlayer.VideoFrameCount;
+        _engineBufferingStartFrames = _lastObservedVideoFrames;
         IsBuffering = false;
         UpdateBufferingTimer();
     }

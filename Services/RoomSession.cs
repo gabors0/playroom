@@ -20,7 +20,7 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
-    public const int Protocol = 10;
+    public const int Protocol = 11;
     private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _joining = new();
     private readonly HostedRoom? _host;
@@ -231,6 +231,12 @@ internal sealed class RoomSession : IDisposable
         Media.Register(tracks);
         Request(new(replaceVideo == Guid.Empty ? RoomAction.Add : RoomAction.ReplaceVideo,
             replaceVideo, Tracks: tracks.Select(t => t.Offer).ToArray()));
+    }
+
+    public void AddJellyfinTracks(IReadOnlyList<MediaOffer> offers)
+    {
+        Media.RegisterJellyfin(offers);
+        Request(new(RoomAction.Add, Tracks: offers.ToArray()));
     }
 
     public void Request(RoomCommand command)

@@ -333,6 +333,7 @@ public partial class MainWindowViewModel
             ? $"You created {CurrentRoom.Name}."
             : $"You joined {CurrentRoom.Name}.");
         SyncDetails.StartHistory();
+        session.Media.ConfigureJellyfin(ResolveJellyfinServer, CurrentJellyfinDeviceId());
         session.Updated += ApplyUpdate;
         session.Disconnected += OnDisconnected;
         session.Media.Progress += OnCacheProgress;

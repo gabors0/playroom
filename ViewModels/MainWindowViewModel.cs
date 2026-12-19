@@ -485,6 +485,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _showMediaQuality = _settings.ShowMediaQuality;
         InitializeStudio(mediaPlayer);
         InitializeDoki();
+        InitializeJellyfin();
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());

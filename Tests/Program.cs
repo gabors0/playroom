@@ -55,6 +55,7 @@ internal static class Program
                         Check(!peer.Closed.IsCancellationRequested, "native WebRTC library starts without signaling");
                     }
                     MediaImportChecks.Run();
+                    await JellyfinChecks.RunAsync(directory);
                     ThemeAccentChecks.Run();
                     SettingsChecks.Run(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);
@@ -75,6 +76,10 @@ internal static class Program
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
                     await OsMediaChecks.RunAsync(directory, path, shorter);
+                }
+                else if (args is ["--jellyfin"])
+                {
+                    await JellyfinChecks.RunAsync(directory);
                 }
                 else if (args is ["--buffering"])
                 {
@@ -404,7 +409,7 @@ internal static class Program
         Check(condition(), step);
     }
 
-    private static string CreateSilence(DirectoryInfo directory, string name = "Silent test.wav",
+    internal static string CreateSilence(DirectoryInfo directory, string name = "Silent test.wav",
         int seconds = 20, bool upload = false)
     {
         var path = Path.Combine(directory.FullName, name);

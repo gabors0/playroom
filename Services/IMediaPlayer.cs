@@ -19,6 +19,9 @@ public interface IMediaPlayer : IDisposable
 
     TimeSpan Duration { get; }
 
+    // monotonic count of decoded video frames actually displayed; used to avoid false buffering when frames are flowing
+    int VideoFrameCount => 0;
+
     event Action<TimeSpan>? PositionChanged;
 
     event Action<TimeSpan>? DurationChanged;

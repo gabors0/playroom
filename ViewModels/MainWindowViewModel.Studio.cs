@@ -61,7 +61,7 @@ public partial class MainWindowViewModel
         if (track is null) return;
 
         var session = _session;
-        var result = await Task.Run(() =>
+        var result = await Task.Run(async () =>
         {
             try
             {
@@ -77,10 +77,19 @@ public partial class MainWindowViewModel
                         mime = art.MimeType;
                     }
                 }
-                else if (track.CachedPercent >= 100 && session?.Media.TryReadCachedArtwork(track.FileId) is { } cached)
+                else
                 {
-                    raw = cached.Bytes;
-                    mime = cached.MimeType;
+                    if (track.CachedPercent >= 100 && session?.Media.TryReadCachedArtwork(track.FileId) is { } cached)
+                    {
+                        raw = cached.Bytes;
+                        mime = cached.MimeType;
+                    }
+                    else if (session?.Media.TryGetJellyfinArtworkSource(track.FileId) is { } jfArt &&
+                        await JellyfinClient.TryFetchArtworkAsync(jfArt.Profile, jfArt.DeviceId, jfArt.ItemId, CancellationToken.None) is { } remoteArt)
+                    {
+                        raw = remoteArt.Bytes;
+                        mime = remoteArt.MimeType;
+                    }
                 }
 
                 if (raw is null) return ((Bitmap?)null, (byte[]?)null, (string?)null);
@@ -484,8 +493,8 @@ public partial class MainWindowViewModel
         }
     }
 
-    // only show the format/resolution picker when a direct media link is pasted
-    public bool ShowImportFormat => !string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft;
+    // only show the format/resolution picker when a direct media link is pasted (not Jellyfin static streams)
+    public bool ShowImportFormat => !string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft && !IsJellyfinDraft;
 
     // hide the action button when the bar is empty unless link tools still need setup
     public bool ShowImportAction => !string.IsNullOrWhiteSpace(LinkDraft) || NeedsTool;
@@ -533,6 +542,7 @@ public partial class MainWindowViewModel
     private bool? _needsTool;
     public bool NeedsTool => _needsTool ??= LinkImport.NeedsSetup;
     public string ImportLabel => IsSearchQueryDraft ? "Search"
+        : IsJellyfinDraft ? "Add link"
         : NeedsTool ? "Set up links"
         : AudioOnly ? "Add audio"
         : "Add link";
@@ -570,6 +580,15 @@ public partial class MainWindowViewModel
         {
             var link = replace != null ? OriginalLink(replace) : null;
             var draft = urlOverride ?? LinkDraft;
+            if (replace == null && !string.IsNullOrWhiteSpace(draft))
+            {
+                if (await TryImportJellyfinAsync(draft, room, import.Token) is { } jellyfinAdded)
+                {
+                    if (jellyfinAdded && urlOverride == null && LinkDraft == draft) LinkDraft = "";
+                    return jellyfinAdded;
+                }
+            }
+
             var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
             if (replace == null && !string.IsNullOrWhiteSpace(draft)) link = MediaLink.Parse(draft);
             if (NeedsTool) await SetupAsync(import.Token);

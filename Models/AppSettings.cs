@@ -21,10 +21,23 @@ public sealed record AppSettings(
     bool SignalingDisabled = false,
     bool ShowMediaQuality = false,
     BackgroundSource Background = BackgroundSource.None,
-    int AppearanceVersion = 0)
+    int AppearanceVersion = 0,
+    JellyfinServerProfile[]? JellyfinServers = null,
+    string JellyfinDeviceId = "")
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
 }
+
+/// <summary>
+/// Saved Jellyfin server credentials for direct playback, stored locally only.
+/// </summary>
+public sealed record JellyfinServerProfile(
+    string ServerId,
+    string ServerName,
+    string BaseUrl,
+    string UserId,
+    string UserName,
+    string AccessToken);
 
 /// <summary>
 /// Selects the base color scheme applied to the desktop window.

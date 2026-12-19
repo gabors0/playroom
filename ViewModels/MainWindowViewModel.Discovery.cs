@@ -294,15 +294,18 @@ public partial class MainWindowViewModel
         var fromSpotify = SpotifyTrack.IsSpotifyLink(query);
         if (!fromSpotify && query.Contains("://", StringComparison.Ordinal))
         {
-            try
+            if (!JellyfinLink.TryParse(query, _settings.JellyfinServers, out _))
             {
-                MediaLink.Parse(query);
-            }
-            catch (InvalidDataException ex)
-            {
-                SearchError = true;
-                SearchHint = ex.Message;
-                return;
+                try
+                {
+                    MediaLink.Parse(query);
+                }
+                catch (InvalidDataException ex)
+                {
+                    SearchError = true;
+                    SearchHint = ex.Message;
+                    return;
+                }
             }
             SearchError = false;
             // the search window only offers video qualities

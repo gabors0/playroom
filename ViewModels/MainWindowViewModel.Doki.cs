@@ -73,7 +73,6 @@ public partial class MainWindowViewModel
             OnPropertyChanged(nameof(CanDownloadDokiArtwork));
             OnPropertyChanged(nameof(ArtworkStatus));
             OnPropertyChanged(nameof(HasArtworkStatus));
-            OnPropertyChanged(nameof(DokiAccentNote));
             OnPropertyChanged(nameof(EffectiveAccentHex));
             if (value != null && ThemePreference != ThemePreference.Doki)
             {

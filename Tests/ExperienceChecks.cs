@@ -87,8 +87,8 @@ internal static class ExperienceChecks
             selectedDokiId = doki.Id;
             vm.SelectedDokiTheme = doki;
             Check(vm.IsDokiTheme && vm.ThemePreference == ThemePreference.Doki && !vm.ShowsAccentPicker &&
-                  vm.DokiAccentNote.Contains(doki.Name) && vm.Background == BackgroundSource.None,
-                "picking a Doki theme switches Theme to Doki without auto-downloading artwork");
+                  vm.Background == BackgroundSource.None,
+                "picking a Doki theme switches Theme to Doki, hides the Accent row, and skips auto-downloading artwork");
             vm.DokiFilter = "no theme matches this";
             Check(vm.FilteredDokiThemes.Contains(doki), "filtering keeps the selected Doki theme in the list");
             vm.SelectedDokiTheme = null;

@@ -1157,24 +1157,17 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- appearance -> accent (system, palette colors, custom hex) -->
+                        <!-- appearance -> accent (system, palette colors, custom hex; hidden for Doki themes) -->
                         <Grid ColumnDefinitions="100,*"
-                              ColumnSpacing="16">
+                              ColumnSpacing="16"
+                              IsVisible="{Binding ShowsAccentPicker}">
                             <Label Grid.Column="0"
                                    Content="Accent"
                                    Classes="muted"
                                    Padding="0"
                                    VerticalAlignment="Top"
                                    Margin="0 6 0 0" />
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding DokiAccentNote}"
-                                       IsVisible="{Binding IsDokiTheme}"
-                                       Classes="muted"
-                                       FontSize="12"
-                                       Margin="0 6 0 0"
-                                       TextWrapping="Wrap" />
-                            <StackPanel Grid.Column="1" Spacing="8"
-                                        IsVisible="{Binding ShowsAccentPicker}">
+                            <StackPanel Grid.Column="1" Spacing="8">
                                 <!-- 18 circles at 34px wrap into two even rows of 9 -->
                                 <ItemsControl ItemsSource="{Binding AccentChoices}"
                                               MaxWidth="306"

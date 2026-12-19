@@ -82,7 +82,6 @@ public partial class MainWindowViewModel
     public bool IsAmoledBlack => ThemePreference == ThemePreference.Black;
     public bool IsDokiTheme => ThemePreference == ThemePreference.Doki;
     public bool ShowsAccentPicker => !IsDokiTheme;
-    public string DokiAccentNote => SelectedDokiTheme is { } doki ? $"Accent comes from {doki.Name}." : "Pick a Doki theme above.";
     public bool IsSystemAccentSelected => AccentMode == AccentSource.System;
     public bool IsCustomAccentSelected => AccentMode == AccentSource.Custom;
     public bool IsSystemAccentAvailable => ThemeAccentResolver.GetSystemAccentColor() is not null;
@@ -190,7 +189,6 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsThemeSystem));
         OnPropertyChanged(nameof(IsThemeLight));
         OnPropertyChanged(nameof(IsThemeDark));
-        OnPropertyChanged(nameof(DokiAccentNote));
         OnPropertyChanged(nameof(EffectiveAccentHex));
     }
 

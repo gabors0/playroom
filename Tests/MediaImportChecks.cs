@@ -240,6 +240,11 @@ internal static class MediaImportChecks
             ("https://www.vimeo.com/1084537/abc123?share=copy", "Vimeo", "https://vimeo.com/1084537/abc123"),
             ("https://dailymotion.com/video/x123?foo=1", "Dailymotion", "https://www.dailymotion.com/video/x123"),
             ("https://soundcloud.com/artist/song-1/?si=1", "SoundCloud", "https://soundcloud.com/artist/song-1"),
+            ("https://example.com/song.mp3", MediaLink.WebProvider, "https://example.com/song.mp3"),
+            ("https://archive.org/details/clip?x=1#t=5", MediaLink.WebProvider, "https://archive.org/details/clip?x=1"),
+            ("https://cdn.example.org/live/stream.m3u8", MediaLink.WebProvider, "https://cdn.example.org/live/stream.m3u8"),
+            // a lookalike host is never treated as youtube
+            ("https://youtu.be.example.com/aqz-KE_bpKQ", MediaLink.WebProvider, "https://youtu.be.example.com/aqz-KE_bpKQ"),
         })
         {
             var link = MediaLink.Parse(input);
@@ -249,9 +254,11 @@ internal static class MediaImportChecks
 
         foreach (var input in new[]
         {
-            "", "relative.mp4", "file:///local.mp4", "https://example.com/song.mp3",
+            "", "relative.mp4", "file:///local.mp4", "http://example.com/song.mp3",
+            "https://localhost/clip.mp4", "https://192.168.1.20/clip.mp4", "https://[::1]/clip.mp4",
+            "https://open.spotify.com/album/abc", "https://gaming.youtube.com/channel/x",
             "http://youtu.be/aqz-KE_bpKQ", "https://youtu.be:8080/aqz-KE_bpKQ",
-            "https://user@youtu.be/aqz-KE_bpKQ", "https://youtu.be.example.com/aqz-KE_bpKQ",
+            "https://user@youtu.be/aqz-KE_bpKQ",
             "https://youtube.com/watch?v=short", "https://www.youtube.com/playlist?list=mix",
             "https://www.tiktok.com/@artist", "https://www.tiktok.com/@artist/video/wrong",
             "https://soundcloud.com/artist/sets/playlist", youtube + "&x=" + new string('a', 2048),

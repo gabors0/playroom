@@ -276,7 +276,7 @@
                                          MinHeight="28"
                                          FontSize="12"
                                          PlaceholderText="Search YouTube or paste a link (YouTube, Spotify, TikTok…)"
-                                         ToolTip.Tip="Type a song or artist to search YouTube, or paste a YouTube, TikTok, Vimeo, Dailymotion or SoundCloud link. A Spotify song link finds the song on YouTube.">
+                                         ToolTip.Tip="Type a song or artist to search YouTube, or paste a YouTube, TikTok, Vimeo, Dailymotion or SoundCloud link, or any web page with a video on it. A Spotify song link finds the song on YouTube.">
                                     <TextBox.KeyBindings>
                                         <KeyBinding Gesture="Enter"
                                                     Command="{Binding ImportCommand}" />

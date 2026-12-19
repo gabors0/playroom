@@ -49,8 +49,30 @@ internal sealed record MediaLink(string Provider, string Url)
             return new("SoundCloud", $"https://soundcloud.com{path}");
         if (host == "dailymotion.com" && Regex.IsMatch(path, @"^/video/[\w-]+$"))
             return new("Dailymotion", $"https://www.dailymotion.com{path}");
-        throw new InvalidDataException("Paste one YouTube, TikTok, Vimeo, Dailymotion, SoundCloud or Spotify song link.");
+        if (KnownHost(host))
+            throw new InvalidDataException("Paste one YouTube, TikTok, Vimeo, Dailymotion, SoundCloud or Spotify song link.");
+
+        // other pages go to yt-dlp's generic extractor, which finds <video>, og:video and stream manifests
+        if (uri.HostNameType != UriHostNameType.Dns || !host.Contains('.'))
+            throw new InvalidDataException("Use a public web page or media file link.");
+        return new(WebProvider, uri.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped));
     }
+
+    // label for links resolved by the generic extractor
+    public const string WebProvider = "Web page";
+
+    public bool IsWebPage => Provider == WebProvider;
+
+    // hosts with a dedicated parser, whose other paths (playlists, profiles) stay rejected
+    private static bool KnownHost(string host) =>
+        host is "youtu.be" or "youtube.com" or "music.youtube.com" or "m.youtube.com" or
+            "tiktok.com" or "m.tiktok.com" or "vm.tiktok.com" or "vt.tiktok.com" or
+            "vimeo.com" or "soundcloud.com" or "dailymotion.com" or "open.spotify.com" or "spotify.link" ||
+        host.EndsWith(".youtube.com", StringComparison.Ordinal) ||
+        host.EndsWith(".tiktok.com", StringComparison.Ordinal) ||
+        host.EndsWith(".vimeo.com", StringComparison.Ordinal) ||
+        host.EndsWith(".soundcloud.com", StringComparison.Ordinal) ||
+        host.EndsWith(".spotify.com", StringComparison.Ordinal);
 }
 
 /// <summary>Prepares one temporary original for the existing uploader and room cache.</summary>
@@ -284,6 +306,8 @@ internal static partial class LinkImport
                     diagnostic.Contains("logged-in", StringComparison.OrdinalIgnoreCase) ||
                     diagnostic.Contains("login", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"{link.Provider} requires sign-in. Choose a public clip.");
+                if (link.IsWebPage && diagnostic.Contains("Unsupported URL", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("No video was found on this page. Pages that load their player with scripts or use DRM are not supported.");
                 throw new InvalidDataException($"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip under 1 GiB.");
             }
 

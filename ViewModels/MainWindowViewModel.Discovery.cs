@@ -282,6 +282,7 @@ public partial class MainWindowViewModel
     {
         _needsTool = null;
         OnPropertyChanged(nameof(NeedsTool));
+        OnPropertyChanged(nameof(ShowImportAction));
         OnPropertyChanged(nameof(ImportLabel));
         OnPropertyChanged(nameof(SearchLabel));
     }

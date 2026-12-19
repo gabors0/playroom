@@ -692,6 +692,23 @@ internal static class ExperienceChecks
             Check(!vm.IsLocalModePending && vm.IsLocalMode,
                 "confirming switches from online mode to local mode outside a room");
 
+            // queue smart bar hides the action button when empty (unless tools still need setup)
+            var importActionButton = window.FindControl<TabControl>("CompactTabControl")!
+                .GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.Name == "ImportActionButton");
+            Check(importActionButton is not null &&
+                  importActionButton.IsEffectivelyVisible == vm.NeedsTool,
+                "empty queue search bar hides the no-op action button");
+            vm.LinkDraft = "daft punk";
+            window.UpdateLayout();
+            Check(importActionButton!.IsEffectivelyVisible &&
+                  (string?)importActionButton.Content == "Search",
+                "typing a search query shows the Search button");
+            vm.LinkDraft = "";
+            window.UpdateLayout();
+            Check(importActionButton.IsEffectivelyVisible == vm.NeedsTool,
+                "clearing the search bar hides the action button again");
+
             // open Settings tab so the LocalModeToggle in SettingsView is realized
             window.KeyPressQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
             window.KeyReleaseQwerty(PhysicalKey.Comma, RawInputModifiers.Control);

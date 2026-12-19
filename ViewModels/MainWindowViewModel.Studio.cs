@@ -318,6 +318,7 @@ public partial class MainWindowViewModel
             if (!SetProperty(ref _linkDraft, value)) return;
             OnPropertyChanged(nameof(IsSearchQueryDraft));
             OnPropertyChanged(nameof(ShowImportFormat));
+            OnPropertyChanged(nameof(ShowImportAction));
             OnPropertyChanged(nameof(ImportLabel));
         }
     }
@@ -347,6 +348,9 @@ public partial class MainWindowViewModel
 
     // only show the format/resolution picker when a direct media link is pasted
     public bool ShowImportFormat => !string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft;
+
+    // hide the action button when the bar is empty unless link tools still need setup
+    public bool ShowImportAction => !string.IsNullOrWhiteSpace(LinkDraft) || NeedsTool;
 
     public string LinkStatus
     {

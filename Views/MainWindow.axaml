@@ -270,7 +270,6 @@
                             Padding="8 5">
                         <StackPanel Spacing="4">
                             <Grid ColumnDefinitions="*,Auto"
-                                  ColumnSpacing="6"
                                   IsVisible="{Binding !IsImporting}">
                                 <TextBox Text="{Binding LinkDraft, Mode=TwoWay}"
                                          MaxLength="2048"
@@ -283,10 +282,12 @@
                                                     Command="{Binding ImportCommand}" />
                                     </TextBox.KeyBindings>
                                 </TextBox>
-                                <!-- a stack panel leaves no gap when the format picker is hidden -->
+                                <!-- hide actions when empty so there is no no-op button or trailing gap -->
                                 <StackPanel Grid.Column="1"
                                             Orientation="Horizontal"
-                                            Spacing="6">
+                                            Spacing="6"
+                                            Margin="6 0 0 0"
+                                            IsVisible="{Binding ShowImportAction}">
                                     <ComboBox Width="108"
                                               MinHeight="28"
                                               FontSize="12"
@@ -294,7 +295,8 @@
                                               SelectedItem="{Binding ImportFormat, Mode=TwoWay}"
                                               IsVisible="{Binding ShowImportFormat}"
                                               ToolTip.Tip="Audio only, or preferred video quality. The queue shows the actual resolution." />
-                                    <Button Classes="Primary"
+                                    <Button x:Name="ImportActionButton"
+                                            Classes="Primary"
                                             Content="{Binding ImportLabel}"
                                             Command="{Binding ImportCommand}"
                                             MinHeight="28"

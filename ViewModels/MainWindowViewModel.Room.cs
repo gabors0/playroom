@@ -157,6 +157,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
         OnPropertyChanged(nameof(IsReconnectingInRoom));
         OnPropertyChanged(nameof(StatusText));
+        if (IsLocalModePending) NotifyLocalModePrompt();
         _sendChatMessageCommand.NotifyCanExecuteChanged();
     }
 

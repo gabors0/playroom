@@ -197,7 +197,7 @@ public partial class MainWindow
 
     private void OnStudioDragOver(object? sender, DragEventArgs e)
     {
-        var allowed = _viewModel is { IsClearQueuePending: false, CanAddMedia: true } &&
+        var allowed = _viewModel is { HasPendingConfirmation: false, CanAddMedia: true } &&
                       (e.DataTransfer.Contains(DataFormat.File) || e.DataTransfer.Contains(DataFormat.Text));
         e.DragEffects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
@@ -205,7 +205,7 @@ public partial class MainWindow
 
     private async void OnStudioDrop(object? sender, DragEventArgs e)
     {
-        if (_viewModel is not { IsClearQueuePending: false } vm) return;
+        if (_viewModel is not { HasPendingConfirmation: false } vm) return;
         e.Handled = true;
         var paths = e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>()
             .Select(f => f.TryGetLocalPath()).OfType<string>().ToArray();

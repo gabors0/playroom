@@ -566,7 +566,7 @@ internal static class ExperienceChecks
                 "playback bar buttons place tooltips above the bottom bar");
 
             // test wheel scrolling on sliders even when tooltips are open
-            vm.IsLocalMode = true;
+            vm.SetLocalMode(true);
             await vm.AddLocalFilesAsync([wavPath]);
             vm.Player.PlayPauseCommand.Execute(null);
             Check(vm.Player.IsPlaying && vm.CanSeek, "local track loaded and playing for control checks");
@@ -665,41 +665,91 @@ internal static class ExperienceChecks
                 "confirmed solo clear stops playback and empties the queue");
 
             // test Space key when playback cannot be controlled still blocks Button activation
-            vm.IsLocalMode = false;
+            vm.SetLocalMode(false);
             Check(!vm.CanControlPlayback, "playback disabled outside room");
             testButton.Focus();
             var (blockedDown, blockedUp) = RaiseSpace(testButton);
             Check(blockedDown.Handled && blockedUp.Handled && !buttonClicked,
                 "Space still prevents focused Button click when playback control is unavailable");
 
-            // local mode toggles immediately outside a room, and confirms before leaving a networked room
+            // switching between local and online mode always asks for confirmation
             vm.ToggleLocalModeCommand.Execute(null);
-            Check(vm.IsLocalMode && !vm.IsLocalModePending, "local mode enables immediately outside a room");
-            vm.ToggleLocalModeCommand.Execute(null);
-            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "local mode disables immediately without a prompt");
+            Check(vm.IsLocalModePending && !vm.IsLocalMode && !vm.IsLocalModeConfirmDanger &&
+                  vm.LocalModeTitle == "Switch to local mode?" &&
+                  vm.LocalModeConfirmLabel == "Switch to local mode",
+                "enabling local mode outside a room prompts for confirmation");
+            var cancelLocalMode = window.FindControl<Button>("CancelLocalModeButton")!;
+            await Until(() => cancelLocalMode.IsFocused, "mode confirmation focuses cancel");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && !vm.IsLocalMode,
+                "Escape cancels switching to local mode outside a room");
 
-            vm.NewRoomNameDraft = "Local Mode Check";
-            vm.CreateRoomCommand.Execute(null);
-            await Until(() => vm.IsInNetworkedRoom, "host room created for local mode confirmation check");
+            vm.ToggleLocalModeCommand.Execute(null);
+            vm.ConfirmLocalModeCommand.Execute(null);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && vm.IsLocalMode,
+                "confirming switches from online mode to local mode outside a room");
 
             // open Settings tab so the LocalModeToggle in SettingsView is realized
             window.KeyPressQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
             window.KeyReleaseQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
             window.UpdateLayout();
             var localModeToggle = window.GetVisualDescendants().OfType<ToggleSwitch>()
-                .FirstOrDefault(t => t.Name == "LocalModeToggle");
+                .FirstOrDefault(t => t.Name == "LocalModeToggle" && t.IsEffectivelyVisible);
+            Check(localModeToggle is not null && localModeToggle.IsChecked == true,
+                "Settings local mode toggle is checked while in local mode");
+
+            // switching from local mode to online mode also confirms (empty queue)
+            localModeToggle!.IsChecked = false;
+            window.UpdateLayout();
+            Check(vm.IsLocalModePending && vm.IsLocalMode && !vm.IsLocalModeConfirmDanger &&
+                  vm.LocalModeTitle == "Switch to online mode?" &&
+                  vm.LocalModeConfirmLabel == "Switch to online mode",
+                "switching to online mode from an empty local session prompts");
+            await Until(() => localModeToggle.IsChecked == true,
+                "local mode toggle stays checked while online switch confirmation is open");
+            await Until(() => cancelLocalMode.IsFocused, "online switch confirmation focuses cancel");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && vm.IsLocalMode && localModeToggle.IsChecked == true,
+                "Escape cancels switching to online mode and keeps local mode");
+
+            // switching from local mode to online mode with queued tracks warns about clearing queue
+            await vm.AddLocalFilesAsync([wavPath]);
+            localModeToggle.IsChecked = false;
+            window.UpdateLayout();
+            Check(vm.IsLocalModePending && vm.IsLocalMode && vm.IsLocalModeConfirmDanger &&
+                  vm.LocalModeMessage.Contains("clear", StringComparison.OrdinalIgnoreCase),
+                "switching to online mode with queued tracks warns and marks confirm as danger");
+            vm.ConfirmLocalModeCommand.Execute(null);
+            window.UpdateLayout();
+            Check(!vm.IsLocalModePending && !vm.IsLocalMode && vm.Queue.Count == 0 && localModeToggle.IsChecked == false,
+                "confirming switches from local mode to online mode and clears local queue");
+
+            vm.NewRoomNameDraft = "Local Mode Check";
+            vm.CreateRoomCommand.Execute(null);
+            await Until(() => vm.IsInNetworkedRoom, "host room created for local mode confirmation check");
+
+            // re-locate toggle in the wide Settings tab now that online mode is active
+            window.KeyPressQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
+            window.KeyReleaseQwerty(PhysicalKey.Comma, RawInputModifiers.Control);
+            window.UpdateLayout();
+            localModeToggle = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .FirstOrDefault(t => t.Name == "LocalModeToggle" && t.IsEffectivelyVisible);
             Check(localModeToggle is not null && localModeToggle.IsChecked == false,
                 "Settings local mode toggle starts unchecked in a networked room");
 
             localModeToggle!.IsChecked = true;
             window.UpdateLayout();
-            Check(vm.IsLocalModePending && !vm.IsLocalMode && vm.IsInNetworkedRoom &&
+            Check(vm.IsLocalModePending && !vm.IsLocalMode && vm.IsInNetworkedRoom && vm.IsLocalModeConfirmDanger &&
                   vm.LocalModeMessage.Contains("close", StringComparison.OrdinalIgnoreCase),
                 "enabling local mode while hosting prompts and explains that the room will close");
             await Until(() => localModeToggle.IsChecked == false,
                 "local mode toggle stays unchecked while confirmation modal is open");
 
-            var cancelLocalMode = window.FindControl<Button>("CancelLocalModeButton")!;
             await Until(() => cancelLocalMode.IsFocused, "local mode confirmation focuses cancel");
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
@@ -712,11 +762,15 @@ internal static class ExperienceChecks
                 "ToggleLocalModeCommand also prompts when in a networked room");
             vm.ConfirmLocalModeCommand.Execute(null);
             window.UpdateLayout();
-            Check(!vm.IsLocalModePending && vm.IsLocalMode && !vm.IsInNetworkedRoom && localModeToggle.IsChecked == true,
+            localModeToggle = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .FirstOrDefault(t => t.Name == "LocalModeToggle" && t.IsEffectivelyVisible);
+            Check(!vm.IsLocalModePending && vm.IsLocalMode && !vm.IsInNetworkedRoom && localModeToggle?.IsChecked == true,
                 "confirming local mode leaves the room and enables local mode");
 
             vm.IsLocalMode = false;
-            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "disabling local mode works immediately");
+            Check(vm.IsLocalModePending && vm.IsLocalMode, "setting IsLocalMode to false always prompts");
+            vm.ConfirmLocalModeCommand.Execute(null);
+            Check(!vm.IsLocalMode && !vm.IsLocalModePending, "confirming disables local mode");
 
             Console.WriteLine("PASS: slider scroll tooltips and Space playback shortcut");
         }
@@ -948,7 +1002,7 @@ internal static class ExperienceChecks
         window.Width = 560;
         window.Height = 650;
         await SaveAsync("compact");
-        vm.IsLocalMode = true;
+        vm.SetLocalMode(true);
         await SaveAsync("solo");
     }
 

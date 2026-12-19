@@ -37,7 +37,7 @@ internal static class BufferingChecks
         window.Show();
         try
         {
-            vm.IsLocalMode = true;
+            vm.SetLocalMode(true);
             var video1 = new QueueTrackViewModel(
                 MediaSource.FromUri(new Uri("http://127.0.0.1:1/media/v1"), isVideo: true),
                 new TrackMetadata("Movie 1", null, null, TimeSpan.FromMinutes(10), "movie1.mp4"),
@@ -110,7 +110,7 @@ internal static class BufferingChecks
             Check(!vm.Player.IsBuffering, "stop clears buffering");
 
             // 9. Preparing a delayed room start activates IsBuffering after debounce and clears on pause
-            vm.IsLocalMode = false;
+            vm.SetLocalMode(false);
             using var session = RoomSession.Create("Owner", "Prep room", "", port: 0);
             vm.EnterRoom(session);
             var prepPath = Path.Combine(directory.FullName, "prep.mp4");
@@ -641,7 +641,7 @@ internal static class BufferingChecks
         window.Show();
         try
         {
-            vm.IsLocalMode = true;
+            vm.SetLocalMode(true);
             var localPath = Path.Combine(directory.FullName, "local-movie.mp4");
             await File.WriteAllBytesAsync(localPath, new byte[4096]);
             var localTrack = new QueueTrackViewModel(
@@ -728,7 +728,7 @@ internal static class BufferingChecks
             Check(syncBtn is not null, "SyncDetailsButton is present in inline player bar");
 
             // sync details opens from the large video controls and Esc closes it before leaving the video
-            vm.IsLocalMode = false;
+            vm.SetLocalMode(false);
             vm.CreateRoomCommand.Execute(null);
             await vm.AddLocalFilesAsync([localPath]);
             Check(vm.Queue.Count == 1, $"video added to the hosted room ({vm.StatusError})");

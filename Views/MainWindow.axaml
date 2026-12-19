@@ -1673,7 +1673,7 @@
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
         </Panel>
         <!-- main grid: content, playback controls, status bar -->
-        <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !IsClearQueuePending}">
+        <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !HasPendingConfirmation}">
             <!-- large window: queue + tabs -->
             <Grid x:Name="WideMainContent"
                   Grid.Row="0"
@@ -2928,7 +2928,7 @@
             </Border>
         </Panel>
 
-        <!-- confirm before leaving a networked room to enable local mode -->
+        <!-- confirm before switching between local and online mode -->
         <Panel IsVisible="{Binding IsLocalModePending}" KeyboardNavigation.TabNavigation="Cycle">
             <Border Background="{DynamicResource SemiColorOverlayBackground}" PointerPressed="OnCancelLocalMode" />
             <Border HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -2936,13 +2936,16 @@
                     Background="{DynamicResource PlayroomModalBackground}"
                     BorderBrush="{DynamicResource SemiColorBorder}" BorderThickness="1">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Enable local mode?" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding LocalModeTitle}" FontSize="20" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding LocalModeMessage}" TextWrapping="Wrap"
                                Foreground="{DynamicResource SemiColorText1}" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0 10 0 0">
                         <Button x:Name="CancelLocalModeButton" Content="Cancel"
                                 Command="{Binding CancelLocalModeCommand}" />
-                        <Button Classes="Danger" Content="Enable local mode"
+                        <Button x:Name="ConfirmLocalModeButton"
+                                Classes.Danger="{Binding IsLocalModeConfirmDanger}"
+                                Classes.Primary="{Binding !IsLocalModeConfirmDanger}"
+                                Content="{Binding LocalModeConfirmLabel}"
                                 Command="{Binding ConfirmLocalModeCommand}" />
                     </StackPanel>
                 </StackPanel>

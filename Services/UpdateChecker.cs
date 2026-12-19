@@ -160,7 +160,7 @@ internal static class UpdateChecker
                 continue;
             }
 
-            if (candidate.CompareTo(bestVersion) <= 0)
+            if (!MatchesChannel(current, candidate) || candidate.CompareTo(bestVersion) <= 0)
             {
                 continue;
             }
@@ -177,6 +177,22 @@ internal static class UpdateChecker
         }
 
         return best;
+    }
+
+    // mainline builds (v0.4, v0.4.1) skip suffixed branch previews (v0.5-jellyfin.1);
+    // suffixed builds follow their own channel prefix or a full release
+    internal static bool MatchesChannel(ReleaseVersion current, ReleaseVersion candidate)
+    {
+        if (candidate.Prerelease is null) return true;
+        if (current.Prerelease is null) return false;
+        return string.Equals(ChannelName(current.Prerelease), ChannelName(candidate.Prerelease),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ChannelName(string prerelease)
+    {
+        var dot = prerelease.IndexOf('.');
+        return dot >= 0 ? prerelease[..dot] : prerelease;
     }
 
     internal static string SanitizeReleaseUrl(string? url)

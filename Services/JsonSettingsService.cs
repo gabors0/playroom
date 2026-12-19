@@ -13,6 +13,7 @@ namespace playroom.Services;
 public sealed class JsonSettingsService
 {
     private const string SettingsFileName = "settings.json";
+    private const int CurrentAppearanceVersion = 1;
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -30,6 +31,21 @@ public sealed class JsonSettingsService
     internal JsonSettingsService(string settingsPath)
     {
         _settingsPath = settingsPath;
+    }
+
+    // maps the old palette/accent/Doki/background rows onto the single theme, accent and background choices
+    private static AppSettings MigrateAppearance(AppSettings stored, string? dokiThemeId, string? customBackgroundPath)
+    {
+        var theme = !string.IsNullOrEmpty(dokiThemeId) && stored.Theme != ThemePreference.Black
+            ? ThemePreference.Doki
+            : stored.Theme;
+        var accentMode = !string.IsNullOrWhiteSpace(stored.Preset) && stored.Preset != "Default"
+            ? AccentSource.Default
+            : stored.AccentMode;
+        var background = DokiThemeService.IsValidLocalImage(customBackgroundPath)
+            ? BackgroundSource.Image
+            : stored.ShowDokiArtwork ? BackgroundSource.DokiArtwork : BackgroundSource.None;
+        return stored with { Theme = theme, AccentMode = accentMode, Background = background };
     }
 
     public AppSettings Load()
@@ -50,8 +66,21 @@ public sealed class JsonSettingsService
                 catch (InvalidDataException) { service = ""; }
             }
 
+            if (stored.AppearanceVersion < CurrentAppearanceVersion)
+            {
+                stored = MigrateAppearance(stored, dokiThemeId, customBackgroundPath);
+            }
+
+            var background = Enum.IsDefined(stored.Background) ? stored.Background : BackgroundSource.None;
+            if (background == BackgroundSource.Image && !DokiThemeService.IsValidLocalImage(customBackgroundPath))
+            {
+                background = BackgroundSource.None;
+            }
+
             return stored with
             {
+                Background = background,
+                AppearanceVersion = CurrentAppearanceVersion,
                 UserName = name is { Length: > 0 and <= 48 } && !name.Any(char.IsControl)
                     ? name : "Guest",
                 Theme = Enum.IsDefined(stored.Theme) ? stored.Theme : ThemePreference.System,
@@ -72,15 +101,15 @@ public sealed class JsonSettingsService
         }
         catch (IOException)
         {
-            return new AppSettings();
+            return new AppSettings() with { AppearanceVersion = CurrentAppearanceVersion };
         }
         catch (UnauthorizedAccessException)
         {
-            return new AppSettings();
+            return new AppSettings() with { AppearanceVersion = CurrentAppearanceVersion };
         }
         catch (JsonException)
         {
-            return new AppSettings();
+            return new AppSettings() with { AppearanceVersion = CurrentAppearanceVersion };
         }
     }
 

@@ -19,13 +19,23 @@ internal static class SettingsChecks
         Check(nested.Load().UserName == "First", "first save creates missing profile directories");
         var path = Path.Combine(directory.FullName, "preferences.json");
         var settings = new JsonSettingsService(path);
-        Check(settings.Load() == new AppSettings(), "first launch without a settings file");
+        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "first launch without a settings file");
         File.WriteAllText(path, """{"UserName":"Listener","Theme":2}""");
         Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light,
                 SignalingUrl: AppSettings.DefaultSignalingUrl, Preset: "Default",
                 VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#0064FA",
                 AudioOnly: false },
             "existing settings retain their values and pick up new defaults");
+        File.WriteAllText(path, """{"Theme":2,"DokiThemeId":"abc","Preset":"Aurora","AccentMode":2,"ShowDokiArtwork":true}""");
+        Check(settings.Load() is { Theme: ThemePreference.Doki, DokiThemeId: "abc", AccentMode: AccentSource.Default,
+                Preset: "Aurora", Background: BackgroundSource.DokiArtwork, AppearanceVersion: 1 },
+            "legacy Doki, palette and artwork settings migrate to the new appearance model");
+        File.WriteAllText(path, """{"Theme":3,"DokiThemeId":"abc"}""");
+        Check(settings.Load() is { Theme: ThemePreference.Black, DokiThemeId: "abc" }, "legacy Black + Doki stays Black");
+        File.WriteAllText(path, """{"Theme":1,"DokiThemeId":"abc","AppearanceVersion":1}""");
+        Check(settings.Load().Theme == ThemePreference.Dark, "appearance migration runs only once");
+        File.WriteAllText(path, """{"Background":2,"CustomBackgroundPath":"/missing/x.png","AppearanceVersion":1}""");
+        Check(settings.Load().Background == BackgroundSource.None, "image background with a missing file loads as None");
         File.WriteAllText(path, """{"SignalingUrl":""}""");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
@@ -53,7 +63,7 @@ internal static class SettingsChecks
                 "resetting a custom signaling server restores and persists the default");
         }
         File.WriteAllText(path, "{");
-        Check(settings.Load() == new AppSettings(), "truncated preferences recover without crashing");
+        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "truncated preferences recover without crashing");
         File.WriteAllText(path, """
             {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color"}
             """);
@@ -73,7 +83,7 @@ internal static class SettingsChecks
         var loadedAmoled = settings.Load();
         Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48",
                 DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "",
-                BackgroundOpacity: 0.45, AudioOnly: true },
+                BackgroundOpacity: 0.45, AudioOnly: true, Background: BackgroundSource.DokiArtwork, AppearanceVersion: 1 },
             "AMOLED black theme, custom accent, opacity, AudioOnly, and Doki fields normalize and persist");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {

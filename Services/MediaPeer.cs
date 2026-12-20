@@ -15,7 +15,7 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
     internal const int MaxBackgroundOutbound = 4;
     internal const int MaxInbound = 16;
 
-    private readonly ConcurrentDictionary<Guid, TaskCompletionSource<byte[]?>> _pending = new();
+    private readonly ConcurrentDictionary<Guid, TaskCompletionSource<ChunkData>> _pending = new();
     private readonly SemaphoreSlim _outbound = new(MaxOutbound);
     private readonly SemaphoreSlim _backgroundOutbound = new(MaxBackgroundOutbound);
     private readonly SemaphoreSlim _inbound = new(MaxInbound);
@@ -86,13 +86,19 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var request = new ChunkRequest(Guid.NewGuid(), file.FileId, index);
-        var reply = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<ChunkData>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[request.RequestId] = reply;
         var started = Environment.TickCount64;
         try
         {
             await SendAsync(new(Request: request)).ConfigureAwait(false);
-            var bytes = await reply.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            var data = await reply.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            if (data.Pending)
+            {
+                throw new ChunkPendingException();
+            }
+
+            var bytes = data.Bytes;
             if (bytes is null || bytes.Length != file.LengthOf(index))
             {
                 throw new IOException("The sender could not provide this audio chunk.");
@@ -107,7 +113,8 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
             stats?.RecordTimeout();
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && RoomSession.IsConnectionError(ex) &&
+        catch (Exception ex) when (ex is not (OperationCanceledException or ChunkPendingException) &&
+                                   RoomSession.IsConnectionError(ex) &&
                                    !_closed.IsCancellationRequested && !cancellation.IsCancellationRequested)
         {
             stats?.RecordFailure();
@@ -144,7 +151,7 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
 
                 if (_pending.TryGetValue(data.RequestId, out var reply))
                 {
-                    reply.TrySetResult(data.Bytes);
+                    reply.TrySetResult(data);
                 }
             }
             else if (packet.Request is { } request)
@@ -169,9 +176,15 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
         try
         {
             byte[]? bytes = null;
+            var pending = false;
             try
             {
                 bytes = await media.ReadForPeerAsync(this, request, _closed.Token);
+            }
+            catch (ChunkPendingException)
+            {
+                // the uploader is still downloading this part, so the requester retries later
+                pending = true;
             }
             catch (Exception ex) when (RoomMedia.IsTransferError(ex))
             {
@@ -179,7 +192,7 @@ internal sealed class MediaPeer(IRoomTransport transport, RoomMedia media) : IDi
             }
 
             var started = Environment.TickCount64;
-            await SendAsync(new(Data: new ChunkData(request.RequestId, bytes)));
+            await SendAsync(new(Data: new ChunkData(request.RequestId, bytes, pending)));
             if (bytes is not null)
             {
                 media.RecordUpload(bytes.Length, started);

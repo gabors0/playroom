@@ -902,7 +902,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Player.OnTrackRemoved(track);
         Queue.Remove(track);
-        if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import.Import);
+        if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import);
     }
 
     private void ConfirmClearQueue()

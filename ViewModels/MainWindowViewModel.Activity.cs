@@ -5,7 +5,7 @@ using playroom.Models;
 
 namespace playroom.ViewModels;
 
-/// <summary>Shows who else in the room played, paused or seeked the current media.</summary>
+/// <summary>Shows who played, paused or seeked the current media, including the local member as "You".</summary>
 public partial class MainWindowViewModel
 {
     // long enough to read a name and action, short enough not to cover the video for long
@@ -50,43 +50,71 @@ public partial class MainWindowViewModel
     {
         if (update.Activity is { } activity)
         {
-            // the local member's own action supersedes whatever someone else did before
-            if (_session is { } session && activity.MemberId == session.Welcome.MemberId)
-            {
-                ClearPlaybackActivity();
-                return;
-            }
-
-            var item = CreatePlaybackActivity(activity, update.Playback);
-            if (activity.Kind == PlaybackActivityKind.Pause)
-            {
-                // a pause label stays until playback resumes
-                _stickyPauseActivity = item;
-                ShowPlaybackActivity(item, transient: false);
-            }
-            else
-            {
-                if (update.Playback is not { Playing: false })
-                {
-                    _stickyPauseActivity = null;
-                }
-
-                ShowPlaybackActivity(item, transient: true);
-            }
-
-            PlaybackActivityShown?.Invoke();
+            var own = _session is { } session && activity.MemberId == session.Welcome.MemberId;
+            var title = update.Playback is { } p ? Queue.FirstOrDefault(t => t.Id == p.TrackId)?.Title : null;
+            ShowPlaybackActivity(own ? "You" : activity.Name, activity.Kind, activity.PositionMs, title,
+                paused: update.Playback is { Playing: false }, own);
             return;
         }
 
         // host-driven changes (buffer recovery, track end, removal) can also end a pause
         if (update.Playback is { } playback && (playback.Playing || playback.TrackId == Guid.Empty))
         {
-            var showingPause = _playbackActivity is not null && _playbackActivity == _stickyPauseActivity;
-            _stickyPauseActivity = null;
-            if (showingPause || playback.TrackId == Guid.Empty)
+            EndStickyPause(clearAll: playback.TrackId == Guid.Empty);
+        }
+    }
+
+    // solo playback has no room, so the player reports the local member's actions directly
+    internal void OnSoloActivity(PlaybackActivityKind kind, long positionMs) =>
+        ShowPlaybackActivity("You", kind, positionMs, Player.CurrentTrack?.Title, paused: !Player.IsPlaying, own: true);
+
+    // keeps labels in step with the player when playback resumes or stops without an announced action
+    private void SyncPlaybackActivityWithPlayer()
+    {
+        if (Player.CurrentTrack is null)
+        {
+            ClearPlaybackActivity();
+        }
+        else if (Player.IsPlaying)
+        {
+            EndStickyPause(clearAll: false);
+        }
+    }
+
+    private void EndStickyPause(bool clearAll)
+    {
+        var showingPause = _playbackActivity is not null && _playbackActivity == _stickyPauseActivity;
+        _stickyPauseActivity = null;
+        if (showingPause || clearAll)
+        {
+            ClearPlaybackActivity();
+        }
+    }
+
+    private void ShowPlaybackActivity(string name, PlaybackActivityKind kind, long positionMs, string? title,
+        bool paused, bool own)
+    {
+        var item = CreatePlaybackActivity(name, kind, positionMs, title);
+        if (kind == PlaybackActivityKind.Pause)
+        {
+            // a pause label stays until playback resumes
+            _stickyPauseActivity = item;
+            ShowPlaybackActivity(item, transient: false);
+        }
+        else
+        {
+            if (!paused)
             {
-                ClearPlaybackActivity();
+                _stickyPauseActivity = null;
             }
+
+            ShowPlaybackActivity(item, transient: true);
+        }
+
+        // only someone else's action needs the controls revealed; the local member just used them
+        if (!own)
+        {
+            PlaybackActivityShown?.Invoke();
         }
     }
 
@@ -121,11 +149,11 @@ public partial class MainWindowViewModel
         PlaybackActivity = null;
     }
 
-    private PlaybackActivityViewModel CreatePlaybackActivity(PlaybackActivity activity, Playback? playback)
+    private static PlaybackActivityViewModel CreatePlaybackActivity(string name, PlaybackActivityKind kind,
+        long positionMs, string? title)
     {
-        var time = QueueTrackViewModel.FormatTime(TimeSpan.FromMilliseconds(Math.Max(0, activity.PositionMs)));
-        var title = playback is { } p ? Queue.FirstOrDefault(t => t.Id == p.TrackId)?.Title : null;
-        var detail = activity.Kind switch
+        var time = QueueTrackViewModel.FormatTime(TimeSpan.FromMilliseconds(Math.Max(0, positionMs)));
+        var detail = kind switch
         {
             PlaybackActivityKind.Play => string.IsNullOrWhiteSpace(title) ? "started playing" : $"played {title}",
             PlaybackActivityKind.Pause => $"paused at {time}",
@@ -136,7 +164,7 @@ public partial class MainWindowViewModel
             PlaybackActivityKind.Next => "skipped to the next track",
             _ => "changed playback",
         };
-        return new PlaybackActivityViewModel(activity.Name, detail, activity.Kind);
+        return new PlaybackActivityViewModel(name, detail, kind);
     }
 }
 

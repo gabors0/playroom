@@ -100,5 +100,13 @@ internal static class ActivityLabelChecks
         vm.ApplyPlaybackActivity(Update(PlaybackActivityKind.Resume, true));
         Check(vm.PlaybackActivity is { IsPlay: true }, "resume replaces the pause label");
         await Until(() => vm.PlaybackActivity is null, "resume label fades and the pause does not return");
+
+        var revealed = 0;
+        vm.PlaybackActivityShown += () => revealed++;
+        vm.ApplyPlaybackActivity(Update(PlaybackActivityKind.Next, true));
+        Check(revealed == 1, "another member's action reveals the video controls");
+        vm.OnSoloActivity(PlaybackActivityKind.SeekBackward, 30_000);
+        Check(vm.PlaybackActivity is { Name: "You", IsSeekBackward: true } && revealed == 1,
+            "solo actions show as You without revealing the controls");
     }
 }

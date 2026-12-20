@@ -75,6 +75,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private int _qualityVersion;
     private string _mediaQualityText = string.Empty;
 
+    // solo playback never reaches a room, so it reports the local member's own actions here
+    internal event Action<PlaybackActivityKind, long>? SoloActivity;
+
+    private void ReportSoloActivity(PlaybackActivityKind kind, long positionMs) =>
+        SoloActivity?.Invoke(kind, Math.Max(0, positionMs));
+
     internal RoomSession? Session
     {
         get => _session;
@@ -490,7 +496,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return true;
         }
 
-        LoadAndPlayTrack(track);
+        if (LoadAndPlayTrack(track))
+        {
+            ReportSoloActivity(PlaybackActivityKind.Play, 0);
+        }
+
         return true;
     }
 
@@ -922,7 +932,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        var fromMs = EstimateEnginePositionMs();
+        var toMs = (long)(targetSeconds * 1000);
         SeekEngine(targetSeconds);
+        ReportSoloActivity(toMs >= fromMs ? PlaybackActivityKind.SeekForward : PlaybackActivityKind.SeekBackward, toMs);
     }
 
     // LibVLC reports its position only every 250 to 500 ms, so add the time played since the last report
@@ -1008,6 +1021,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         {
             _mediaPlayer.Pause();
             IsPlaying = false;
+            ReportSoloActivity(PlaybackActivityKind.Pause, (long)(_position * 1000));
             return;
         }
 
@@ -1015,9 +1029,9 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         {
             var firstReady = FindReadyTrack(0, 1);
 
-            if (firstReady is not null)
+            if (firstReady is not null && LoadAndPlayTrack(firstReady))
             {
-                LoadAndPlayTrack(firstReady);
+                ReportSoloActivity(PlaybackActivityKind.Play, 0);
             }
 
             return;
@@ -1029,11 +1043,15 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _mediaPlayer.Resume();
             IsPlaying = true;
             UpdateBufferingTimer();
+            ReportSoloActivity(PlaybackActivityKind.Resume, (long)(_position * 1000));
         }
         else
         {
             var startPosition = _position > 0 ? TimeSpan.FromSeconds(_position) : (TimeSpan?)null;
-            LoadAndPlayTrack(CurrentTrack, startPosition);
+            if (LoadAndPlayTrack(CurrentTrack, startPosition))
+            {
+                ReportSoloActivity(PlaybackActivityKind.Resume, (long)(_position * 1000));
+            }
         }
     }
 
@@ -1045,7 +1063,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        SkipTo(FindReadyTrack(CurrentIndex + 1, 1));
+        var nextTrack = FindReadyTrack(CurrentIndex + 1, 1);
+        SkipTo(nextTrack);
+        if (nextTrack is not null)
+        {
+            ReportSoloActivity(PlaybackActivityKind.Next, 0);
+        }
     }
 
     private void Previous()
@@ -1066,10 +1089,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         if (Position > RestartThresholdSeconds || previousTrack is null)
         {
             Position = 0;
+            ReportSoloActivity(PlaybackActivityKind.Previous, 0);
             return;
         }
 
         SkipTo(previousTrack);
+        ReportSoloActivity(PlaybackActivityKind.Previous, 0);
     }
 
     // loads a track, keeping the play/pause state; stops at the end of the queue

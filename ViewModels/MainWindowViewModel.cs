@@ -489,10 +489,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
         Player.ErrorOccurred += ShowStatusError;
+        Player.SoloActivity += OnSoloActivity;
         Player.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
             {
+                SyncPlaybackActivityWithPlayer();
                 if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
@@ -507,6 +509,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             }
             if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
             {
+                SyncPlaybackActivityWithPlayer();
                 OnPropertyChanged(nameof(WindowTitle));
                 OnPropertyChanged(nameof(ShowVideoPausedText));
             }

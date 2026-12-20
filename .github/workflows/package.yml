@@ -119,6 +119,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # only the release notes are needed from the repository
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/release-notes
       - uses: actions/download-artifact@v8
         with:
           path: files
@@ -129,6 +133,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l files
+          # use .github/release-notes/<tag>.md when it exists, then add install steps
+          notes_file=".github/release-notes/$GITHUB_REF_NAME.md"
+          if [ -f "$notes_file" ]; then
+            cat "$notes_file" > notes.md
+            printf '\n## Install\n\n' >> notes.md
+          else
+            printf 'Test build. ' > notes.md
+          fi
+          printf '%s\n' "**Windows:** extract the whole zip, then run \`playroom.exe\`. **Linux:** make the AppImage executable, then run it." >> notes.md
           gh release create "$GITHUB_REF_NAME" files/playroom-linux-x64.AppImage files/playroom-win-x64.zip \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "playroom $GITHUB_REF_NAME" \
-            --notes "Test build. **Windows:** extract the whole zip, then run \`playroom.exe\`. **Linux:** make the AppImage executable, then run it."
+            --notes-file notes.md

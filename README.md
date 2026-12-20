@@ -149,7 +149,7 @@ This runs the headless test harness on a separate copy of the checked files. It 
 
 ### Packages
 
-The [Package workflow](.github/workflows/package.yml) builds an AppImage with VLC included (glibc 2.39 or newer, x64) and a portable Windows x64 zip with the Visual C++ runtime included. Start it manually to get both as downloads, or push a `v*` tag to publish them as a GitHub pre-release. `Packaging/build-appimage.sh` builds the AppImage on Ubuntu 24.04.
+The [Package workflow](.github/workflows/package.yml) builds an AppImage with VLC included (glibc 2.39 or newer, x64) and a portable Windows x64 zip with the Visual C++ runtime included. Start it manually to get both as downloads, or push a `v*` tag to publish them as a GitHub pre-release. Add `.github/release-notes/<tag>.md` before tagging to use it as the release notes, otherwise the release is described as a test build. `Packaging/build-appimage.sh` builds the AppImage on Ubuntu 24.04.
 
 ### Settings location
 

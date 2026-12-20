@@ -43,6 +43,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private TimeSpan _duration;
     private int _volume = 50;
     private bool _isMuted;
+    private int _subtitleScale = AppSettings.DefaultSubtitleScale;
     private long? _pendingSeekMs;
     private long? _startupSeekTargetMs;
     private long _startupSeekGuardUntilMs;
@@ -193,6 +194,14 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 : new Media(_libVlc, source.Location, FromType.FromLocation);
 
             if (!source.IsVideo) newMedia.AddOption(":no-video");
+            else
+            {
+                var subtitleScale = Volatile.Read(ref _subtitleScale);
+                if (subtitleScale != AppSettings.DefaultSubtitleScale)
+                {
+                    newMedia.AddOption($":sub-text-scale={subtitleScale}");
+                }
+            }
             if (source.Kind == MediaSourceKind.Uri && new Uri(source.Location).IsLoopback)
             {
                 // video needs a deeper loopback demux buffer to absorb chunk transit jitter without stalling
@@ -429,6 +438,12 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _isMuted = isMuted;
             ApplyAudioOutputSettingsLocked();
         }
+    }
+
+    public void SetSubtitleScale(int scalePercent)
+    {
+        var clamped = Math.Clamp(scalePercent, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale);
+        Volatile.Write(ref _subtitleScale, clamped);
     }
 
     public bool SetAudioTrack(int trackId)

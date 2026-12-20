@@ -1050,6 +1050,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         return true;
     }
 
+    public void SetSubtitleScale(int scalePercent)
+    {
+        var clamped = Math.Clamp(scalePercent, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale);
+        _mediaPlayer.SetSubtitleScale(clamped);
+    }
+
     public void ToggleSubtitles()
     {
         if (!HasSubtitleTracks)

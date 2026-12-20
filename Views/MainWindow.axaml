@@ -1147,6 +1147,51 @@
                             </Grid>
                         </Grid>
 
+                        <!-- general -> subtitle size -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Subtitle size"
+                                   Classes="muted"
+                                   Padding="0"
+                                   Margin="0 4 0 0"
+                                   VerticalAlignment="Top" />
+                            <StackPanel Grid.Column="1"
+                                        Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto,Auto"
+                                      ColumnSpacing="8"
+                                      Width="320"
+                                      HorizontalAlignment="Left">
+                                    <Slider Grid.Column="0"
+                                            Minimum="50"
+                                            Maximum="200"
+                                            SmallChange="10"
+                                            LargeChange="25"
+                                            Value="{Binding SubtitleScale, Mode=TwoWay}"
+                                            VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding SubtitleScaleText}"
+                                               FontFeatures="tnum"
+                                               FontSize="12"
+                                               MinWidth="40"
+                                               TextAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                    <Button Grid.Column="2"
+                                            Content="Reset"
+                                            Command="{Binding ResetSubtitleScaleCommand}"
+                                            IsVisible="{Binding CanResetSubtitleScale}"
+                                            Padding="8 3"
+                                            MinHeight="0"
+                                            FontSize="11"
+                                            VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock Text="Scales text captions (SRT, WebVTT) from the next video start. Styled ASS tracks keep their own size."
+                                           Classes="muted"
+                                           FontSize="12"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
                         <!-- general -> username (hidden in local mode) -->
                         <Grid ColumnDefinitions="100,Auto"
                               ColumnSpacing="16"

@@ -589,6 +589,9 @@ internal static class JellyfinChecks
                     ActiveSubtitleTrackId: 3));
                 await Task.Delay(50);
 
+                uiVm.SubtitleScale = 140;
+                Check(uiFake.LastSubtitleScale == 140, "changing SubtitleScale forwards to IMediaPlayer");
+
                 var audioBtn = uiWindow.GetVisualDescendants().OfType<Button>()
                     .First(b => b.Name == "InlineAudioTrackButton");
                 var audioFlyout = (Flyout)audioBtn.Flyout!;
@@ -720,6 +723,7 @@ internal static class JellyfinChecks
         public MediaTracksSnapshot Tracks => _tracks;
         public int LastAudioTrackId { get; private set; } = -1;
         public int LastSubtitleTrackId { get; private set; } = -1;
+        public int LastSubtitleScale { get; private set; } = AppSettings.DefaultSubtitleScale;
 
         public event Action<TimeSpan>? PositionChanged { add { } remove { } }
         public event Action<TimeSpan>? DurationChanged { add { } remove { } }
@@ -760,6 +764,11 @@ internal static class JellyfinChecks
         {
             LastSubtitleTrackId = trackId;
             return true;
+        }
+
+        public void SetSubtitleScale(int scalePercent)
+        {
+            LastSubtitleScale = scalePercent;
         }
 
         public void EmitTracks(MediaTracksSnapshot snapshot)

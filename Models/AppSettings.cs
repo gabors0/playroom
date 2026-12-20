@@ -23,9 +23,13 @@ public sealed record AppSettings(
     BackgroundSource Background = BackgroundSource.None,
     int AppearanceVersion = 0,
     JellyfinServerProfile[]? JellyfinServers = null,
-    string JellyfinDeviceId = "")
+    string JellyfinDeviceId = "",
+    int SubtitleScale = AppSettings.DefaultSubtitleScale)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
+    public const int DefaultSubtitleScale = 100;
+    public const int MinSubtitleScale = 50;
+    public const int MaxSubtitleScale = 200;
 }
 
 /// <summary>

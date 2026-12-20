@@ -67,4 +67,8 @@ public interface IMediaPlayer : IDisposable
     bool SetAudioTrack(int trackId) => false;
 
     bool SetSubtitleTrack(int trackId) => false;
+
+    void SetSubtitleScale(int scalePercent)
+    {
+    }
 }

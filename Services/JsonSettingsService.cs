@@ -101,7 +101,10 @@ public sealed class JsonSettingsService
                     : 0.30,
                 JellyfinServers = NormalizeJellyfinServers(stored.JellyfinServers),
                 JellyfinDeviceId = AudioMetadataReader.IsValidJellyfinId(stored.JellyfinDeviceId?.Trim(), 64)
-                    ? stored.JellyfinDeviceId!.Trim() : ""
+                    ? stored.JellyfinDeviceId!.Trim() : "",
+                SubtitleScale = stored.SubtitleScale <= 0
+                    ? AppSettings.DefaultSubtitleScale
+                    : Math.Clamp(stored.SubtitleScale, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale),
             };
         }
         catch (IOException)

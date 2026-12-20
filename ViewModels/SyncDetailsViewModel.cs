@@ -444,7 +444,7 @@ public sealed class SyncDetailsViewModel : ViewModelBase, IDisposable
         Refresh();
         return _lastSnapshot is { } snapshot
             ? SyncDiagnostics.FormatReport(snapshot)
-            : "Playroom Sync Details\nConnection: Disconnected";
+            : "playroom Sync Details\nConnection: Disconnected";
     }
 
     public void NotifyCopied()

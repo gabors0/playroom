@@ -587,7 +587,7 @@ internal sealed class LinuxMprisBackend : IOsMediaBackend, IPathMethodHandler
                 case "CanSetFullscreen": value = false; return true;
                 case "Fullscreen": value = false; return true;
                 case "HasTrackList": value = false; return true;
-                case "Identity": value = "Playroom"; return true;
+                case "Identity": value = "playroom"; return true;
                 case "DesktopEntry": value = "playroom"; return true;
                 case "SupportedUriSchemes": value = new Array<string>().AsVariantValue(); return true;
                 case "SupportedMimeTypes": value = new Array<string>().AsVariantValue(); return true;
@@ -639,7 +639,7 @@ internal sealed class LinuxMprisBackend : IOsMediaBackend, IPathMethodHandler
                 ["CanSetFullscreen"] = false,
                 ["Fullscreen"] = false,
                 ["HasTrackList"] = false,
-                ["Identity"] = "Playroom",
+                ["Identity"] = "playroom",
                 ["DesktopEntry"] = "playroom",
                 ["SupportedUriSchemes"] = new Array<string>().AsVariantValue(),
                 ["SupportedMimeTypes"] = new Array<string>().AsVariantValue(),

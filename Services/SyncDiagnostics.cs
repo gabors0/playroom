@@ -880,7 +880,7 @@ internal static class SyncDiagnostics
     public static string FormatReport(SyncDetailsSnapshot snapshot)
     {
         var sb = new StringBuilder(640);
-        sb.AppendLine("Playroom Sync Details");
+        sb.AppendLine("playroom Sync Details");
         sb.AppendLine($"Connection: {FormatConnectionKind(snapshot.ConnectionKind)}");
         sb.AppendLine($"Role: {snapshot.Role}");
         var hint = EvaluateHint(snapshot);

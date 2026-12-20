@@ -16,7 +16,7 @@
 - MVVM: hand-written `SetProperty` properties, `RelayCommand`, compiled bindings with `x:DataType`.
 - Semi tokens only (`{DynamicResource SemiColor...}` / existing `Playroom*` resources), no hard-coded colors.
 - Appearance preferences stay local. Conventional Commits with a body.
-- Tests: `dotnet run --project Tests/Playroom.Integration.csproj` (needs port 48392 free); `Check(cond, label)` from `Tests/Program.cs`.
+- Tests: `dotnet run --project Tests/playroom.Integration.csproj` (needs port 48392 free); `Check(cond, label)` from `Tests/Program.cs`.
 
 ## Review Focus
 

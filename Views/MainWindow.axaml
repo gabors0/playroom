@@ -234,7 +234,7 @@
                                         Padding="6 3"
                                         MinHeight="0"
                                         MinWidth="0"
-                                        ToolTip.Tip="Add music or video (Ctrl+O)">
+                                        ToolTip.Tip="Add media (Ctrl+O)">
                                     <StackPanel Orientation="Horizontal"
                                                 Spacing="5"
                                                 VerticalAlignment="Center">
@@ -338,7 +338,7 @@
                                         HorizontalAlignment="Center"
                                         VerticalAlignment="Center"
                                         Margin="20">
-                                <TextBlock Text="No tracks in the queue yet. Drop music or video files here."
+                                <TextBlock Text="No tracks in the queue yet. Drop media files here."
                                            Classes="muted"
                                            TextWrapping="Wrap"
                                            TextAlignment="Center"
@@ -1473,7 +1473,7 @@
                         <Border Grid.Row="7" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Ctrl+O" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Add music or video files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Add media files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="8" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Delete" Classes="kbd" />
@@ -2720,7 +2720,7 @@
                 </Grid>
             </Border>
 
-            <!-- find music modal -->
+            <!-- find media modal -->
             <Panel Grid.RowSpan="3"
                    IsVisible="{Binding DiscoverOpen}">
                 <Border Background="#70000000"

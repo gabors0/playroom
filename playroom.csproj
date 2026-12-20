@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <Compile Remove="Tests/**/*.cs" />
-    <InternalsVisibleTo Include="Playroom.Integration" />
+    <InternalsVisibleTo Include="playroom.Integration" />
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets/playroom.ico" />
     <AvaloniaResource Include="Assets/playroom.png" />

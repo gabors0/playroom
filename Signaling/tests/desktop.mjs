@@ -8,7 +8,7 @@ try {
     const args = process.argv[2]
         ? ["--links", process.argv[2], "--webrtc", url.origin]
         : ["--signaling", url.origin];
-    const child = spawn("dotnet", ["run", "--project", "../Tests/Playroom.Integration.csproj",
+    const child = spawn("dotnet", ["run", "--project", "../Tests/playroom.Integration.csproj",
         "-c", "Release", "--", ...args], { stdio: "inherit", windowsHide: true });
     const [exit] = await once(child, "exit");
     process.exitCode = exit ?? 1;

@@ -86,7 +86,7 @@
             <Setter Property="MaxWidth" Value="155" />
         </Style>
         <Style Selector="Border.activityPill.overVideo">
-            <Setter Property="Background" Value="#CC0D1020" />
+            <Setter Property="Background" Value="#CC121212" />
             <Setter Property="TextElement.Foreground" Value="White" />
         </Style>
         <Style Selector="Border.activityPill.overVideo PathIcon">
@@ -218,7 +218,7 @@
                             <Border x:Name="InlineBufferingOverlay"
                                     IsVisible="{Binding ShowVideoBufferingOverlay}"
                                     IsHitTestVisible="False"
-                                    Background="#CC0D1020"
+                                    Background="#CC121212"
                                     CornerRadius="8"
                                     Padding="12 7"
                                     HorizontalAlignment="Center"
@@ -253,7 +253,7 @@
                                     Classes="videoControls"
                                     Classes.paused="{Binding !Player.IsPlaying}"
                                     Classes.activity="{Binding HasPlaybackActivity}"
-                                    Background="#B9101020"
+                                    Background="#B9121212"
                                     CornerRadius="6"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Top"
@@ -285,7 +285,7 @@
                                         MinWidth="0"
                                         Command="{Binding MaximizeVideoCommand}"
                                         ToolTip.Tip="Maximize in window (T)"
-                                        Background="#990D1020"
+                                        Background="#99121212"
                                         Foreground="White">
                                     <PathIcon Data="{StaticResource WindowMaximizeVideo}" Width="14" Height="14" />
                                 </Button>
@@ -294,7 +294,7 @@
                                         MinWidth="0"
                                         Command="{Binding TheaterCommand}"
                                         ToolTip.Tip="Enter fullscreen (F)"
-                                        Background="#990D1020"
+                                        Background="#99121212"
                                         Foreground="White">
                                     <PathIcon Data="{StaticResource Expand}" Width="14" Height="14" />
                                 </Button>
@@ -1825,7 +1825,7 @@
         </Panel>
         <!-- main grid: content, playback controls, status bar -->
         <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !HasPendingConfirmation}">
-            <!-- activity label for audio tracks, just above the playback bar -->
+            <!-- activity label for audio tracks, centred just above the playback bar -->
             <views:ActivityLane Grid.Row="0"
                                 ZIndex="5"
                                 Height="44"
@@ -1833,7 +1833,7 @@
                                 VerticalAlignment="Bottom"
                                 IsVisible="{Binding ShowBarActivity}"
                                 IsHitTestVisible="False"
-                                Anchor="{Binding PlaybackActivity.Anchor}">
+                                Anchor="0.5">
                 <Border Classes="activityPill onBar"
                         Classes.shown="{Binding HasPlaybackActivity}">
                     <ContentControl Content="{Binding PlaybackActivity}"
@@ -2273,7 +2273,7 @@
                 <Border x:Name="FullscreenBufferingOverlay"
                         IsVisible="{Binding ShowVideoBufferingOverlay}"
                         IsHitTestVisible="False"
-                        Background="#CC0D1020"
+                        Background="#CC121212"
                         CornerRadius="10"
                         Padding="16 10"
                         HorizontalAlignment="Center"
@@ -2320,7 +2320,7 @@
 
                         <!-- top overlay bar -->
                         <Border VerticalAlignment="Top"
-                                Background="#CC0D1020"
+                                Background="#CC121212"
                                 Margin="12"
                                 CornerRadius="8"
                                 Padding="10 6">
@@ -2407,7 +2407,7 @@
 
                         <!-- bottom overlay playback bar -->
                         <Border VerticalAlignment="Bottom"
-                                Background="#CC0D1020"
+                                Background="#CC121212"
                                 Margin="16 0 16 14"
                                 CornerRadius="8"
                                 Padding="8 6">

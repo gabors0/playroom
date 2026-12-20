@@ -80,7 +80,7 @@ internal static class ActivityLabelChecks
 
         vm.ApplyPlaybackActivity(Update(PlaybackActivityKind.SeekForward, true, 83_000));
         Check(vm.PlaybackActivity is { Name: "Alice", IsSeekForward: true, Anchor: > 0.5 } &&
-              vm.PlaybackActivity.Detail.Contains("1:23"), "seek label names the member, time and right side");
+              vm.PlaybackActivity.Detail.Contains("1:23"), "seek label names the member, time and right side of the video");
         Check(vm.ShowBarActivity && !vm.ShowVideoActivity, "audio tracks show the label above the playback bar");
         await Until(() => vm.PlaybackActivity is null, "seek label fades after a moment");
 

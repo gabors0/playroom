@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -49,14 +51,35 @@ internal sealed record MediaLink(string Provider, string Url)
             return new("SoundCloud", $"https://soundcloud.com{path}");
         if (host == "dailymotion.com" && Regex.IsMatch(path, @"^/video/[\w-]+$"))
             return new("Dailymotion", $"https://www.dailymotion.com{path}");
-        throw new InvalidDataException("Paste one YouTube, TikTok, Vimeo, Dailymotion, SoundCloud or Spotify song link.");
+        if (KnownHost(host))
+            throw new InvalidDataException("Paste one YouTube, TikTok, Vimeo, Dailymotion, SoundCloud or Spotify song link.");
+
+        // other pages go to yt-dlp's generic extractor, which finds <video>, og:video and stream manifests
+        if (uri.HostNameType != UriHostNameType.Dns || !host.Contains('.'))
+            throw new InvalidDataException("Use a public web page or media file link.");
+        return new(WebProvider, uri.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped));
     }
+
+    // label for links resolved by the generic extractor
+    public const string WebProvider = "Web page";
+
+    public bool IsWebPage => Provider == WebProvider;
+
+    // hosts with a dedicated parser, whose other paths (playlists, profiles) stay rejected
+    private static bool KnownHost(string host) =>
+        host is "youtu.be" or "youtube.com" or "music.youtube.com" or "m.youtube.com" or
+            "tiktok.com" or "m.tiktok.com" or "vm.tiktok.com" or "vt.tiktok.com" or
+            "vimeo.com" or "soundcloud.com" or "dailymotion.com" or "open.spotify.com" or "spotify.link" ||
+        host.EndsWith(".youtube.com", StringComparison.Ordinal) ||
+        host.EndsWith(".tiktok.com", StringComparison.Ordinal) ||
+        host.EndsWith(".vimeo.com", StringComparison.Ordinal) ||
+        host.EndsWith(".soundcloud.com", StringComparison.Ordinal) ||
+        host.EndsWith(".spotify.com", StringComparison.Ordinal);
 }
 
 /// <summary>Prepares one temporary original for the existing uploader and room cache.</summary>
 internal static partial class LinkImport
 {
-    private const long Limit = 1024L * 1024 * 1024;
     internal static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160];
     private static readonly string? Tools = AppPaths.Data is { } folder ? Path.Combine(folder, "tools") : null;
     private static string ProgramName(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
@@ -176,7 +199,7 @@ internal static partial class LinkImport
             "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-playlist",
             "--no-cache-dir", "--js-runtimes", runtime, "--encoding", "utf-8",
             "--socket-timeout", "15", "--retries", "2", "--extractor-retries", "1",
-            "--max-filesize", "1G", "--match-filters", "!is_live", "--no-progress",
+            "--match-filters", "!is_live", "--no-progress",
             "--playlist-end", "1", "--no-overwrites",
             "--ffmpeg-location", ffmpeg
         };
@@ -184,7 +207,7 @@ internal static partial class LinkImport
         if (isAudioOnly)
         {
             args.Add("-f");
-            args.Add(link.Provider == "SoundCloud" ? "ba[filesize<?1G]/b[filesize<?1G]" : "ba[filesize<?1G]/ba");
+            args.Add(link.Provider == "SoundCloud" ? "ba/b" : "ba");
             args.Add("--format-sort-force");
             args.Add("-S");
             args.Add("proto:https,acodec:aac,ext:m4a:opus:webm,abr");
@@ -193,9 +216,8 @@ internal static partial class LinkImport
         {
             args.Add("--merge-output-format");
             args.Add("mp4/mkv");
-            // allow room for the audio stream when choosing among known-size video variants
             args.Add("-f");
-            args.Add("bv*[filesize<?950M]+ba/b[filesize<?1G]");
+            args.Add("bv*+ba/b");
             args.Add("--format-sort-force");
             args.Add("-S");
             args.Add($"res:{quality},proto:https,vcodec:h264,acodec:aac,fps");
@@ -210,6 +232,43 @@ internal static partial class LinkImport
         return args.ToArray();
     }
 
+    // turns a yt-dlp error log into a message for the uploader
+    internal static string FailureMessage(MediaLink link, string diagnostic)
+    {
+        if (diagnostic.Contains("sign in", StringComparison.OrdinalIgnoreCase) ||
+            diagnostic.Contains("logged-in", StringComparison.OrdinalIgnoreCase) ||
+            diagnostic.Contains("login", StringComparison.OrdinalIgnoreCase))
+            return $"{link.Provider} requires sign-in. Choose a public clip.";
+        if (link.IsWebPage && diagnostic.Contains("Unsupported URL", StringComparison.OrdinalIgnoreCase))
+            return "No video found on this page. Players loaded by scripts and DRM aren't supported.";
+        return $"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip.";
+    }
+
+    // only public internet addresses, so a pasted page cannot reach this machine or the local network
+    internal static bool IsPublicAddress(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return false;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+            return !RoomAddress.IsLan(ip) && ip.GetAddressBytes() is not ([0, ..] or [100, >= 64 and <= 127, ..] or [>= 224, ..]);
+        return !ip.IsIPv6LinkLocal && !ip.IsIPv6SiteLocal && !ip.IsIPv6UniqueLocal && !ip.IsIPv6Multicast;
+    }
+
+    private static async Task EnsurePublicHostAsync(MediaLink link, CancellationToken cancellation)
+    {
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(new Uri(link.Url).IdnHost, cancellation);
+        }
+        catch (SocketException)
+        {
+            throw new InvalidDataException("This web address could not be found.");
+        }
+        if (addresses.Length == 0 || !addresses.All(IsPublicAddress))
+            throw new InvalidDataException("Links to this machine or the local network are not supported.");
+    }
+
     public static async Task<LocalTrack> PrepareAsync(MediaLink link, int quality, IProgress<string> progress,
         CancellationToken cancellation, bool audioOnly = false)
     {
@@ -219,6 +278,7 @@ internal static partial class LinkImport
         var ffmpeg = Find("ffmpeg") ?? throw new InvalidDataException("Set up FFmpeg to add HD video.");
         var runtime = Runtime ?? throw new InvalidDataException("Set up Deno to add links.");
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
+        if (link.IsWebPage) await EnsurePublicHostAsync(link, cancellation);
         Directory.CreateDirectory(AppPaths.Downloads);
         var temp = Directory.CreateDirectory(Path.Combine(AppPaths.Downloads, $"playroom-link-{Guid.NewGuid():N}"));
         try
@@ -258,7 +318,6 @@ internal static partial class LinkImport
                     var parts = temp.EnumerateFiles().ToArray();
                     var merging = parts.Any(f => f.Name.Contains(".temp.", StringComparison.Ordinal));
                     var size = parts.Where(f => !f.Name.Contains(".temp.", StringComparison.Ordinal)).Sum(f => f.Length);
-                    if (size > Limit) throw new InvalidDataException("Choose a lower resolution or a clip under 1 GiB.");
                     if (size > 0) progress.Report(merging ? "Combining video and audio…" :
                         isAudioOnly ? $"{link.Provider} audio  ·  {size / 1048576d:0.0} MiB downloaded" :
                         $"{link.Provider}  ·  {size / 1048576d:0.0} MiB downloaded");
@@ -279,18 +338,12 @@ internal static partial class LinkImport
             var text = (await output).Trim();
             var diagnostic = await errors;
             if (process.ExitCode != 0 || text.Length == 0)
-            {
-                if (diagnostic.Contains("sign in", StringComparison.OrdinalIgnoreCase) ||
-                    diagnostic.Contains("logged-in", StringComparison.OrdinalIgnoreCase) ||
-                    diagnostic.Contains("login", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"{link.Provider} requires sign-in. Choose a public clip.");
-                throw new InvalidDataException($"{link.Provider} could not provide this item. Try a lower resolution or a public, non-live clip under 1 GiB.");
-            }
+                throw new InvalidDataException(FailureMessage(link, diagnostic));
 
             using var metadata = JsonDocument.Parse(text);
             var file = temp.EnumerateFiles("media.*").FirstOrDefault(f =>
-                f.Name == "media" + f.Extension && AudioMetadataReader.IsSupportedAudioFile(f.Name) && f.Length is > 0 and <= Limit)
-                ?? throw new InvalidDataException("No playable file was available under 1 GiB. Try a lower resolution.");
+                f.Name == "media" + f.Extension && AudioMetadataReader.IsSupportedAudioFile(f.Name) && f.Length > 0)
+                ?? throw new InvalidDataException("No playable file was available. Try a lower resolution.");
             string? Field(string key)
             {
                 if (!metadata.RootElement.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String)
@@ -306,6 +359,10 @@ internal static partial class LinkImport
                 else if (file.Extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
                     file.MoveTo(Path.ChangeExtension(file.FullName, ".m4a"));
             }
+            // a web page or file link may only hold audio, which plays as a song
+            if (!isAudioOnly && link.IsWebPage && Field("vcodec") == "none" && Field("acodec") != "none" &&
+                !MediaSource.VideoExtension(file.Extension))
+                isAudioOnly = true;
             if (isAudioOnly)
             {
                 if (Field("acodec") == "none" || MediaSource.VideoExtension(file.Extension))

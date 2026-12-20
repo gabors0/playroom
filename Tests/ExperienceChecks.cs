@@ -140,16 +140,22 @@ internal static class ExperienceChecks
         const string sampleReleases = """
             [
               { "tag_name": "v0.9", "draft": true, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.9" },
+              { "tag_name": "v0.5-jellyfin.2", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.5-jellyfin.2" },
+              { "tag_name": "v0.5-other.1", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.5-other.1" },
+              { "tag_name": "v0.4.1", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4.1" },
               { "tag_name": "v0.4", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4" },
               { "tag_name": "v0.3", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.3" }
             ]
             """;
 
-        Check(UpdateChecker.FindNewerRelease(sampleReleases, "v0.4.0") is null,
-            "v0.4 matches v0.4.0 and ignores draft releases");
-        var found = UpdateChecker.FindNewerRelease(sampleReleases, "v0.3.0");
-        Check(found is { TagName: "v0.4", IsPrerelease: true, ReleaseUrl: "https://github.com/gabors0/playroom/releases/tag/v0.4" },
-            "finds newer prerelease tag v0.4 for v0.3.0");
+        Check(UpdateChecker.FindNewerRelease(sampleReleases, "v0.4.1") is null,
+            "v0.4.1 ignores draft releases and suffixed branch previews like v0.5-jellyfin.2");
+        var found = UpdateChecker.FindNewerRelease(sampleReleases, "v0.4.0");
+        Check(found is { TagName: "v0.4.1", IsPrerelease: true, ReleaseUrl: "https://github.com/gabors0/playroom/releases/tag/v0.4.1" },
+            "mainline v0.4.0 picks v0.4.1 and skips suffixed v0.5-jellyfin.2");
+        var jellyfinNext = UpdateChecker.FindNewerRelease(sampleReleases, "v0.5.0-jellyfin.1");
+        Check(jellyfinNext is { TagName: "v0.5-jellyfin.2", IsPrerelease: true },
+            "suffixed jellyfin build follows newer jellyfin previews and skips unrelated channels");
 
         const string stableVsPrerelease = """
             [
@@ -208,6 +214,38 @@ internal static class ExperienceChecks
             await vm.CheckForUpdatesAsync(userInitiated: true);
             Check(vm.UpdateCheckStatus == "Could not check for updates.",
                 "manual check reports network failure cleanly");
+
+            // filtering Doki themes must not trigger full-tree resource broadcasts, and theme switches batch into one
+            vm.ThemePreference = ThemePreference.Doki;
+            var firstDoki = vm.DokiThemes[0];
+            var sameVariantDoki = vm.DokiThemes.First(t => !ReferenceEquals(t, firstDoki) && t.Dark == firstDoki.Dark);
+            vm.SelectedDokiTheme = firstDoki;
+            window.UpdateLayout();
+
+            var resourceChanges = 0;
+            void CountResourcesChanged(object? s, ResourcesChangedEventArgs e) => resourceChanges++;
+            Application.Current!.ResourcesChanged += CountResourcesChanged;
+            try
+            {
+                foreach (var query in new[] { "a", "as", "z", "" })
+                {
+                    vm.DokiFilter = query;
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                }
+                Check(resourceChanges == 0 && vm.SelectedDokiTheme == firstDoki,
+                    $"filtering Doki themes emits zero ResourcesChanged broadcasts (got {resourceChanges})");
+
+                vm.SelectedDokiTheme = sameVariantDoki;
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Check(resourceChanges is >= 1 and <= 2,
+                    $"switching Doki themes applies resources in a single dictionary swap (got {resourceChanges})");
+            }
+            finally
+            {
+                Application.Current!.ResourcesChanged -= CountResourcesChanged;
+            }
 
             Console.WriteLine("PASS: GitHub prerelease update checker and UI notice");
         }
@@ -1102,6 +1140,15 @@ internal static class ExperienceChecks
         await CheckQualityPickersAsync(vm, window);
         vm.LinkDraft = "daft punk";
         await SaveAsync("draft");
+        if (!LinkImport.NeedsSetup)
+        {
+            // a long link error must fit the statusbar without trimming
+            vm.LinkDraft = "https://localtest.me/clip.mp4";
+            await ((IAsyncRelayCommand)vm.ImportCommand).ExecuteAsync(null);
+            Check(vm.HasStatusError, "local network link shows a statusbar error");
+            await SaveAsync("status-error");
+            vm.ClearStatusError();
+        }
         vm.LinkDraft = "";
         vm.ImportFormat = "Audio only";
         vm.DiscoverOpen = true;
@@ -1281,7 +1328,11 @@ internal static class ExperienceChecks
         }
         Check(host.Queue.Count == 1, $"provider returned playable media {host.StatusError}".Trim());
         await Until(() => remote.Queue.Count == 1, "link shared with listener");
-        var video = MediaLink.Parse(url).Provider != "SoundCloud";
+        // soundcloud and direct audio file links play as songs
+        var linkPath = new Uri(url).AbsolutePath;
+        var audioFile = AudioMetadataReader.IsSupportedAudioFile(linkPath) &&
+            !MediaSource.VideoExtension(Path.GetExtension(linkPath));
+        var video = MediaLink.Parse(url).Provider != "SoundCloud" && !audioFile;
         var path = host.Queue[0].Source.Location;
         Check(host.Queue[0].Title == remote.Queue[0].Title && remote.Queue[0].Source.IsVideo == video &&
             remote.Queue[0].IsRemote && new Uri(remote.Queue[0].Source.Location).IsLoopback,

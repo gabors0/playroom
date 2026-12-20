@@ -65,7 +65,56 @@ public static class AudioMetadataReader
         track.Size is > 0 and <= 1L << 40 && SupportedExtensionSet.Contains(track.Extension) &&
         track.Metadata.FileName.IndexOfAny(['/', '\\', '\0']) < 0 &&
         track.Metadata.Artist?.Length is not > 256 &&
-        track.Metadata.Album?.Length is not > 256 && track.Metadata.Duration >= TimeSpan.Zero;
+        track.Metadata.Album?.Length is not > 256 && track.Metadata.Duration >= TimeSpan.Zero &&
+        (track.Jellyfin is null || IsValidJellyfinRef(track.Jellyfin));
+
+    internal static bool IsValidJellyfinRef(JellyfinRef item) =>
+        IsValidJellyfinId(item.ServerId, 64) &&
+        IsValidJellyfinId(item.ItemId, 64) &&
+        (item.MediaSourceId is null || IsValidJellyfinId(item.MediaSourceId, 128)) &&
+        IsValidPackedTrackLabels(item.AudioTrackLabels) &&
+        IsValidPackedTrackLabels(item.SubtitleTrackLabels);
+
+    private static bool IsValidPackedTrackLabels(string? value)
+    {
+        if (value is null)
+        {
+            return true;
+        }
+
+        if (value.Length > 4096)
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch) && ch != '\n')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static bool IsValidJellyfinId(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > maxLength)
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     public static TrackMetadata Read(string filePath)
     {

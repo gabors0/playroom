@@ -57,6 +57,7 @@ internal static class Program
                     MediaImportChecks.Run();
                     ActivityChecks.Run();
                     await ActivityLabelChecks.RunAsync(directory);
+                    await JellyfinChecks.RunAsync(directory);
                     ThemeAccentChecks.Run();
                     SettingsChecks.Run(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);
@@ -82,6 +83,10 @@ internal static class Program
                 else if (args is ["--link-stream"])
                 {
                     await LinkStreamChecks.RunAsync(directory);
+                }
+                else if (args is ["--jellyfin"])
+                {
+                    await JellyfinChecks.RunAsync(directory);
                 }
                 else if (args is ["--buffering"])
                 {
@@ -411,7 +416,7 @@ internal static class Program
         Check(condition(), step);
     }
 
-    private static string CreateSilence(DirectoryInfo directory, string name = "Silent test.wav",
+    internal static string CreateSilence(DirectoryInfo directory, string name = "Silent test.wav",
         int seconds = 20, bool upload = false)
     {
         var path = Path.Combine(directory.FullName, name);

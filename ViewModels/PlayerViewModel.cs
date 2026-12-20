@@ -11,6 +11,32 @@ using playroom.Services;
 
 namespace playroom.ViewModels;
 
+/// <summary>One selectable audio or caption row shown in video track menus.</summary>
+public sealed class MediaTrackChoiceViewModel : ViewModelBase
+{
+    private bool _isSelected;
+
+    public MediaTrackChoiceViewModel(int id, string label, bool isSelected, bool isOff, ICommand selectCommand)
+    {
+        Id = id;
+        Label = label;
+        _isSelected = isSelected;
+        IsOff = isOff;
+        SelectCommand = selectCommand;
+    }
+
+    public int Id { get; }
+    public string Label { get; }
+    public bool IsOff { get; }
+    public ICommand SelectCommand { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        internal set => SetProperty(ref _isSelected, value);
+    }
+}
+
 /// <summary>
 /// Controls local audio playback over the room queue via IMediaPlayer (LibVLCSharp at runtime).
 /// </summary>
@@ -41,7 +67,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private long _nextCorrectionMs;
     private int _syncCorrectionCount;
     private SyncCorrectionInfo? _lastSyncCorrection;
+    private readonly long[] _recentAutoCorrectionTicks = new long[8];
+    private int _recentAutoCorrectionCursor;
+    private int _recentAutoCorrectionFilled;
     private int _consecutiveDriftCorrections;
+    private long _lastAutoCorrectionDriftMs;
+    private long _videoKeyframeDriftFloorMs;
 
     // debounce and watchdog timings for real stall detection (configurable in headless tests)
     internal int PreparingDebounceMs { get; set; } = 450;
@@ -60,6 +91,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private bool _engineBuffering;
     private long _engineBufferingSinceMs;
     private long _lastProgressTickMs;
+    private int _lastObservedVideoFrames;
+    private int _engineBufferingStartFrames;
     private TimeSpan _lastObservedEnginePosition;
     private bool _hasObservedEnginePosition;
     // longest gap between position reports that still counts as normal playback
@@ -74,6 +107,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private MediaQualityInfo? _engineQuality;
     private int _qualityVersion;
     private string _mediaQualityText = string.Empty;
+    private int _activeAudioTrackId = -1;
+    private int _activeSubtitleTrackId = -1;
+    private int _lastSelectedSubtitleTrackId = -1;
+    private bool _textSubtitlesUnavailable;
 
     // solo playback never reaches a room, so it reports the local member's own actions here
     internal event Action<PlaybackActivityKind, long>? SoloActivity;
@@ -90,7 +127,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _roomPlayback = null;
             _syncCorrectionCount = 0;
             _lastSyncCorrection = null;
+            ClearRecentAutoCorrections();
             _consecutiveDriftCorrections = 0;
+            _lastAutoCorrectionDriftMs = 0;
+            _videoKeyframeDriftFloorMs = 0;
             ResetBufferingState();
             ResetStallHistory();
             _session = value;
@@ -115,6 +155,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.PlaybackError += OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged += OnMediaExternalAudioChanged;
         _mediaPlayer.MediaQualityChanged += OnMediaQualityChanged;
+        _mediaPlayer.TracksChanged += OnMediaTracksChanged;
 
         _bufferingTimer.Tick += (_, _) => EvaluateBuffering();
 
@@ -125,6 +166,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         NextCommand = new RelayCommand(Next);
         PreviousCommand = new RelayCommand(Previous);
         ToggleMuteCommand = new RelayCommand(ToggleMute);
+        ToggleSubtitlesCommand = new RelayCommand(ToggleSubtitles);
     }
 
     public event Action<string>? ErrorOccurred;
@@ -139,6 +181,38 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     public ICommand PreviousCommand { get; }
 
     public ICommand ToggleMuteCommand { get; }
+
+    public ICommand ToggleSubtitlesCommand { get; }
+
+    public ObservableCollection<MediaTrackChoiceViewModel> AudioTracks { get; } = new();
+
+    public ObservableCollection<MediaTrackChoiceViewModel> SubtitleTracks { get; } = new();
+
+    public bool HasMultipleAudioTracks => AudioTracks.Count > 1;
+
+    public bool HasSubtitleTracks => SubtitleTracks.Count > 1;
+
+    public bool AreSubtitlesActive => _activeSubtitleTrackId >= 0;
+
+    public bool TextSubtitlesUnavailable => _textSubtitlesUnavailable;
+
+    public string AudioTrackTooltip
+    {
+        get
+        {
+            var active = AudioTracks.FirstOrDefault(t => t.IsSelected);
+            return active is not null ? $"Audio track · {active.Label}" : "Audio track";
+        }
+    }
+
+    public string SubtitleTrackTooltip
+    {
+        get
+        {
+            var active = SubtitleTracks.FirstOrDefault(t => t.IsSelected);
+            return active is not null ? $"Captions (C) · {active.Label}" : "Captions (C)";
+        }
+    }
 
     public bool IsEngineAvailable => _mediaPlayer.IsAvailable;
     public string EngineWarning => _mediaPlayer.UnavailableReason ?? "Media playback is unavailable.";
@@ -194,6 +268,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             ResetStallHistory();
             RefreshBufferedPosition(force: true);
             RefreshTrackQuality(value);
+            ClearTracks();
         }
     }
 
@@ -520,6 +595,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _isSeeking = false;
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
+        _lastAutoCorrectionDriftMs = 0;
+        _videoKeyframeDriftFloorMs = 0;
         var wasPaused = _roomPlayback is { Playing: false } previous && previous.TrackId == state.TrackId;
         var enginePositionMs = EstimateEnginePositionMs();
         var resume = wasPaused && _roomPlayback?.PositionMs == state.PositionMs;
@@ -551,10 +628,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (_hasLoadedCurrentTrack && (pausedSeek || PlaybackSync.NeedsCorrection(drift, true)))
             {
                 SeekEngine(Position);
-                // the seek also covers an outdated report, which is not a correction worth counting
-                if (!pausedSeek && PlaybackSync.NeedsCorrection(enginePositionMs - state.PositionMs, true))
+                // a small pause-time alignment (e.g. ~250 ms between VLC position ticks) is normal, not a drift fault
+                if (!pausedSeek && PlaybackSync.NeedsCorrection(enginePositionMs - state.PositionMs, onCommand: false))
                 {
-                    RecordSyncCorrection(enginePositionMs - state.PositionMs, manual: false);
+                    RecordSyncCorrection(enginePositionMs - state.PositionMs, manual: false, countAsAutoDrift: false);
                 }
             }
             else if (!_hasLoadedCurrentTrack)
@@ -614,9 +691,9 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (!resume || PlaybackSync.NeedsCorrection(drift, onCommand: true))
             {
                 SeekEngine(target / 1000d);
-                if (resume)
+                if (resume && PlaybackSync.NeedsCorrection(drift, onCommand: false))
                 {
-                    RecordSyncCorrection(drift, manual: false);
+                    RecordSyncCorrection(drift, manual: false, countAsAutoDrift: false);
                 }
             }
 
@@ -688,6 +765,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, CurrentTrack.Duration);
         var targetSeconds = expectedMs / 1000d;
         _consecutiveDriftCorrections = 0;
+        _lastAutoCorrectionDriftMs = 0;
+        _videoKeyframeDriftFloorMs = 0;
         var currentLocalMs = _hasLoadedCurrentTrack
             ? (state.Playing ? EstimateEnginePositionMs() : (long)_mediaPlayer.Position.TotalMilliseconds)
             : (long)Math.Round(Position * 1000);
@@ -757,7 +836,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 DriftMs: null,
                 CorrectionCount: _syncCorrectionCount,
                 LastCorrection: _lastSyncCorrection,
-                Stalls: stalls);
+                Stalls: stalls,
+                RecentAutoCorrectionCount: CountRecentAutoCorrections(Environment.TickCount64));
         }
 
         var expectedMs = PlaybackSync.Position(state, session.Sync.NowMs, track.Duration);
@@ -776,13 +856,46 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             DriftMs: driftMs,
             CorrectionCount: _syncCorrectionCount,
             LastCorrection: _lastSyncCorrection,
-            Stalls: stalls);
+            Stalls: stalls,
+            RecentAutoCorrectionCount: CountRecentAutoCorrections(Environment.TickCount64));
     }
 
-    private void RecordSyncCorrection(long driftMs, bool manual)
+    private void RecordSyncCorrection(long driftMs, bool manual, bool countAsAutoDrift = true)
     {
+        var now = Environment.TickCount64;
         _syncCorrectionCount++;
-        _lastSyncCorrection = new SyncCorrectionInfo(driftMs, Environment.TickCount64, manual);
+        _lastSyncCorrection = new SyncCorrectionInfo(driftMs, now, manual);
+        if (!manual && countAsAutoDrift)
+        {
+            _recentAutoCorrectionTicks[_recentAutoCorrectionCursor] = now;
+            _recentAutoCorrectionCursor = (_recentAutoCorrectionCursor + 1) % _recentAutoCorrectionTicks.Length;
+            if (_recentAutoCorrectionFilled < _recentAutoCorrectionTicks.Length)
+            {
+                _recentAutoCorrectionFilled++;
+            }
+        }
+    }
+
+    private int CountRecentAutoCorrections(long nowMs)
+    {
+        var count = 0;
+        for (var i = 0; i < _recentAutoCorrectionFilled; i++)
+        {
+            var tick = _recentAutoCorrectionTicks[i];
+            if (tick > 0 && nowMs >= tick && nowMs - tick <= 60_000)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private void ClearRecentAutoCorrections()
+    {
+        Array.Clear(_recentAutoCorrectionTicks);
+        _recentAutoCorrectionCursor = 0;
+        _recentAutoCorrectionFilled = 0;
     }
 
     // records real playback stalls even while Sync details is closed, excluding start prep, manual seeks and pauses
@@ -879,17 +992,102 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _roomPlayback = null;
         _syncCorrectionCount = 0;
         _lastSyncCorrection = null;
+        ClearRecentAutoCorrections();
         _loadVersion++;
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
         _positionReport = null;
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
+        _lastAutoCorrectionDriftMs = 0;
+        _videoKeyframeDriftFloorMs = 0;
         ResetBufferingState();
         ResetStallHistory();
         _mediaPlayer.Stop();
         IsPlaying = false;
         CurrentTrack = null;
+        ClearTracks();
+    }
+
+    public bool SelectAudioTrack(int trackId)
+    {
+        if (_disposed || CurrentTrack is null || trackId < 0)
+        {
+            return false;
+        }
+
+        if (!_mediaPlayer.SetAudioTrack(trackId))
+        {
+            return false;
+        }
+
+        // give the decoder a brief settle window so switching audio tracks does not trigger a drift seek
+        _nextCorrectionMs = Math.Max(_nextCorrectionMs, Environment.TickCount64 + 1500);
+        _activeAudioTrackId = trackId;
+        foreach (var item in AudioTracks)
+        {
+            item.IsSelected = item.Id == trackId;
+        }
+
+        OnPropertyChanged(nameof(AudioTrackTooltip));
+        return true;
+    }
+
+    public bool SelectSubtitleTrack(int trackId)
+    {
+        if (_disposed || CurrentTrack is null || trackId < -1)
+        {
+            return false;
+        }
+
+        if (!_mediaPlayer.SetSubtitleTrack(trackId))
+        {
+            return false;
+        }
+
+        _activeSubtitleTrackId = trackId;
+        if (trackId >= 0)
+        {
+            _lastSelectedSubtitleTrackId = trackId;
+        }
+
+        foreach (var item in SubtitleTracks)
+        {
+            item.IsSelected = item.Id == trackId;
+        }
+
+        OnPropertyChanged(nameof(AreSubtitlesActive));
+        OnPropertyChanged(nameof(SubtitleTrackTooltip));
+        return true;
+    }
+
+    public void SetSubtitleScale(int scalePercent)
+    {
+        var clamped = Math.Clamp(scalePercent, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale);
+        _mediaPlayer.SetSubtitleScale(clamped);
+    }
+
+    public void ToggleSubtitles()
+    {
+        if (!HasSubtitleTracks)
+        {
+            return;
+        }
+
+        if (AreSubtitlesActive)
+        {
+            SelectSubtitleTrack(-1);
+            return;
+        }
+
+        var preferred = _lastSelectedSubtitleTrackId >= 0
+            ? SubtitleTracks.FirstOrDefault(t => !t.IsOff && t.Id == _lastSelectedSubtitleTrackId)
+            : null;
+        var next = preferred ?? SubtitleTracks.FirstOrDefault(t => !t.IsOff);
+        if (next is not null)
+        {
+            SelectSubtitleTrack(next.Id);
+        }
     }
 
     public void Dispose()
@@ -911,6 +1109,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.PlaybackError -= OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged -= OnMediaExternalAudioChanged;
         _mediaPlayer.MediaQualityChanged -= OnMediaQualityChanged;
+        _mediaPlayer.TracksChanged -= OnMediaTracksChanged;
 
         _mediaPlayer.Dispose();
     }
@@ -1211,6 +1410,18 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             {
                 _lastObservedEnginePosition = position;
                 _hasObservedEnginePosition = true;
+                // receiving the first post-seek/start timestamp means the engine is alive; clear stale buffering flags
+                _lastProgressTickMs = measured;
+                if (_engineBuffering)
+                {
+                    _engineBuffering = false;
+                    _engineBufferingSinceMs = 0;
+                }
+
+                if (IsBuffering)
+                {
+                    IsBuffering = false;
+                }
             }
             else if (Math.Abs((position - _lastObservedEnginePosition).TotalMilliseconds) >= 25)
             {
@@ -1233,12 +1444,39 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             {
                 var expected = PlaybackSync.Position(state, measured + session.Clock.OffsetMs, CurrentTrack.Duration);
                 var drift = (long)position.TotalMilliseconds - expected;
-                if (Math.Abs(drift) < 250)
+                var absDrift = Math.Abs(drift);
+                if (absDrift < 250)
                 {
                     _consecutiveDriftCorrections = 0;
+                    _lastAutoCorrectionDriftMs = 0;
+                    _videoKeyframeDriftFloorMs = 0;
                 }
                 else if (PlaybackSync.NeedsCorrection(drift, onCommand: false))
                 {
+                    // movies with multi-second keyframe intervals cannot seek within 750 ms; stop thrashing once keyframe granularity is hit
+                    if (CurrentTrack.Source.IsVideo)
+                    {
+                        if (_videoKeyframeDriftFloorMs > 0)
+                        {
+                            var retriggerMs = Math.Max(5000L, _videoKeyframeDriftFloorMs + 1500L);
+                            if (absDrift <= retriggerMs)
+                            {
+                                SetPositionFromPlayer(position.TotalSeconds);
+                                return;
+                            }
+
+                            _videoKeyframeDriftFloorMs = 0;
+                            _consecutiveDriftCorrections = 0;
+                        }
+                        else if (_consecutiveDriftCorrections > 0 && absDrift <= 10_500 &&
+                            (_consecutiveDriftCorrections >= 2 || absDrift >= _lastAutoCorrectionDriftMs / 2))
+                        {
+                            _videoKeyframeDriftFloorMs = absDrift;
+                            SetPositionFromPlayer(position.TotalSeconds);
+                            return;
+                        }
+                    }
+
                     // avoid flushing the decoder while buffering or right after a stall clears
                     if (IsBuffering || measured - _lastBufferingClearedMs < 2000)
                     {
@@ -1265,6 +1503,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                         _ => 15000L,
                     };
                     _consecutiveDriftCorrections++;
+                    _lastAutoCorrectionDriftMs = absDrift;
                     _nextCorrectionMs = Environment.TickCount64 + cooldownMs;
                     var target = targetMs / 1000d;
                     SeekEngine(target);
@@ -1341,6 +1580,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 {
                     _engineBuffering = true;
                     _engineBufferingSinceMs = Environment.TickCount64;
+                    _engineBufferingStartFrames = _mediaPlayer.VideoFrameCount;
                 }
 
                 UpdateBufferingTimer();
@@ -1371,6 +1611,22 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // if video frames are actively rendering, the decoder is playing smoothly even if LibVLC delays TimeChanged or Buffering(100%)
+        if (CurrentTrack.Source.IsVideo)
+        {
+            var frames = _mediaPlayer.VideoFrameCount;
+            if (frames > _lastObservedVideoFrames)
+            {
+                _lastObservedVideoFrames = frames;
+                _lastProgressTickMs = now;
+                if (_engineBuffering && frames - _engineBufferingStartFrames >= 2)
+                {
+                    _engineBuffering = false;
+                    _engineBufferingSinceMs = 0;
+                }
+            }
+        }
+
         var engineStalled = _engineBuffering && _engineBufferingSinceMs > 0 &&
             now - _engineBufferingSinceMs >= EngineBufferingDebounceMs;
         var positionStalled = _hasLoadedCurrentTrack && _lastProgressTickMs > 0 &&
@@ -1385,6 +1641,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _hasObservedEnginePosition = false;
         _lastObservedEnginePosition = TimeSpan.Zero;
         _lastProgressTickMs = Environment.TickCount64;
+        _lastObservedVideoFrames = _mediaPlayer.VideoFrameCount;
+        _engineBufferingStartFrames = _lastObservedVideoFrames;
         IsBuffering = false;
         UpdateBufferingTimer();
     }
@@ -1571,6 +1829,107 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _engineQuality = quality;
             UpdateMediaQualityText();
         });
+    }
+
+    private void OnMediaTracksChanged(MediaTracksSnapshot snapshot)
+    {
+        var version = _loadVersion;
+        _dispatchToUi(() =>
+        {
+            if (_disposed || version != _loadVersion || CurrentTrack is null)
+            {
+                return;
+            }
+
+            ApplyTracksSnapshot(snapshot);
+        });
+    }
+
+    private void ClearTracks()
+    {
+        var hadAudio = AudioTracks.Count > 0;
+        var hadSubtitles = SubtitleTracks.Count > 0;
+        var wasSubActive = _activeSubtitleTrackId >= 0;
+        var wasUnavailable = _textSubtitlesUnavailable;
+
+        AudioTracks.Clear();
+        SubtitleTracks.Clear();
+        _activeAudioTrackId = -1;
+        _activeSubtitleTrackId = -1;
+        _lastSelectedSubtitleTrackId = -1;
+        _textSubtitlesUnavailable = false;
+
+        if (hadAudio)
+        {
+            OnPropertyChanged(nameof(HasMultipleAudioTracks));
+            OnPropertyChanged(nameof(AudioTrackTooltip));
+        }
+
+        if (hadSubtitles || wasSubActive)
+        {
+            OnPropertyChanged(nameof(HasSubtitleTracks));
+            OnPropertyChanged(nameof(AreSubtitlesActive));
+            OnPropertyChanged(nameof(SubtitleTrackTooltip));
+        }
+
+        if (wasUnavailable)
+        {
+            OnPropertyChanged(nameof(TextSubtitlesUnavailable));
+        }
+    }
+
+    private void ApplyTracksSnapshot(MediaTracksSnapshot snapshot)
+    {
+        var audioHints = CurrentTrack?.AudioTrackHints;
+        var useAudioHints = audioHints is not null && audioHints.Count == snapshot.AudioTracks.Count;
+
+        AudioTracks.Clear();
+        for (var i = 0; i < snapshot.AudioTracks.Count; i++)
+        {
+            var option = snapshot.AudioTracks[i];
+            var label = useAudioHints ? audioHints![i] : option.Label;
+            var id = option.Id;
+            AudioTracks.Add(new MediaTrackChoiceViewModel(
+                id,
+                label,
+                isSelected: id == snapshot.ActiveAudioTrackId,
+                isOff: false,
+                selectCommand: new RelayCommand(() => SelectAudioTrack(id))));
+        }
+
+        var subtitleHints = CurrentTrack?.SubtitleTrackHints;
+        var realSubtitleCount = snapshot.SubtitleTracks.Count(t => !t.IsOff);
+        var useSubtitleHints = subtitleHints is not null && subtitleHints.Count == realSubtitleCount;
+
+        SubtitleTracks.Clear();
+        var realIndex = 0;
+        foreach (var option in snapshot.SubtitleTracks)
+        {
+            var label = !option.IsOff && useSubtitleHints ? subtitleHints![realIndex++] : option.Label;
+            var id = option.Id;
+            SubtitleTracks.Add(new MediaTrackChoiceViewModel(
+                id,
+                label,
+                isSelected: id == snapshot.ActiveSubtitleTrackId,
+                isOff: option.IsOff,
+                selectCommand: new RelayCommand(() => SelectSubtitleTrack(id))));
+        }
+
+        _activeAudioTrackId = snapshot.ActiveAudioTrackId;
+        _activeSubtitleTrackId = snapshot.ActiveSubtitleTrackId;
+        if (_activeSubtitleTrackId >= 0)
+        {
+            _lastSelectedSubtitleTrackId = _activeSubtitleTrackId;
+        }
+
+        _textSubtitlesUnavailable = snapshot.TextSubtitlesUnavailable;
+
+        OnPropertyChanged(nameof(HasMultipleAudioTracks));
+        OnPropertyChanged(nameof(HasSubtitleTracks));
+        OnPropertyChanged(nameof(AreSubtitlesActive));
+        OnPropertyChanged(nameof(TextSubtitlesUnavailable));
+        OnPropertyChanged(nameof(AudioTrackTooltip));
+        OnPropertyChanged(nameof(SubtitleTrackTooltip));
     }
 
     private void UpdateMediaQualityText()

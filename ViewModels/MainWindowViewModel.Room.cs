@@ -333,6 +333,7 @@ public partial class MainWindowViewModel
             ? $"You created {CurrentRoom.Name}."
             : $"You joined {CurrentRoom.Name}.");
         SyncDetails.StartHistory();
+        session.Media.ConfigureJellyfin(ResolveJellyfinServer, CurrentJellyfinDeviceId());
         session.Updated += ApplyUpdate;
         session.Disconnected += OnDisconnected;
         session.Media.Progress += OnCacheProgress;
@@ -419,7 +420,9 @@ public partial class MainWindowViewModel
                 if (existing is null)
                 {
                     Queue.Insert(index, new QueueTrackViewModel(_session!.Media.Source(track.File.FileId),
-                        track.File.Metadata, track.AddedBy, id: track.Id, fileId: track.File.FileId));
+                        track.File.Metadata, track.AddedBy, id: track.Id, fileId: track.File.FileId,
+                        audioTrackHints: JellyfinClient.SplitTrackLabels(track.File.Jellyfin?.AudioTrackLabels),
+                        subtitleTrackHints: JellyfinClient.SplitTrackLabels(track.File.Jellyfin?.SubtitleTrackLabels)));
                 }
                 else
                 {

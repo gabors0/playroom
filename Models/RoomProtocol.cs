@@ -18,9 +18,13 @@ internal sealed record RoomCommand(RoomAction Action, Guid Target = default, str
     long PositionMs = 0, RoomRole? Role = null, MediaOffer[]? Tracks = null, string? DisplayTitle = null,
     bool? Flag = null);
 
+/// <summary>Non-secret Jellyfin identity shared in a room so matching clients can stream directly.</summary>
+internal sealed record JellyfinRef(string ServerId, string ItemId, string? MediaSourceId = null,
+    string? AudioTrackLabels = null, string? SubtitleTrackLabels = null);
+
 /// <summary>A shared file descriptor. Only the uploader knows its filesystem path.</summary>
 internal sealed record MediaOffer(Guid FileId, long Size, string Extension, TrackMetadata Metadata,
-    int ChunkSize = MediaOffer.BlockSize)
+    int ChunkSize = MediaOffer.BlockSize, JellyfinRef? Jellyfin = null)
 {
     public const int BlockSize = 128 * 1024;
     public int ChunkCount => (int)((Size - 1) / ChunkSize + 1);

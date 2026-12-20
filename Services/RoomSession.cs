@@ -233,6 +233,12 @@ internal sealed class RoomSession : IDisposable
             replaceVideo, Tracks: tracks.Select(t => t.Offer).ToArray()));
     }
 
+    public void AddJellyfinTracks(IReadOnlyList<MediaOffer> offers)
+    {
+        Media.RegisterJellyfin(offers);
+        Request(new(RoomAction.Add, Tracks: offers.ToArray()));
+    }
+
     public void Request(RoomCommand command)
     {
         if (_disposed)

@@ -98,7 +98,13 @@ public sealed class JsonSettingsService
                     ? customBackgroundPath : "",
                 BackgroundOpacity = double.IsFinite(stored.BackgroundOpacity) && stored.BackgroundOpacity > 0
                     ? Math.Clamp(stored.BackgroundOpacity, 0.05, 1.0)
-                    : 0.30
+                    : 0.30,
+                JellyfinServers = NormalizeJellyfinServers(stored.JellyfinServers),
+                JellyfinDeviceId = AudioMetadataReader.IsValidJellyfinId(stored.JellyfinDeviceId?.Trim(), 64)
+                    ? stored.JellyfinDeviceId!.Trim() : "",
+                SubtitleScale = stored.SubtitleScale <= 0
+                    ? AppSettings.DefaultSubtitleScale
+                    : Math.Clamp(stored.SubtitleScale, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale),
             };
         }
         catch (IOException)
@@ -134,6 +140,11 @@ public sealed class JsonSettingsService
                 JsonSerializer.Serialize(file, settings, SerializerOptions);
                 file.Flush(flushToDisk: true);
             }
+            if (!OperatingSystem.IsWindows())
+            {
+                // settings may hold local Jellyfin access tokens; keep the file user-readable only
+                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
             WithProfileAccess(() =>
             {
                 File.Move(temporary, _settingsPath, overwrite: true);
@@ -144,6 +155,50 @@ public sealed class JsonSettingsService
         {
             File.Delete(temporary);
         }
+    }
+
+    private static JellyfinServerProfile[]? NormalizeJellyfinServers(JellyfinServerProfile[]? servers)
+    {
+        if (servers is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var byId = new System.Collections.Generic.Dictionary<string, JellyfinServerProfile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var server in servers)
+        {
+            if (server is null)
+            {
+                continue;
+            }
+
+            var serverId = server.ServerId?.Trim() ?? "";
+            var userId = server.UserId?.Trim() ?? "";
+            var token = server.AccessToken?.Trim() ?? "";
+            if (!AudioMetadataReader.IsValidJellyfinId(serverId, 64) ||
+                !AudioMetadataReader.IsValidJellyfinId(userId, 64) ||
+                token.Length is 0 or > 512 || token.Any(char.IsControl) ||
+                !JellyfinClient.TryNormalizeBaseUrl(server.BaseUrl, out var baseUrl))
+            {
+                continue;
+            }
+
+            var serverName = server.ServerName?.Trim() ?? "";
+            if (serverName.Length == 0 || serverName.Length > 80 || serverName.Any(char.IsControl))
+            {
+                serverName = new Uri(baseUrl).IdnHost;
+            }
+
+            var userName = server.UserName?.Trim() ?? "";
+            if (userName.Length == 0 || userName.Length > 80 || userName.Any(char.IsControl))
+            {
+                userName = "Jellyfin user";
+            }
+
+            byId[serverId] = new JellyfinServerProfile(serverId, serverName, baseUrl, userId, userName, token);
+        }
+
+        return byId.Count == 0 ? null : byId.Values.ToArray();
     }
 
     // On Windows a pending delete can block the next rename while another instance reads the file.

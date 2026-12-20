@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -27,6 +28,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private MediaSource? _currentSource;
     private MediaQualityInfo? _lastQuality;
     private long _lastQualityProbeTickMs;
+    private MediaTracksSnapshot _lastTracks = MediaTracksSnapshot.Empty;
+    private long _lastTracksProbeTickMs;
+    private int _textRendererProbed;
+    private volatile bool _textSubtitlesUnavailable;
     private long _playbackId;
     private volatile bool _suppressStopped;
     private bool _disposed;
@@ -38,6 +43,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private TimeSpan _duration;
     private int _volume = 50;
     private bool _isMuted;
+    private int _subtitleScale = AppSettings.DefaultSubtitleScale;
     private long? _pendingSeekMs;
     private long? _startupSeekTargetMs;
     private long _startupSeekGuardUntilMs;
@@ -46,6 +52,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private long _localAudioWriteUntilMs;
     private long _volumeEventSeq;
     private long _muteEventSeq;
+    private long _bufferingSeq;
+    private long _appliedBufferingSeq;
 
     public LibVlcMediaPlayer()
     {
@@ -53,6 +61,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             EnsureCoreInitialized();
             _libVlc = new LibVLC("--no-metadata-network-access", "--quiet");
+            if (OperatingSystem.IsLinux())
+            {
+                _libVlc.Log += OnLibVlcLog;
+            }
             var version = typeof(LibVlcMediaPlayer).Assembly.GetName().Version!.ToString(3);
             _libVlc.SetAppId("playroom", version, "playroom");
             _libVlc.SetUserAgent("playroom", $"playroom/{version}");
@@ -70,7 +82,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _mediaPlayer.VolumeChanged += OnVolumeChanged;
             _mediaPlayer.Muted += OnMuted;
             _mediaPlayer.Unmuted += OnUnmuted;
-            _mediaPlayer.ESAdded += OnElementaryStreamAdded;
+            _mediaPlayer.ESAdded += OnElementaryStreamChanged;
+            _mediaPlayer.ESDeleted += OnElementaryStreamChanged;
+            _mediaPlayer.ESSelected += OnElementaryStreamChanged;
 
             IsAvailable = true;
         }
@@ -97,6 +111,19 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     public string? UnavailableReason { get; }
 
     public bool IsPlaying => Volatile.Read(ref _isPlaying);
+
+    public int VideoFrameCount => Frames.Displayed;
+
+    public MediaTracksSnapshot Tracks
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _lastTracks;
+            }
+        }
+    }
 
     public TimeSpan Position
     {
@@ -136,6 +163,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
     public event Action<MediaQualityInfo?>? MediaQualityChanged;
 
+    public event Action<MediaTracksSnapshot>? TracksChanged;
+
     public bool Play(MediaSource source, TimeSpan? startPosition = null)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -165,6 +194,14 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 : new Media(_libVlc, source.Location, FromType.FromLocation);
 
             if (!source.IsVideo) newMedia.AddOption(":no-video");
+            else
+            {
+                var subtitleScale = Volatile.Read(ref _subtitleScale);
+                if (subtitleScale != AppSettings.DefaultSubtitleScale)
+                {
+                    newMedia.AddOption($":sub-text-scale={subtitleScale}");
+                }
+            }
             if (source.Kind == MediaSourceKind.Uri && new Uri(source.Location).IsLoopback)
             {
                 // video needs a deeper loopback demux buffer to absorb chunk transit jitter without stalling
@@ -180,6 +217,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         Media? previousMedia;
         long generation;
         bool started;
+        bool clearTracks;
 
         lock (_stateLock)
         {
@@ -191,6 +229,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
             generation = Interlocked.Increment(ref _playbackId);
             _wantPlaying = true;
+            _appliedBufferingSeq = Interlocked.Increment(ref _bufferingSeq);
             _isBuffering = false;
             Frames.Reset();
             previousMedia = _currentMedia;
@@ -198,6 +237,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _currentSource = source;
             _lastQuality = null;
             _lastQualityProbeTickMs = 0;
+            clearTracks = !_lastTracks.ContentEquals(MediaTracksSnapshot.Empty);
+            _lastTracks = MediaTracksSnapshot.Empty;
+            _lastTracksProbeTickMs = 0;
             _position = startPosition is { TotalMilliseconds: > 0 } start ? start : TimeSpan.Zero;
             _duration = TimeSpan.Zero;
             _pendingSeekMs = startPosition is { TotalMilliseconds: > 0 } s
@@ -220,6 +262,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         }
 
         previousMedia?.Dispose();
+        if (clearTracks)
+        {
+            DispatchTracks(MediaTracksSnapshot.Empty, generation);
+        }
 
         if (!started)
         {
@@ -295,11 +341,13 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         }
 
         Media? previousMedia;
+        bool clearTracks;
 
         lock (_stateLock)
         {
             Interlocked.Increment(ref _playbackId);
             _wantPlaying = false;
+            _appliedBufferingSeq = Interlocked.Increment(ref _bufferingSeq);
             _pendingSeekMs = null;
             _startupSeekTargetMs = null;
             _startupSeekGuardUntilMs = 0;
@@ -326,10 +374,17 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             _currentSource = null;
             _lastQuality = null;
             _lastQualityProbeTickMs = 0;
+            clearTracks = !_lastTracks.ContentEquals(MediaTracksSnapshot.Empty);
+            _lastTracks = MediaTracksSnapshot.Empty;
+            _lastTracksProbeTickMs = 0;
             Frames.Reset();
         }
 
         previousMedia?.Dispose();
+        if (clearTracks)
+        {
+            DispatchTracks(MediaTracksSnapshot.Empty);
+        }
     }
 
     public void Seek(TimeSpan position)
@@ -385,6 +440,95 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         }
     }
 
+    public void SetSubtitleScale(int scalePercent)
+    {
+        var clamped = Math.Clamp(scalePercent, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale);
+        Volatile.Write(ref _subtitleScale, clamped);
+    }
+
+    public bool SetAudioTrack(int trackId)
+    {
+        if (_disposed || _mediaPlayer is null || trackId < 0)
+        {
+            return false;
+        }
+
+        bool applied;
+        long gen;
+        MediaTracksSnapshot? tracksUpdate = null;
+        MediaQualityInfo? qualityUpdate = null;
+
+        lock (_stateLock)
+        {
+            if (_disposed || _currentMedia is null)
+            {
+                return false;
+            }
+
+            gen = Volatile.Read(ref _playbackId);
+            applied = _mediaPlayer.SetAudioTrack(trackId);
+            if (applied)
+            {
+                _lastQuality = null;
+                tracksUpdate = TryExtractTracksLocked(audioOverride: trackId);
+                qualityUpdate = TryExtractMediaQualityLocked(audioTrackIdOverride: trackId);
+            }
+        }
+
+        if (tracksUpdate is not null)
+        {
+            DispatchTracks(tracksUpdate, gen);
+        }
+
+        if (qualityUpdate is not null)
+        {
+            var quality = qualityUpdate;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                if (!_disposed && gen == Volatile.Read(ref _playbackId))
+                {
+                    MediaQualityChanged?.Invoke(quality);
+                }
+            });
+        }
+
+        return applied;
+    }
+
+    public bool SetSubtitleTrack(int trackId)
+    {
+        if (_disposed || _mediaPlayer is null || trackId < -1)
+        {
+            return false;
+        }
+
+        bool applied;
+        long gen;
+        MediaTracksSnapshot? tracksUpdate = null;
+
+        lock (_stateLock)
+        {
+            if (_disposed || _currentMedia is null)
+            {
+                return false;
+            }
+
+            gen = Volatile.Read(ref _playbackId);
+            applied = _mediaPlayer.SetSpu(trackId);
+            if (applied)
+            {
+                tracksUpdate = TryExtractTracksLocked(subtitleOverride: trackId);
+            }
+        }
+
+        if (tracksUpdate is not null)
+        {
+            DispatchTracks(tracksUpdate, gen);
+        }
+
+        return applied;
+    }
+
     public void Dispose()
     {
         Media? mediaToDispose;
@@ -421,7 +565,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             playerToDispose.VolumeChanged -= OnVolumeChanged;
             playerToDispose.Muted -= OnMuted;
             playerToDispose.Unmuted -= OnUnmuted;
-            playerToDispose.ESAdded -= OnElementaryStreamAdded;
+            playerToDispose.ESAdded -= OnElementaryStreamChanged;
+            playerToDispose.ESDeleted -= OnElementaryStreamChanged;
+            playerToDispose.ESSelected -= OnElementaryStreamChanged;
 
             try
             {
@@ -440,7 +586,11 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         mediaToDispose?.Dispose();
         Frames.Reset();
-        libVlcToDispose?.Dispose();
+        if (libVlcToDispose is not null)
+        {
+            libVlcToDispose.Log -= OnLibVlcLog;
+            libVlcToDispose.Dispose();
+        }
     }
 
     private static void EnsureCoreInitialized()
@@ -510,6 +660,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             MediaQualityInfo? qualityUpdate;
+            MediaTracksSnapshot? tracksUpdate;
             lock (_stateLock)
             {
                 if (_disposed || gen != Volatile.Read(ref _playbackId))
@@ -536,11 +687,17 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
                 _position = pos;
                 qualityUpdate = ShouldProbeQualityLocked() ? TryExtractMediaQualityLocked() : null;
+                tracksUpdate = ShouldProbeTracksLocked() ? TryExtractTracksLocked() : null;
             }
 
             if (qualityUpdate is not null)
             {
                 MediaQualityChanged?.Invoke(qualityUpdate);
+            }
+
+            if (tracksUpdate is not null)
+            {
+                TracksChanged?.Invoke(tracksUpdate);
             }
 
             PositionChanged?.Invoke(pos);
@@ -565,15 +722,22 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             MediaQualityInfo? qualityUpdate;
+            MediaTracksSnapshot? tracksUpdate;
             lock (_stateLock)
             {
                 _duration = dur;
                 qualityUpdate = TryExtractMediaQualityLocked();
+                tracksUpdate = TryExtractTracksLocked();
             }
 
             if (qualityUpdate is not null)
             {
                 MediaQualityChanged?.Invoke(qualityUpdate);
+            }
+
+            if (tracksUpdate is not null)
+            {
+                TracksChanged?.Invoke(tracksUpdate);
             }
 
             DurationChanged?.Invoke(dur);
@@ -594,6 +758,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             long? pendingSeek;
             long lengthMs = 0;
             MediaQualityInfo? qualityUpdate;
+            MediaTracksSnapshot? tracksUpdate;
             bool shouldPause;
 
             lock (_stateLock)
@@ -635,6 +800,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 }
 
                 qualityUpdate = TryExtractMediaQualityLocked();
+                tracksUpdate = TryExtractTracksLocked();
                 if (shouldPause)
                 {
                     _mediaPlayer.SetPause(true);
@@ -651,6 +817,11 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 MediaQualityChanged?.Invoke(qualityUpdate);
             }
 
+            if (tracksUpdate is not null)
+            {
+                TracksChanged?.Invoke(tracksUpdate);
+            }
+
             if (!shouldPause)
             {
                 PlaybackStateChanged?.Invoke(true);
@@ -661,6 +832,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private void OnBuffering(object? sender, MediaPlayerBufferingEventArgs e)
     {
         var gen = Volatile.Read(ref _playbackId);
+        // LibVLC fires rapid buffering bursts; sequence numbers prevent an earlier <100% callback from overwriting 100%
+        var seq = Interlocked.Increment(ref _bufferingSeq);
         var buffering = e.Cache < 100f;
 
         ThreadPool.QueueUserWorkItem(_ =>
@@ -673,11 +846,12 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             bool changed;
             lock (_stateLock)
             {
-                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                if (_disposed || gen != Volatile.Read(ref _playbackId) || seq < _appliedBufferingSeq)
                 {
                     return;
                 }
 
+                _appliedBufferingSeq = seq;
                 changed = _isBuffering != buffering;
                 _isBuffering = buffering;
             }
@@ -800,6 +974,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 return;
             }
 
+            _appliedBufferingSeq = Interlocked.Increment(ref _bufferingSeq);
             changed = _isBuffering;
             _isBuffering = false;
         }
@@ -989,7 +1164,48 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         }
     }
 
-    private void OnElementaryStreamAdded(object? sender, MediaPlayerESAddedEventArgs e)
+    private void OnLibVlcLog(object? sender, LogEventArgs e)
+    {
+        if (e.Module != "main" ||
+            !e.Message.StartsWith("using text renderer module \"", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var isDummy = string.Equals(e.Message, "using text renderer module \"tdummy\"", StringComparison.Ordinal);
+        if (Interlocked.Exchange(ref _textRendererProbed, 1) == 0 && _libVlc is not null)
+        {
+            _libVlc.Log -= OnLibVlcLog;
+        }
+
+        if (!isDummy)
+        {
+            return;
+        }
+
+        _textSubtitlesUnavailable = true;
+        var gen = Volatile.Read(ref _playbackId);
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            MediaTracksSnapshot? tracksUpdate;
+            lock (_stateLock)
+            {
+                if (_disposed || gen != Volatile.Read(ref _playbackId))
+                {
+                    return;
+                }
+
+                tracksUpdate = TryExtractTracksLocked();
+            }
+
+            if (tracksUpdate is not null)
+            {
+                TracksChanged?.Invoke(tracksUpdate);
+            }
+        });
+    }
+
+    private void OnElementaryStreamChanged(object? sender, EventArgs e)
     {
         var gen = Volatile.Read(ref _playbackId);
 
@@ -1001,6 +1217,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             }
 
             MediaQualityInfo? qualityUpdate;
+            MediaTracksSnapshot? tracksUpdate;
             lock (_stateLock)
             {
                 if (_disposed || gen != Volatile.Read(ref _playbackId))
@@ -1009,11 +1226,234 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 }
 
                 qualityUpdate = TryExtractMediaQualityLocked();
+                tracksUpdate = TryExtractTracksLocked();
             }
 
             if (qualityUpdate is not null)
             {
                 MediaQualityChanged?.Invoke(qualityUpdate);
+            }
+
+            if (tracksUpdate is not null)
+            {
+                TracksChanged?.Invoke(tracksUpdate);
+            }
+        });
+    }
+
+    private bool ShouldProbeTracksLocked()
+    {
+        if (_currentMedia is null || _mediaPlayer is null)
+        {
+            return false;
+        }
+
+        if (_lastTracks.AudioTracks.Count > 0 || _lastTracks.SubtitleTracks.Count > 0)
+        {
+            return false;
+        }
+
+        var now = Environment.TickCount64;
+        if (now - _lastTracksProbeTickMs < 1000)
+        {
+            return false;
+        }
+
+        _lastTracksProbeTickMs = now;
+        return true;
+    }
+
+    private MediaTracksSnapshot? TryExtractTracksLocked(int? audioOverride = null, int? subtitleOverride = null)
+    {
+        if (_currentMedia is null || _mediaPlayer is null)
+        {
+            return null;
+        }
+
+        LibVLCSharp.Shared.Structures.TrackDescription[]? audioDescs;
+        LibVLCSharp.Shared.Structures.TrackDescription[]? spuDescs;
+        MediaTrack[]? mediaTracks;
+        int activeAudio;
+        int activeSpu;
+        try
+        {
+            audioDescs = _mediaPlayer.AudioTrackDescription;
+            spuDescs = _mediaPlayer.SpuDescription;
+            mediaTracks = _currentMedia.Tracks;
+            activeAudio = _mediaPlayer.AudioTrack;
+            activeSpu = _mediaPlayer.Spu;
+        }
+        catch
+        {
+            return null;
+        }
+
+        var trackMap = new Dictionary<int, MediaTrack>();
+        if (mediaTracks is not null)
+        {
+            foreach (var track in mediaTracks)
+            {
+                trackMap[track.Id] = track;
+            }
+        }
+
+        var audioTracks = new List<MediaTrackOption>();
+        if (audioDescs is not null)
+        {
+            foreach (var desc in audioDescs)
+            {
+                if (desc.Id < 0)
+                {
+                    continue;
+                }
+
+                trackMap.TryGetValue(desc.Id, out var detail);
+                audioTracks.Add(BuildAudioTrackOption(desc.Id, desc.Name, detail, audioTracks.Count + 1));
+            }
+        }
+
+        var subtitleTracks = new List<MediaTrackOption>();
+        if (spuDescs is not null)
+        {
+            foreach (var desc in spuDescs)
+            {
+                if (desc.Id < 0)
+                {
+                    continue;
+                }
+
+                trackMap.TryGetValue(desc.Id, out var detail);
+                subtitleTracks.Add(BuildSubtitleTrackOption(desc.Id, desc.Name, detail, subtitleTracks.Count + 1));
+            }
+        }
+
+        if (subtitleTracks.Count > 0)
+        {
+            subtitleTracks.Insert(0, new MediaTrackOption(-1, "Off", IsOff: true));
+        }
+
+        var resolvedAudio = audioOverride ?? activeAudio;
+        if (resolvedAudio < 0 && audioTracks.Count > 0 && activeAudio >= 0)
+        {
+            resolvedAudio = activeAudio;
+        }
+
+        var resolvedSpu = subtitleOverride ?? activeSpu;
+        if (resolvedSpu < 0 || !subtitleTracks.Exists(t => t.Id == resolvedSpu))
+        {
+            resolvedSpu = -1;
+        }
+
+        var snapshot = new MediaTracksSnapshot(
+            audioTracks,
+            resolvedAudio,
+            subtitleTracks,
+            resolvedSpu,
+            _textSubtitlesUnavailable);
+
+        if (_lastTracks.ContentEquals(snapshot))
+        {
+            return null;
+        }
+
+        _lastTracks = snapshot;
+        return snapshot;
+    }
+
+    private static MediaTrackOption BuildAudioTrackOption(int id, string? rawName, MediaTrack detail, int ordinal)
+    {
+        var label = NormalizeTrackLabel(rawName, detail.Description, detail.Language, $"Audio {ordinal}");
+        string? codec = null;
+        string? channels = null;
+        if (detail.TrackType == TrackType.Audio)
+        {
+            (codec, _, _) = MediaQualityInfo.ParseAudioFourCc(detail.Codec, detail.OriginalFourcc);
+            channels = MediaTracksSnapshot.FormatChannels((int)detail.Data.Audio.Channels);
+        }
+
+        var suffixParts = new List<string>(2);
+        if (!string.IsNullOrEmpty(codec) && !label.Contains(codec, StringComparison.OrdinalIgnoreCase))
+        {
+            suffixParts.Add(codec);
+        }
+
+        if (!string.IsNullOrEmpty(channels) && !label.Contains(channels, StringComparison.OrdinalIgnoreCase))
+        {
+            suffixParts.Add(channels);
+        }
+
+        if (suffixParts.Count > 0)
+        {
+            label = $"{label} · {string.Join(' ', suffixParts)}";
+        }
+
+        return new MediaTrackOption(id, label, NormalizeTrackMeta(detail.Language), codec);
+    }
+
+    private static MediaTrackOption BuildSubtitleTrackOption(int id, string? rawName, MediaTrack detail, int ordinal)
+    {
+        var label = NormalizeTrackLabel(rawName, detail.Description, detail.Language, $"Subtitle {ordinal}");
+        string? codec = null;
+        if (detail.TrackType == TrackType.Text)
+        {
+            codec = MediaTracksSnapshot.ParseSubtitleFourCc(detail.Codec, detail.OriginalFourcc);
+        }
+
+        if (!string.IsNullOrEmpty(codec) && !label.Contains(codec, StringComparison.OrdinalIgnoreCase))
+        {
+            label = $"{label} · {codec}";
+        }
+
+        return new MediaTrackOption(id, label, NormalizeTrackMeta(detail.Language), codec);
+    }
+
+    private static string NormalizeTrackLabel(string? rawName, string? description, string? language, string fallback)
+    {
+        var cleanName = NormalizeTrackMeta(rawName);
+        var cleanDesc = NormalizeTrackMeta(description);
+        var cleanLang = NormalizeTrackMeta(language);
+
+        if (!string.IsNullOrEmpty(cleanName))
+        {
+            return cleanName;
+        }
+
+        if (!string.IsNullOrEmpty(cleanDesc) && !string.IsNullOrEmpty(cleanLang))
+        {
+            return $"{cleanDesc} [{cleanLang}]";
+        }
+
+        if (!string.IsNullOrEmpty(cleanDesc))
+        {
+            return cleanDesc;
+        }
+
+        if (!string.IsNullOrEmpty(cleanLang))
+        {
+            return $"{fallback} [{cleanLang}]";
+        }
+
+        return fallback;
+    }
+
+    private static string? NormalizeTrackMeta(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length > 120 ? trimmed[..120] : trimmed;
+    }
+
+    private void DispatchTracks(MediaTracksSnapshot snapshot, long? expectedGen = null)
+    {
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (!_disposed && (expectedGen is null || expectedGen.Value == Volatile.Read(ref _playbackId)))
+            {
+                TracksChanged?.Invoke(snapshot);
             }
         });
     }
@@ -1044,7 +1484,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         return true;
     }
 
-    private MediaQualityInfo? TryExtractMediaQualityLocked()
+    private MediaQualityInfo? TryExtractMediaQualityLocked(int? audioTrackIdOverride = null)
     {
         if (_currentMedia is null)
         {
@@ -1066,6 +1506,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             return null;
         }
 
+        var activeAudioId = audioTrackIdOverride ?? (_mediaPlayer?.AudioTrack ?? -1);
         string? videoCodec = null;
         var videoWidth = 0;
         var videoHeight = 0;
@@ -1078,6 +1519,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         var bitsPerSample = 0;
         var audioBitrateKbps = 0;
         var hasAudioTrack = false;
+        var matchedActiveAudio = false;
 
         foreach (var track in tracks)
         {
@@ -1092,9 +1534,10 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                     frameRate = (double)track.Data.Video.FrameRateNum / track.Data.Video.FrameRateDen;
                 }
             }
-            else if (track.TrackType == TrackType.Audio && !hasAudioTrack)
+            else if (track.TrackType == TrackType.Audio && (!hasAudioTrack || (activeAudioId >= 0 && track.Id == activeAudioId && !matchedActiveAudio)))
             {
                 hasAudioTrack = true;
+                matchedActiveAudio = activeAudioId >= 0 && track.Id == activeAudioId;
                 (audioCodec, isLossless, bitsPerSample) =
                     MediaQualityInfo.ParseAudioFourCc(track.Codec, track.OriginalFourcc);
                 if (audioCodec == "PCM" && _currentSource?.IsLocalFile == true)
@@ -1105,10 +1548,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 }
 
                 sampleRate = (int)track.Data.Audio.Rate;
-                if (track.Bitrate > 0)
-                {
-                    audioBitrateKbps = (int)Math.Round(track.Bitrate / 1000.0);
-                }
+                audioBitrateKbps = track.Bitrate > 0 ? (int)Math.Round(track.Bitrate / 1000.0) : 0;
             }
         }
 

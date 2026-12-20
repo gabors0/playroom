@@ -28,9 +28,14 @@ internal sealed class RoomMedia : IDisposable
     internal const int DefaultPrefetchConcurrency = 4;
     // how long an uploader holds a request for a part of a link that is still downloading
     internal static readonly TimeSpan PendingWait = TimeSpan.FromSeconds(3);
+    private const int DefaultJellyfinBlockChunks = 8;
+    private const int LargeJellyfinBlockChunks = 16;
 
     private readonly Dictionary<Guid, LocalTrack> _offered = new();
+    private readonly Dictionary<Guid, MediaOffer> _offeredJellyfin = new();
     private readonly ConcurrentDictionary<Guid, Entry> _files = new();
+    private Func<string, JellyfinServerProfile?>? _jellyfinResolver;
+    private string _jellyfinDeviceId = "playroom";
     private readonly ChunkCache _cache;
     private readonly int _largeFileThreshold;
     private readonly int _readAheadChunks;
@@ -111,6 +116,15 @@ internal sealed class RoomMedia : IDisposable
             TimeSpan.FromMinutes(5));
     }
 
+    public void ConfigureJellyfin(Func<string, JellyfinServerProfile?>? resolver, string? deviceId = null)
+    {
+        _jellyfinResolver = resolver;
+        if (!string.IsNullOrWhiteSpace(deviceId))
+        {
+            _jellyfinDeviceId = deviceId;
+        }
+    }
+
     public void Register(IEnumerable<LocalTrack> tracks)
     {
         foreach (var track in tracks)
@@ -119,12 +133,28 @@ internal sealed class RoomMedia : IDisposable
         }
     }
 
+    public void RegisterJellyfin(IEnumerable<MediaOffer> offers)
+    {
+        foreach (var offer in offers)
+        {
+            _offeredJellyfin.Add(offer.FileId, offer);
+        }
+    }
+
     public MediaSource Source(Guid fileId) => _files[fileId].Local is { } local
         ? local.Source
         : MediaSource.FromUri(_proxy.Url(fileId), MediaSource.VideoExtension(_files[fileId].File.Extension));
 
     public bool Retain(Guid fileId) =>
-        _files.TryGetValue(fileId, out var entry) && _cache.PinIfComplete(entry.File);
+        _files.TryGetValue(fileId, out var entry) &&
+        (_cache.PinIfComplete(entry.File) || entry.ActiveJellyfin is not null);
+
+    public (JellyfinServerProfile Profile, string ItemId, string DeviceId)? TryGetJellyfinArtworkSource(Guid fileId) =>
+        _files.TryGetValue(fileId, out var entry) &&
+        entry.ActiveJellyfin is { } profile &&
+        entry.File.Jellyfin is { } jf
+            ? (profile, jf.ItemId, _jellyfinDeviceId)
+            : null;
 
     public MediaLink? OriginalLink(Guid fileId) => _files.GetValueOrDefault(fileId)?.Local?.Link;
 
@@ -359,15 +389,21 @@ internal sealed class RoomMedia : IDisposable
             try
             {
                 // these requests share in-flight transfers with prefetch and the range proxy
-                var header = Hint(ReadAsync(entry, 0, cancellation));
+                var tasks = new List<Task>(3) { Hint(ReadAsync(entry, 0, cancellation)) };
                 if (target > 0)
                 {
-                    await Task.WhenAll(header, Hint(ReadAsync(entry, target, cancellation)));
+                    tasks.Add(Hint(ReadAsync(entry, target, cancellation)));
                 }
-                else
+
+                // Jellyfin MKV/MP4 movies keep Cues/moov seek tables at the tail; warm it in parallel on direct Jellyfin streams
+                var tail = file.ChunkCount - 1;
+                if (entry.ActiveJellyfin is not null && tail > 1 && tail != target &&
+                    MediaSource.VideoExtension(file.Extension))
                 {
-                    await header;
+                    tasks.Add(Hint(ReadAsync(entry, tail, cancellation)));
                 }
+
+                await Task.WhenAll(tasks);
             }
             finally
             {
@@ -854,6 +890,11 @@ internal sealed class RoomMedia : IDisposable
             return TransferSourceKind.Local;
         }
 
+        if (entry.ActiveJellyfin is not null)
+        {
+            return TransferSourceKind.Jellyfin;
+        }
+
         if (_hosting)
         {
             return TransferSourceKind.FromMember;
@@ -910,6 +951,7 @@ internal sealed class RoomMedia : IDisposable
             foreach (var id in rejected)
             {
                 if (_offered.Remove(id, out var item)) LinkImport.Discard(item);
+                _offeredJellyfin.Remove(id);
             }
         }
 
@@ -947,22 +989,37 @@ internal sealed class RoomMedia : IDisposable
 
                 if (track.UploaderId == _memberId)
                 {
-                    if (!_offered.Remove(file.FileId, out var original) || original.Offer != file)
+                    if (file.Jellyfin is { } jf)
                     {
-                        throw new InvalidDataException("Unknown upload.");
-                    }
+                        if (!_offeredJellyfin.Remove(file.FileId, out var offered) || offered != file)
+                        {
+                            throw new InvalidDataException("Unknown upload.");
+                        }
 
-                    var entry = new Entry(track.Id, file, track.UploaderId, original, null);
-                    _files[file.FileId] = entry;
-                    if (original.Stream is { } stream)
+                        var profile = _jellyfinResolver?.Invoke(jf.ServerId)
+                            ?? throw new InvalidDataException("Missing Jellyfin server profile.");
+                        _files[file.FileId] = new Entry(track.Id, file, track.UploaderId, null, null, profile);
+                    }
+                    else
                     {
-                        Watch(entry, stream);
+                        if (!_offered.Remove(file.FileId, out var original) || original.Offer != file)
+                        {
+                            throw new InvalidDataException("Unknown upload.");
+                        }
+
+                        var entry = new Entry(track.Id, file, track.UploaderId, original, null, null);
+                        _files[file.FileId] = entry;
+                        if (original.Stream is { } stream)
+                        {
+                            Watch(entry, stream);
+                        }
                     }
                 }
                 else
                 {
                     var peer = findPeer(track.UploaderId) ?? throw new InvalidDataException("Missing uploader.");
-                    _files[file.FileId] = new Entry(track.Id, file, track.UploaderId, null, peer);
+                    var profile = file.Jellyfin is { } jf ? _jellyfinResolver?.Invoke(jf.ServerId) : null;
+                    _files[file.FileId] = new Entry(track.Id, file, track.UploaderId, null, peer, profile);
                 }
             }
 
@@ -1065,7 +1122,7 @@ internal sealed class RoomMedia : IDisposable
     public Task<byte[]> ReadForPeerAsync(MediaPeer sender, ChunkRequest request, CancellationToken token)
     {
         if (!_files.TryGetValue(request.FileId, out var file) || file.Peer == sender ||
-            (!_hosting && file.Local is null))
+            (!_hosting && file.Local is null && (file.UploaderId != _memberId || file.ActiveJellyfin is null)))
         {
             throw new InvalidDataException("Unknown shared file.");
         }
@@ -1179,7 +1236,7 @@ internal sealed class RoomMedia : IDisposable
                     }
 
                     var cursor = Volatile.Read(ref current.Cursor);
-                    if (Math.Abs(cursor - lastCursor) > 1)
+                    if (cursor < lastCursor || cursor - lastCursor > 32)
                     {
                         lastCursor = cursor;
                         head = large ? Math.Max(headerCount, cursor) : cursor;
@@ -1189,6 +1246,10 @@ internal sealed class RoomMedia : IDisposable
                     else
                     {
                         lastCursor = cursor;
+                        if (large && head < Math.Max(headerCount, cursor))
+                        {
+                            head = Math.Max(headerCount, cursor);
+                        }
                     }
 
                     if (large)
@@ -1206,12 +1267,40 @@ internal sealed class RoomMedia : IDisposable
                             continue;
                         }
 
-                        var spanEnd = Math.Min(maxTarget, head + window - 1);
-                        for (var idx = head; idx <= spanEnd; idx++)
+                        if (current.ActiveJellyfin is not null)
                         {
-                            if (!_cache.Contains(current.File.FileId, idx) && !inFlight.ContainsKey(idx))
+                            // pipeline distinct aligned Jellyfin blocks so large movies fill read-ahead at full speed
+                            var blockChunks = JellyfinBlockChunks(current);
+                            var maxConcurrentBlocks = Math.Min(3, window);
+                            var idx = head;
+                            var launched = 0;
+                            while (idx <= maxTarget && launched < maxConcurrentBlocks)
                             {
-                                inFlight[idx] = ReadAsync(current, idx, loopToken, background: true);
+                                if (!_cache.Contains(current.File.FileId, idx))
+                                {
+                                    if (!inFlight.ContainsKey(idx))
+                                    {
+                                        inFlight[idx] = ReadAsync(current, idx, loopToken, background: true);
+                                    }
+
+                                    launched++;
+                                    idx = ((idx / blockChunks) + 1) * blockChunks;
+                                }
+                                else
+                                {
+                                    idx++;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            var spanEnd = Math.Min(maxTarget, head + window - 1);
+                            for (var idx = head; idx <= spanEnd; idx++)
+                            {
+                                if (!_cache.Contains(current.File.FileId, idx) && !inFlight.ContainsKey(idx))
+                                {
+                                    inFlight[idx] = ReadAsync(current, idx, loopToken, background: true);
+                                }
                             }
                         }
                     }
@@ -1425,7 +1514,22 @@ internal sealed class RoomMedia : IDisposable
                 return cached;
             }
 
-            var bytes = await entry.Peer!.FetchAsync(entry.File, index, entry.Stop.Token, entry.Stats, background);
+            if (entry.ActiveJellyfin is { } profile && entry.File.Jellyfin is { } jellyfin)
+            {
+                try
+                {
+                    return await FetchJellyfinChunkAsync(entry, profile, jellyfin, index, version);
+                }
+                catch (Exception ex) when (entry.Peer is not null && !entry.Stop.IsCancellationRequested &&
+                    (ex is JellyfinAccessException or IOException))
+                {
+                    // fall back to room peer relay if local Jellyfin access fails or the server is unreachable
+                    entry.DisableJellyfin();
+                }
+            }
+
+            var peer = entry.Peer ?? throw new IOException("Jellyfin media is unavailable.");
+            var bytes = await peer.FetchAsync(entry.File, index, entry.Stop.Token, entry.Stats, background);
             Guid evicted;
             lock (_trimGate)
             {
@@ -1476,6 +1580,100 @@ internal sealed class RoomMedia : IDisposable
         };
         OnProgress(stream.Percent);
         if (stream.Failure is { } failure) OnFailed(failure);
+    }
+
+    private int JellyfinBlockChunks(Entry entry) => entry.File.ChunkCount > _largeFileThreshold
+        ? Math.Min(LargeJellyfinBlockChunks, Math.Max(1, _cache.Capacity / 8))
+        : Math.Min(DefaultJellyfinBlockChunks, Math.Max(1, _cache.Capacity / 4));
+
+    // fetches aligned multi-chunk ranges from Jellyfin so high-bitrate streams avoid per-chunk HTTP overhead
+    private async Task<byte[]> FetchJellyfinChunkAsync(
+        Entry entry,
+        JellyfinServerProfile profile,
+        JellyfinRef jellyfin,
+        int index,
+        int version)
+    {
+        var blockChunks = JellyfinBlockChunks(entry);
+        var blockStart = (index / blockChunks) * blockChunks;
+        var blockEnd = Math.Min(entry.File.ChunkCount - 1, blockStart + blockChunks - 1);
+        var pending = entry.JellyfinBlocks.GetOrAdd(blockStart,
+            b => new Lazy<Task<byte[]>>(() => FetchJellyfinBlockAsync(entry, profile, jellyfin, b, blockEnd, version)));
+        var blockBytes = await pending.Value;
+        var offset = (index - blockStart) * entry.File.ChunkSize;
+        var length = entry.File.LengthOf(index);
+        var slice = new byte[length];
+        Buffer.BlockCopy(blockBytes, offset, slice, 0, length);
+        return slice;
+    }
+
+    private async Task<byte[]> FetchJellyfinBlockAsync(
+        Entry entry,
+        JellyfinServerProfile profile,
+        JellyfinRef jellyfin,
+        int blockStart,
+        int blockEnd,
+        int version)
+    {
+        try
+        {
+            var startByte = (long)blockStart * entry.File.ChunkSize;
+            var endByte = Math.Min(entry.File.Size - 1, (long)(blockEnd + 1) * entry.File.ChunkSize - 1);
+            var started = Environment.TickCount64;
+            byte[] blockBytes;
+            try
+            {
+                blockBytes = await JellyfinClient.FetchRangeAsync(
+                    profile, _jellyfinDeviceId, jellyfin, entry.File.Extension,
+                    startByte, endByte, entry.Stop.Token);
+                entry.Stats.RecordSuccess(blockBytes.Length, Environment.TickCount64 - started, Environment.TickCount64);
+            }
+            catch (OperationCanceledException) when (!entry.Stop.IsCancellationRequested)
+            {
+                entry.Stats.RecordTimeout();
+                throw new IOException("Jellyfin stream timed out.");
+            }
+            catch (Exception ex) when (ex is JellyfinAccessException or IOException)
+            {
+                entry.Stats.RecordFailure();
+                throw;
+            }
+
+            var offset = 0;
+            var wroteFirst = false;
+            for (var c = blockStart; c <= blockEnd; c++)
+            {
+                var len = entry.File.LengthOf(c);
+                var chunk = new byte[len];
+                Buffer.BlockCopy(blockBytes, offset, chunk, 0, len);
+                offset += len;
+
+                Guid evicted;
+                lock (_trimGate)
+                {
+                    if (version != entry.CacheVersion || _cache.Contains(entry.File.FileId, c))
+                    {
+                        continue;
+                    }
+
+                    evicted = _cache.Write(entry.File, c, chunk, entry.Stop.Token, IsProtectedChunk);
+                }
+
+                if (c == 0) wroteFirst = true;
+                if (evicted != Guid.Empty && evicted != entry.File.FileId && _files.TryGetValue(evicted, out var old))
+                {
+                    Report(old, false);
+                }
+            }
+
+            Report(entry, wroteFirst);
+            NotifyActiveCacheChanged(entry, force: wroteFirst || _cache.Count(entry.File.FileId) == entry.File.ChunkCount);
+            return blockBytes;
+        }
+        finally
+        {
+            entry.JellyfinBlocks.TryRemove(blockStart, out _);
+        }
     }
 
     private void Report(Entry entry, bool first)
@@ -1560,20 +1758,27 @@ internal sealed class RoomMedia : IDisposable
 
         foreach (var item in _offered.Values) LinkImport.Discard(item);
         _offered.Clear();
+        _offeredJellyfin.Clear();
         _files.Clear();
         _cache.Dispose();
     }
 
     /// <summary>One local original or remote cache entry, valid only while queued.</summary>
-    private sealed class Entry(Guid trackId, MediaOffer file, Guid uploaderId, LocalTrack? local, MediaPeer? peer)
+    private sealed class Entry(Guid trackId, MediaOffer file, Guid uploaderId, LocalTrack? local, MediaPeer? peer,
+        JellyfinServerProfile? jellyfin)
     {
+        private JellyfinServerProfile? _activeJellyfin = jellyfin;
+
         public Guid TrackId { get; } = trackId;
         public MediaOffer File { get; } = file;
         public Guid UploaderId { get; } = uploaderId;
         public LocalTrack? Local { get; } = local;
         public MediaPeer? Peer { get; } = peer;
+        public JellyfinServerProfile? ActiveJellyfin => Volatile.Read(ref _activeJellyfin);
+        public void DisableJellyfin() => Volatile.Write(ref _activeJellyfin, null);
         public CancellationTokenSource Stop { get; } = new();
         public ConcurrentDictionary<int, Lazy<Task<byte[]>>> Fetches { get; } = new();
+        public ConcurrentDictionary<int, Lazy<Task<byte[]>>> JellyfinBlocks { get; } = new();
         public TransferStats Stats { get; } = new();
         public SemaphoreSlim CursorMoved { get; } = new(0, 1);
         public int Cursor;

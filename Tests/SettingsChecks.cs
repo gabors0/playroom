@@ -70,16 +70,27 @@ internal static class SettingsChecks
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "truncated preferences recover without crashing");
         File.WriteAllText(path, """
-            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color"}
+            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color","SubtitleScale":-10}
             """);
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.UserName == "Guest" && vm.ThemePreference == ThemePreference.System && vm.IsLocalMode &&
                   !vm.HasSignalingService && vm.Preset == vm.Presets[0] && vm.Preset.Name == "Default" &&
-                  vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#0064FA",
+                  vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#0064FA" &&
+                  vm.SubtitleScale == AppSettings.DefaultSubtitleScale && !vm.CanResetSubtitleScale,
                 "bad fields fall back independently while local mode survives");
             Check(!vm.Player.IsEngineAvailable && vm.Player.EngineWarning.Length != 0, "missing engine has an explanation");
+            vm.SubtitleScale = 150;
+            Check(vm.SubtitleScale == 150 && vm.SubtitleScaleText == "150%" && vm.CanResetSubtitleScale &&
+                  settings.Load().SubtitleScale == 150,
+                "subtitle size persists and enables reset");
+            vm.ResetSubtitleScaleCommand.Execute(null);
+            Check(vm.SubtitleScale == 100 && !vm.CanResetSubtitleScale && settings.Load().SubtitleScale == 100,
+                "resetting subtitle size restores 100%");
         }
+        File.WriteAllText(path, """{"SubtitleScale":999}""");
+        Check(settings.Load().SubtitleScale == AppSettings.MaxSubtitleScale,
+            "out-of-range subtitle size clamps to maximum");
 
         // Black (AMOLED) theme, custom accent, AudioOnly, and Doki / background image persistence
         settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48",

@@ -13,6 +13,7 @@ internal enum TransferSourceKind
     FromHost,
     RelayedThroughHost,
     FromMember,
+    Jellyfin,
 }
 
 /// <summary>One recorded local timeline realignment.</summary>
@@ -56,7 +57,8 @@ internal sealed record PlaybackSyncSnapshot(
     long? DriftMs,
     int CorrectionCount,
     SyncCorrectionInfo? LastCorrection,
-    StallSummary? Stalls = null)
+    StallSummary? Stalls = null,
+    int RecentAutoCorrectionCount = 0)
 {
     public StallSummary EffectiveStalls => Stalls ?? StallSummary.Empty;
 
@@ -452,9 +454,12 @@ internal static class SyncDiagnostics
                 remoteIncomplete.RecentBytesPerSecond < neededRate * 0.95)
             {
                 var media = snapshot.IsVideo ? "video" : "track";
-                var via = remoteIncomplete.Source == TransferSourceKind.RelayedThroughHost
-                    ? " (relayed through the host)"
-                    : "";
+                var via = remoteIncomplete.Source switch
+                {
+                    TransferSourceKind.RelayedThroughHost => " (relayed through the host)",
+                    TransferSourceKind.Jellyfin => " (from Jellyfin)",
+                    _ => "",
+                };
                 return new($"Download is slower than this {media} needs{via}.", SyncStatusLevel.Warning);
             }
 
@@ -465,6 +470,7 @@ internal static class SyncDiagnostics
                 {
                     TransferSourceKind.RelayedThroughHost => "relayed through the host from another member",
                     TransferSourceKind.FromMember => "from another member",
+                    TransferSourceKind.Jellyfin => "from Jellyfin",
                     _ => "from the host",
                 };
                 return new($"Waiting on chunks {origin}.", SyncStatusLevel.Warning);
@@ -482,7 +488,7 @@ internal static class SyncDiagnostics
             return new("High round-trip latency to the host may affect sync accuracy.", SyncStatusLevel.Warning);
         }
 
-        if (snapshot.Playback is { HasTimeline: true, CorrectionCount: >= 3, LastCorrection: { } last } &&
+        if (snapshot.Playback is { HasTimeline: true, IsPlaying: true, RecentAutoCorrectionCount: >= 3, LastCorrection: { } last } &&
             snapshot.SampledAtTickMs - last.AtTickMs <= 60_000)
         {
             return new("Repeated drift corrections detected. Check CPU load or connection stability.", SyncStatusLevel.Warning);
@@ -562,6 +568,7 @@ internal static class SyncDiagnostics
         TransferSourceKind.FromHost => "From host",
         TransferSourceKind.RelayedThroughHost => "Through host (from another member)",
         TransferSourceKind.FromMember => "From another member",
+        TransferSourceKind.Jellyfin => "Direct from Jellyfin",
         _ => "Unknown",
     };
 

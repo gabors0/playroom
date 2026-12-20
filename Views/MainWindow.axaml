@@ -280,6 +280,123 @@
                                         Margin="8"
                                         Orientation="Horizontal"
                                         Spacing="6">
+                                <Button x:Name="InlineAudioTrackButton"
+                                        Padding="6"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        IsVisible="{Binding Player.HasMultipleAudioTracks}"
+                                        ToolTip.Tip="{Binding Player.AudioTrackTooltip}"
+                                        Background="#990D1020"
+                                        Foreground="White">
+                                    <PathIcon Data="{StaticResource AudioTrackRegular}" Width="14" Height="14" />
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedRight"
+                                                Opened="OnVideoTrackFlyoutOpened"
+                                                Closed="OnVideoTrackFlyoutClosed">
+                                            <StackPanel MinWidth="190" MaxWidth="320" Spacing="4">
+                                                <TextBlock Text="Audio track"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Classes="muted"
+                                                           Margin="8 4 8 2" />
+                                                <ScrollViewer MaxHeight="260">
+                                                    <ItemsControl ItemsSource="{Binding Player.AudioTracks}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
+                                                                <Button Theme="{DynamicResource BorderlessButton}"
+                                                                        HorizontalAlignment="Stretch"
+                                                                        HorizontalContentAlignment="Stretch"
+                                                                        Padding="8 5"
+                                                                        Command="{Binding SelectCommand}"
+                                                                        Click="OnTrackChoiceClick">
+                                                                    <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
+                                                                        <PathIcon Grid.Column="0"
+                                                                                  Data="{StaticResource CheckmarkRegular}"
+                                                                                  Width="12" Height="12"
+                                                                                  Foreground="{DynamicResource SemiColorPrimary}"
+                                                                                  IsVisible="{Binding IsSelected}"
+                                                                                  VerticalAlignment="Center" />
+                                                                        <TextBlock Grid.Column="1"
+                                                                                   Text="{Binding Label}"
+                                                                                   FontSize="12"
+                                                                                   TextTrimming="CharacterEllipsis"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                </Button>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                                <Button x:Name="InlineSubtitleTrackButton"
+                                        Padding="6"
+                                        MinHeight="0"
+                                        MinWidth="0"
+                                        IsVisible="{Binding Player.HasSubtitleTracks}"
+                                        ToolTip.Tip="{Binding Player.SubtitleTrackTooltip}"
+                                        Background="#990D1020"
+                                        Foreground="White">
+                                    <Panel>
+                                        <PathIcon Data="{StaticResource ClosedCaptionRegular}"
+                                                  Width="14" Height="14"
+                                                  Foreground="White"
+                                                  IsVisible="{Binding !Player.AreSubtitlesActive}" />
+                                        <PathIcon Data="{StaticResource ClosedCaptionRegular}"
+                                                  Width="14" Height="14"
+                                                  Foreground="{DynamicResource SemiColorPrimary}"
+                                                  IsVisible="{Binding Player.AreSubtitlesActive}" />
+                                    </Panel>
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedRight"
+                                                Opened="OnVideoTrackFlyoutOpened"
+                                                Closed="OnVideoTrackFlyoutClosed">
+                                            <StackPanel MinWidth="190" MaxWidth="320" Spacing="4">
+                                                <TextBlock Text="Captions"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Classes="muted"
+                                                           Margin="8 4 8 2" />
+                                                <ScrollViewer MaxHeight="260">
+                                                    <ItemsControl ItemsSource="{Binding Player.SubtitleTracks}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
+                                                                <Button Theme="{DynamicResource BorderlessButton}"
+                                                                        HorizontalAlignment="Stretch"
+                                                                        HorizontalContentAlignment="Stretch"
+                                                                        Padding="8 5"
+                                                                        Command="{Binding SelectCommand}"
+                                                                        Click="OnTrackChoiceClick">
+                                                                    <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
+                                                                        <PathIcon Grid.Column="0"
+                                                                                  Data="{StaticResource CheckmarkRegular}"
+                                                                                  Width="12" Height="12"
+                                                                                  Foreground="{DynamicResource SemiColorPrimary}"
+                                                                                  IsVisible="{Binding IsSelected}"
+                                                                                  VerticalAlignment="Center" />
+                                                                        <TextBlock Grid.Column="1"
+                                                                                   Text="{Binding Label}"
+                                                                                   FontSize="12"
+                                                                                   TextTrimming="CharacterEllipsis"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                </Button>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                                <TextBlock Text="Text captions require VLC's freetype plugin on Linux."
+                                                           IsVisible="{Binding Player.TextSubtitlesUnavailable}"
+                                                           FontSize="11"
+                                                           Classes="muted"
+                                                           TextWrapping="Wrap"
+                                                           Margin="8 2 8 4" />
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
                                 <Button Padding="6"
                                         MinHeight="0"
                                         MinWidth="0"
@@ -368,8 +485,8 @@
                                          MaxLength="2048"
                                          MinHeight="28"
                                          FontSize="12"
-                                         PlaceholderText="Search YouTube or paste a link (YouTube, Spotify, TikTok…)"
-                                         ToolTip.Tip="Type a song or artist to search YouTube, or paste a YouTube, TikTok, Vimeo, Dailymotion or SoundCloud link, or any web page with a video on it. A Spotify song link finds the song on YouTube.">
+                                         PlaceholderText="Search YouTube or paste a link (YouTube, Jellyfin, Spotify, TikTok…)"
+                                         ToolTip.Tip="Type a song or artist to search YouTube, or paste a Jellyfin, YouTube, TikTok, Vimeo, Dailymotion or SoundCloud link, or any web page with a video on it. A Spotify song link finds the song on YouTube.">
                                     <TextBox.KeyBindings>
                                         <KeyBinding Gesture="Enter"
                                                     Command="{Binding ImportCommand}" />
@@ -1123,6 +1240,51 @@
                             </Grid>
                         </Grid>
 
+                        <!-- general -> subtitle size -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Subtitle size"
+                                   Classes="muted"
+                                   Padding="0"
+                                   Margin="0 4 0 0"
+                                   VerticalAlignment="Top" />
+                            <StackPanel Grid.Column="1"
+                                        Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto,Auto"
+                                      ColumnSpacing="8"
+                                      Width="320"
+                                      HorizontalAlignment="Left">
+                                    <Slider Grid.Column="0"
+                                            Minimum="50"
+                                            Maximum="200"
+                                            SmallChange="10"
+                                            LargeChange="25"
+                                            Value="{Binding SubtitleScale, Mode=TwoWay}"
+                                            VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding SubtitleScaleText}"
+                                               FontFeatures="tnum"
+                                               FontSize="12"
+                                               MinWidth="40"
+                                               TextAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                    <Button Grid.Column="2"
+                                            Content="Reset"
+                                            Command="{Binding ResetSubtitleScaleCommand}"
+                                            IsVisible="{Binding CanResetSubtitleScale}"
+                                            Padding="8 3"
+                                            MinHeight="0"
+                                            FontSize="11"
+                                            VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock Text="Scales text captions (SRT, WebVTT) from the next video start. Styled ASS tracks keep their own size."
+                                           Classes="muted"
+                                           FontSize="12"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
                         <!-- general -> username (hidden in local mode) -->
                         <Grid ColumnDefinitions="100,Auto"
                               ColumnSpacing="16"
@@ -1492,6 +1654,69 @@
                         <TextBlock FontSize="12" Text="{Binding ServiceFeedback}" TextWrapping="Wrap" />
                     </StackPanel>
 
+                    <!-- jellyfin -->
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Jellyfin" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
+                        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                                   Text="Sign in to a Jellyfin server to paste track, album, playlist or video links in rooms. Friends signed in to the same server stream directly; everyone else receives chunks through the room. Tokens stay on this device." />
+                        <ItemsControl ItemsSource="{Binding JellyfinServers}"
+                                      IsVisible="{Binding HasJellyfinServers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:JellyfinServerItemViewModel">
+                                    <Border Background="{DynamicResource PlayroomSurfaceBackground}"
+                                            BorderBrush="{DynamicResource SemiColorBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="10 7"
+                                            Margin="0 0 0 6">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ServerName}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="13"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}"
+                                                           Classes="muted"
+                                                           FontSize="11"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="Remove"
+                                                    Command="{Binding RemoveCommand}"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBox Text="{Binding JellyfinUrlDraft, Mode=TwoWay}"
+                                 MaxLength="512"
+                                 PlaceholderText="Server URL (e.g. https://media.example.com or http://192.168.1.10:8096)" />
+                        <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                            <TextBox Grid.Column="0"
+                                     Text="{Binding JellyfinUsernameDraft, Mode=TwoWay}"
+                                     MaxLength="128"
+                                     PlaceholderText="Username" />
+                            <TextBox Grid.Column="1"
+                                     Text="{Binding JellyfinPasswordDraft, Mode=TwoWay}"
+                                     MaxLength="256"
+                                     PasswordChar="•"
+                                     PlaceholderText="Password">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter" Command="{Binding SignInJellyfinCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button Grid.Column="2"
+                                    Content="{Binding JellyfinSignInLabel}"
+                                    Command="{Binding SignInJellyfinCommand}" />
+                        </Grid>
+                        <TextBlock FontSize="12"
+                                   Text="{Binding JellyfinFeedback}"
+                                   IsVisible="{Binding HasJellyfinFeedback}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+
                     <!-- cache & downloads -->
                     <StackPanel Spacing="6">
                         <TextBlock Text="Cache &amp; downloads" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
@@ -1525,7 +1750,7 @@
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
                     <Grid ColumnDefinitions="Auto,*"
-                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                           ColumnSpacing="16"
                           RowSpacing="8">
                         <Border Grid.Row="0" Grid.Column="0" Classes="kbd">
@@ -1559,50 +1784,55 @@
                         <TextBlock Grid.Row="5" Grid.Column="1" Text="Maximize video in window" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="6" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+↑ / Ctrl+↓" Classes="kbd" />
+                            <TextBlock Text="C" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Increase or decrease volume" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Toggle captions" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="7" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+O" Classes="kbd" />
+                            <TextBlock Text="Ctrl+↑ / Ctrl+↓" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Add media files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Increase or decrease volume" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="8" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Delete" Classes="kbd" />
+                            <TextBlock Text="Ctrl+O" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="8" Grid.Column="1" Text="Remove selected track from queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="8" Grid.Column="1" Text="Add media files to queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="9" Grid.Column="0" Classes="kbd">
+                            <TextBlock Text="Delete" Classes="kbd" />
+                        </Border>
+                        <TextBlock Grid.Row="9" Grid.Column="1" Text="Remove selected track from queue" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+
+                        <Border Grid.Row="10" Grid.Column="0" Classes="kbd">
                             <Panel>
                                 <TextBlock Text="Ctrl+1–4" Classes="kbd" IsVisible="{Binding !IsLocalMode}" />
                                 <TextBlock Text="Ctrl+1" Classes="kbd" IsVisible="{Binding IsLocalMode}" />
                             </Panel>
                         </Border>
-                        <Panel Grid.Row="9" Grid.Column="1" VerticalAlignment="Center">
+                        <Panel Grid.Row="10" Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="Switch between Queue, Room, Chat, Settings" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                             <TextBlock Text="Focus queue" IsVisible="{Binding IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                         </Panel>
 
-                        <Border Grid.Row="10" Grid.Column="0" Classes="kbd">
+                        <Border Grid.Row="11" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Ctrl+Tab" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Cycle through tabs" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
-
-                        <Border Grid.Row="11" Grid.Column="0" Classes="kbd">
-                            <TextBlock Text="Ctrl+," Classes="kbd" />
-                        </Border>
-                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Open Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Cycle through tabs" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
                         <Border Grid.Row="12" Grid.Column="0" Classes="kbd">
+                            <TextBlock Text="Ctrl+," Classes="kbd" />
+                        </Border>
+                        <TextBlock Grid.Row="12" Grid.Column="1" Text="Open Settings" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+
+                        <Border Grid.Row="13" Grid.Column="0" Classes="kbd">
                             <TextBlock Text="Esc" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="12" Grid.Column="1" Text="Leave text field, close overlay or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="13" Grid.Column="1" Text="Leave text field, close overlay or dismiss error" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
 
-                        <Border Grid.Row="13" Grid.Column="0" Classes="kbd" IsVisible="{Binding !IsLocalMode}">
+                        <Border Grid.Row="14" Grid.Column="0" Classes="kbd" IsVisible="{Binding !IsLocalMode}">
                             <TextBlock Text="/" Classes="kbd" />
                         </Border>
-                        <TextBlock Grid.Row="13" Grid.Column="1" Text="Focus chat input" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                        <TextBlock Grid.Row="14" Grid.Column="1" Text="Focus chat input" IsVisible="{Binding !IsLocalMode}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
                     </Grid>
 
                     <!-- about -->
@@ -2352,6 +2582,130 @@
                                                 Command="{Binding CancelImportCommand}"
                                                 IsVisible="{Binding IsImporting}" />
                                     </Panel>
+                                    <Button x:Name="OverlayAudioTrackButton"
+                                            Theme="{DynamicResource BorderlessButton}"
+                                            Focusable="False"
+                                            Padding="6"
+                                            MinHeight="0"
+                                            MinWidth="0"
+                                            IsVisible="{Binding Player.HasMultipleAudioTracks}"
+                                            ToolTip.Tip="{Binding Player.AudioTrackTooltip}"
+                                            Foreground="White">
+                                        <PathIcon Data="{StaticResource AudioTrackRegular}"
+                                                  Width="14" Height="14" />
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedRight"
+                                                    Opened="OnVideoTrackFlyoutOpened"
+                                                    Closed="OnVideoTrackFlyoutClosed">
+                                                <ThemeVariantScope RequestedThemeVariant="Dark">
+                                                    <StackPanel MinWidth="200" MaxWidth="340" Spacing="4">
+                                                        <TextBlock Text="Audio track"
+                                                                   FontSize="11"
+                                                                   FontWeight="SemiBold"
+                                                                   Classes="muted"
+                                                                   Margin="8 4 8 2" />
+                                                        <ScrollViewer MaxHeight="280">
+                                                            <ItemsControl ItemsSource="{Binding Player.AudioTracks}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
+                                                                        <Button Theme="{DynamicResource BorderlessButton}"
+                                                                                HorizontalAlignment="Stretch"
+                                                                                HorizontalContentAlignment="Stretch"
+                                                                                Padding="8 5"
+                                                                                Command="{Binding SelectCommand}"
+                                                                                Click="OnTrackChoiceClick">
+                                                                            <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
+                                                                                <PathIcon Grid.Column="0"
+                                                                                          Data="{StaticResource CheckmarkRegular}"
+                                                                                          Width="12" Height="12"
+                                                                                          Foreground="{DynamicResource SemiColorPrimary}"
+                                                                                          IsVisible="{Binding IsSelected}"
+                                                                                          VerticalAlignment="Center" />
+                                                                                <TextBlock Grid.Column="1"
+                                                                                           Text="{Binding Label}"
+                                                                                           FontSize="12"
+                                                                                           TextTrimming="CharacterEllipsis"
+                                                                                           VerticalAlignment="Center" />
+                                                                            </Grid>
+                                                                        </Button>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </ScrollViewer>
+                                                    </StackPanel>
+                                                </ThemeVariantScope>
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                    <Button x:Name="OverlaySubtitleTrackButton"
+                                            Theme="{DynamicResource BorderlessButton}"
+                                            Focusable="False"
+                                            Padding="6"
+                                            MinHeight="0"
+                                            MinWidth="0"
+                                            IsVisible="{Binding Player.HasSubtitleTracks}"
+                                            ToolTip.Tip="{Binding Player.SubtitleTrackTooltip}"
+                                            Foreground="White">
+                                        <Panel>
+                                            <PathIcon Data="{StaticResource ClosedCaptionRegular}"
+                                                      Width="14" Height="14"
+                                                      Foreground="White"
+                                                      IsVisible="{Binding !Player.AreSubtitlesActive}" />
+                                            <PathIcon Data="{StaticResource ClosedCaptionRegular}"
+                                                      Width="14" Height="14"
+                                                      Foreground="{DynamicResource SemiColorPrimary}"
+                                                      IsVisible="{Binding Player.AreSubtitlesActive}" />
+                                        </Panel>
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedRight"
+                                                    Opened="OnVideoTrackFlyoutOpened"
+                                                    Closed="OnVideoTrackFlyoutClosed">
+                                                <ThemeVariantScope RequestedThemeVariant="Dark">
+                                                    <StackPanel MinWidth="200" MaxWidth="340" Spacing="4">
+                                                        <TextBlock Text="Captions"
+                                                                   FontSize="11"
+                                                                   FontWeight="SemiBold"
+                                                                   Classes="muted"
+                                                                   Margin="8 4 8 2" />
+                                                        <ScrollViewer MaxHeight="280">
+                                                            <ItemsControl ItemsSource="{Binding Player.SubtitleTracks}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
+                                                                        <Button Theme="{DynamicResource BorderlessButton}"
+                                                                                HorizontalAlignment="Stretch"
+                                                                                HorizontalContentAlignment="Stretch"
+                                                                                Padding="8 5"
+                                                                                Command="{Binding SelectCommand}"
+                                                                                Click="OnTrackChoiceClick">
+                                                                            <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
+                                                                                <PathIcon Grid.Column="0"
+                                                                                          Data="{StaticResource CheckmarkRegular}"
+                                                                                          Width="12" Height="12"
+                                                                                          Foreground="{DynamicResource SemiColorPrimary}"
+                                                                                          IsVisible="{Binding IsSelected}"
+                                                                                          VerticalAlignment="Center" />
+                                                                                <TextBlock Grid.Column="1"
+                                                                                           Text="{Binding Label}"
+                                                                                           FontSize="12"
+                                                                                           TextTrimming="CharacterEllipsis"
+                                                                                           VerticalAlignment="Center" />
+                                                                            </Grid>
+                                                                        </Button>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </ScrollViewer>
+                                                        <TextBlock Text="Text captions require VLC's freetype plugin on Linux."
+                                                                   IsVisible="{Binding Player.TextSubtitlesUnavailable}"
+                                                                   FontSize="11"
+                                                                   Classes="muted"
+                                                                   TextWrapping="Wrap"
+                                                                   Margin="8 2 8 4" />
+                                                    </StackPanel>
+                                                </ThemeVariantScope>
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
                                     <Button x:Name="OverlaySyncDetailsButton"
                                             Theme="{DynamicResource BorderlessButton}"
                                             Focusable="False"

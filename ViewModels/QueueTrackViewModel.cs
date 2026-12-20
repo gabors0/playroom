@@ -10,7 +10,8 @@ public sealed class QueueTrackViewModel : ViewModelBase
 {
     // stores display data and media source for one queued song
     public QueueTrackViewModel(MediaSource source, TrackMetadata metadata, string addedBy, bool isReady = true,
-        Guid id = default, Guid fileId = default)
+        Guid id = default, Guid fileId = default,
+        IReadOnlyList<string>? audioTrackHints = null, IReadOnlyList<string>? subtitleTrackHints = null)
     {
         Id = id;
         MediaTrackId = id == Guid.Empty ? Guid.NewGuid() : id;
@@ -22,6 +23,8 @@ public sealed class QueueTrackViewModel : ViewModelBase
         FileName = metadata.FileName;
         DisplayTitle = metadata.DisplayTitle;
         AddedBy = addedBy;
+        AudioTrackHints = audioTrackHints;
+        SubtitleTrackHints = subtitleTrackHints;
         _duration = metadata.Duration;
         _isReady = isReady;
     }
@@ -30,6 +33,8 @@ public sealed class QueueTrackViewModel : ViewModelBase
     // unique per queue entry even in solo mode so OS media controls can identify tracks
     internal Guid MediaTrackId { get; }
     public Guid FileId { get; }
+    internal IReadOnlyList<string>? AudioTrackHints { get; }
+    internal IReadOnlyList<string>? SubtitleTrackHints { get; }
 
     private readonly Dictionary<Guid, bool> _buffers = new();
     private int _cachedPercent;

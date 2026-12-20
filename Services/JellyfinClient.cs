@@ -646,6 +646,8 @@ internal static class JellyfinClient
         long size = 0;
         string? extension = null;
         string? sourcePath = null;
+        string? audioTrackLabels = null;
+        string? subtitleTrackLabels = null;
 
         foreach (var source in sources.EnumerateArray())
         {
@@ -669,6 +671,7 @@ internal static class JellyfinClient
             size = candidateSize;
             extension = candidateExt;
             sourcePath = path;
+            (audioTrackLabels, subtitleTrackLabels) = ExtractEmbeddedTrackLabels(source);
             break;
         }
 
@@ -728,9 +731,138 @@ internal static class JellyfinClient
         var rawFileName = !string.IsNullOrEmpty(sourcePath) ? Path.GetFileName(sourcePath) : $"{title}{extension}";
         var fileName = SanitizeFileName(rawFileName, extension);
         var metadata = new TrackMetadata(title, artist, album.Length > 0 ? album : null, duration, fileName);
-        var jellyfinRef = new JellyfinRef(profile.ServerId, itemId, mediaSourceId);
+        var jellyfinRef = new JellyfinRef(profile.ServerId, itemId, mediaSourceId, audioTrackLabels, subtitleTrackLabels);
         var offer = new MediaOffer(Guid.NewGuid(), size, extension, metadata, Jellyfin: jellyfinRef);
         return AudioMetadataReader.IsValidOffer(offer) ? offer : null;
+    }
+
+    internal static IReadOnlyList<string>? SplitTrackLabels(string? packed) =>
+        string.IsNullOrEmpty(packed)
+            ? null
+            : packed.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    // extracts human-readable labels for embedded audio and subtitle streams in container order
+    internal static (string? AudioLabels, string? SubtitleLabels) ExtractEmbeddedTrackLabels(JsonElement mediaSource)
+    {
+        if (!mediaSource.TryGetProperty("MediaStreams", out var streams) || streams.ValueKind != JsonValueKind.Array)
+        {
+            return (null, null);
+        }
+
+        var audio = new List<(int Index, string Label)>();
+        var subtitles = new List<(int Index, string Label)>();
+        var fallbackOrder = 0;
+
+        foreach (var stream in streams.EnumerateArray())
+        {
+            if (stream.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            // external sidecar subtitle files are not embedded in the static media stream
+            if (stream.TryGetProperty("IsExternal", out var extProp) && extProp.ValueKind == JsonValueKind.True)
+            {
+                continue;
+            }
+
+            var type = ReadString(stream, "Type");
+            var isAudio = type.Equals("Audio", StringComparison.OrdinalIgnoreCase);
+            var isSubtitle = type.Equals("Subtitle", StringComparison.OrdinalIgnoreCase);
+            if (!isAudio && !isSubtitle)
+            {
+                continue;
+            }
+
+            var index = stream.TryGetProperty("Index", out var idxProp) &&
+                idxProp.ValueKind == JsonValueKind.Number && idxProp.TryGetInt32(out var parsedIdx)
+                ? parsedIdx
+                : fallbackOrder;
+            fallbackOrder++;
+
+            var label = BuildStreamLabel(stream, isAudio ? $"Audio {audio.Count + 1}" : $"Subtitle {subtitles.Count + 1}");
+            if (isAudio)
+            {
+                audio.Add((index, label));
+            }
+            else
+            {
+                subtitles.Add((index, label));
+            }
+        }
+
+        return (PackTrackLabels(audio, maxCount: 32), PackTrackLabels(subtitles, maxCount: 64));
+    }
+
+    private static string BuildStreamLabel(JsonElement stream, string fallback)
+    {
+        var display = CleanText(ReadString(stream, "DisplayTitle"), 100);
+        if (display.Length > 0)
+        {
+            return display;
+        }
+
+        var parts = new List<string>(4);
+        var title = CleanText(ReadString(stream, "Title"), 60);
+        var lang = CleanText(ReadString(stream, "Language"), 24);
+        var codec = CleanText(ReadString(stream, "Codec"), 24).ToUpperInvariant();
+        if (title.Length > 0) parts.Add(title);
+        if (lang.Length > 0 && !title.Contains(lang, StringComparison.OrdinalIgnoreCase)) parts.Add(lang);
+        if (codec.Length > 0) parts.Add(codec);
+        if (stream.TryGetProperty("IsForced", out var forcedProp) && forcedProp.ValueKind == JsonValueKind.True)
+        {
+            parts.Add("Forced");
+        }
+        else if (stream.TryGetProperty("IsDefault", out var defProp) && defProp.ValueKind == JsonValueKind.True)
+        {
+            parts.Add("Default");
+        }
+
+        return parts.Count > 0 ? CleanText(string.Join(" · ", parts), 100) : fallback;
+    }
+
+    private static string? PackTrackLabels(List<(int Index, string Label)> items, int maxCount)
+    {
+        if (items.Count == 0)
+        {
+            return null;
+        }
+
+        items.Sort(static (a, b) => a.Index.CompareTo(b.Index));
+        var sb = new StringBuilder();
+        var count = 0;
+        foreach (var (_, label) in items)
+        {
+            if (count >= maxCount)
+            {
+                break;
+            }
+
+            var clean = label.Replace('\n', ' ').Trim();
+            if (clean.Length == 0)
+            {
+                continue;
+            }
+
+            if (sb.Length > 0)
+            {
+                if (sb.Length + 1 + clean.Length > 4096)
+                {
+                    break;
+                }
+
+                sb.Append('\n');
+            }
+            else if (clean.Length > 4096)
+            {
+                break;
+            }
+
+            sb.Append(clean);
+            count++;
+        }
+
+        return sb.Length > 0 ? sb.ToString() : null;
     }
 
     internal static string? ResolveExtension(string? filePath, string? container)

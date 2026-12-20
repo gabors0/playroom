@@ -19,7 +19,8 @@ internal sealed record RoomCommand(RoomAction Action, Guid Target = default, str
     bool? Flag = null);
 
 /// <summary>Non-secret Jellyfin identity shared in a room so matching clients can stream directly.</summary>
-internal sealed record JellyfinRef(string ServerId, string ItemId, string? MediaSourceId = null);
+internal sealed record JellyfinRef(string ServerId, string ItemId, string? MediaSourceId = null,
+    string? AudioTrackLabels = null, string? SubtitleTrackLabels = null);
 
 /// <summary>A shared file descriptor. Only the uploader knows its filesystem path.</summary>
 internal sealed record MediaOffer(Guid FileId, long Size, string Extension, TrackMetadata Metadata,

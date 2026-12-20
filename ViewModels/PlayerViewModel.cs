@@ -11,6 +11,32 @@ using playroom.Services;
 
 namespace playroom.ViewModels;
 
+/// <summary>One selectable audio or caption row shown in video track menus.</summary>
+public sealed class MediaTrackChoiceViewModel : ViewModelBase
+{
+    private bool _isSelected;
+
+    public MediaTrackChoiceViewModel(int id, string label, bool isSelected, bool isOff, ICommand selectCommand)
+    {
+        Id = id;
+        Label = label;
+        _isSelected = isSelected;
+        IsOff = isOff;
+        SelectCommand = selectCommand;
+    }
+
+    public int Id { get; }
+    public string Label { get; }
+    public bool IsOff { get; }
+    public ICommand SelectCommand { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        internal set => SetProperty(ref _isSelected, value);
+    }
+}
+
 /// <summary>
 /// Controls local audio playback over the room queue via IMediaPlayer (LibVLCSharp at runtime).
 /// </summary>
@@ -81,6 +107,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private MediaQualityInfo? _engineQuality;
     private int _qualityVersion;
     private string _mediaQualityText = string.Empty;
+    private int _activeAudioTrackId = -1;
+    private int _activeSubtitleTrackId = -1;
+    private int _lastSelectedSubtitleTrackId = -1;
+    private bool _textSubtitlesUnavailable;
 
     internal RoomSession? Session
     {
@@ -119,6 +149,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.PlaybackError += OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged += OnMediaExternalAudioChanged;
         _mediaPlayer.MediaQualityChanged += OnMediaQualityChanged;
+        _mediaPlayer.TracksChanged += OnMediaTracksChanged;
 
         _bufferingTimer.Tick += (_, _) => EvaluateBuffering();
 
@@ -129,6 +160,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         NextCommand = new RelayCommand(Next);
         PreviousCommand = new RelayCommand(Previous);
         ToggleMuteCommand = new RelayCommand(ToggleMute);
+        ToggleSubtitlesCommand = new RelayCommand(ToggleSubtitles);
     }
 
     public event Action<string>? ErrorOccurred;
@@ -143,6 +175,38 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     public ICommand PreviousCommand { get; }
 
     public ICommand ToggleMuteCommand { get; }
+
+    public ICommand ToggleSubtitlesCommand { get; }
+
+    public ObservableCollection<MediaTrackChoiceViewModel> AudioTracks { get; } = new();
+
+    public ObservableCollection<MediaTrackChoiceViewModel> SubtitleTracks { get; } = new();
+
+    public bool HasMultipleAudioTracks => AudioTracks.Count > 1;
+
+    public bool HasSubtitleTracks => SubtitleTracks.Count > 1;
+
+    public bool AreSubtitlesActive => _activeSubtitleTrackId >= 0;
+
+    public bool TextSubtitlesUnavailable => _textSubtitlesUnavailable;
+
+    public string AudioTrackTooltip
+    {
+        get
+        {
+            var active = AudioTracks.FirstOrDefault(t => t.IsSelected);
+            return active is not null ? $"Audio track · {active.Label}" : "Audio track";
+        }
+    }
+
+    public string SubtitleTrackTooltip
+    {
+        get
+        {
+            var active = SubtitleTracks.FirstOrDefault(t => t.IsSelected);
+            return active is not null ? $"Captions (C) · {active.Label}" : "Captions (C)";
+        }
+    }
 
     public bool IsEngineAvailable => _mediaPlayer.IsAvailable;
     public string EngineWarning => _mediaPlayer.UnavailableReason ?? "Media playback is unavailable.";
@@ -198,6 +262,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             ResetStallHistory();
             RefreshBufferedPosition(force: true);
             RefreshTrackQuality(value);
+            ClearTracks();
         }
     }
 
@@ -930,6 +995,82 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.Stop();
         IsPlaying = false;
         CurrentTrack = null;
+        ClearTracks();
+    }
+
+    public bool SelectAudioTrack(int trackId)
+    {
+        if (_disposed || CurrentTrack is null || trackId < 0)
+        {
+            return false;
+        }
+
+        if (!_mediaPlayer.SetAudioTrack(trackId))
+        {
+            return false;
+        }
+
+        // give the decoder a brief settle window so switching audio tracks does not trigger a drift seek
+        _nextCorrectionMs = Math.Max(_nextCorrectionMs, Environment.TickCount64 + 1500);
+        _activeAudioTrackId = trackId;
+        foreach (var item in AudioTracks)
+        {
+            item.IsSelected = item.Id == trackId;
+        }
+
+        OnPropertyChanged(nameof(AudioTrackTooltip));
+        return true;
+    }
+
+    public bool SelectSubtitleTrack(int trackId)
+    {
+        if (_disposed || CurrentTrack is null || trackId < -1)
+        {
+            return false;
+        }
+
+        if (!_mediaPlayer.SetSubtitleTrack(trackId))
+        {
+            return false;
+        }
+
+        _activeSubtitleTrackId = trackId;
+        if (trackId >= 0)
+        {
+            _lastSelectedSubtitleTrackId = trackId;
+        }
+
+        foreach (var item in SubtitleTracks)
+        {
+            item.IsSelected = item.Id == trackId;
+        }
+
+        OnPropertyChanged(nameof(AreSubtitlesActive));
+        OnPropertyChanged(nameof(SubtitleTrackTooltip));
+        return true;
+    }
+
+    public void ToggleSubtitles()
+    {
+        if (!HasSubtitleTracks)
+        {
+            return;
+        }
+
+        if (AreSubtitlesActive)
+        {
+            SelectSubtitleTrack(-1);
+            return;
+        }
+
+        var preferred = _lastSelectedSubtitleTrackId >= 0
+            ? SubtitleTracks.FirstOrDefault(t => !t.IsOff && t.Id == _lastSelectedSubtitleTrackId)
+            : null;
+        var next = preferred ?? SubtitleTracks.FirstOrDefault(t => !t.IsOff);
+        if (next is not null)
+        {
+            SelectSubtitleTrack(next.Id);
+        }
     }
 
     public void Dispose()
@@ -951,6 +1092,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.PlaybackError -= OnMediaPlaybackError;
         _mediaPlayer.ExternalAudioChanged -= OnMediaExternalAudioChanged;
         _mediaPlayer.MediaQualityChanged -= OnMediaQualityChanged;
+        _mediaPlayer.TracksChanged -= OnMediaTracksChanged;
 
         _mediaPlayer.Dispose();
     }
@@ -1655,6 +1797,107 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _engineQuality = quality;
             UpdateMediaQualityText();
         });
+    }
+
+    private void OnMediaTracksChanged(MediaTracksSnapshot snapshot)
+    {
+        var version = _loadVersion;
+        _dispatchToUi(() =>
+        {
+            if (_disposed || version != _loadVersion || CurrentTrack is null)
+            {
+                return;
+            }
+
+            ApplyTracksSnapshot(snapshot);
+        });
+    }
+
+    private void ClearTracks()
+    {
+        var hadAudio = AudioTracks.Count > 0;
+        var hadSubtitles = SubtitleTracks.Count > 0;
+        var wasSubActive = _activeSubtitleTrackId >= 0;
+        var wasUnavailable = _textSubtitlesUnavailable;
+
+        AudioTracks.Clear();
+        SubtitleTracks.Clear();
+        _activeAudioTrackId = -1;
+        _activeSubtitleTrackId = -1;
+        _lastSelectedSubtitleTrackId = -1;
+        _textSubtitlesUnavailable = false;
+
+        if (hadAudio)
+        {
+            OnPropertyChanged(nameof(HasMultipleAudioTracks));
+            OnPropertyChanged(nameof(AudioTrackTooltip));
+        }
+
+        if (hadSubtitles || wasSubActive)
+        {
+            OnPropertyChanged(nameof(HasSubtitleTracks));
+            OnPropertyChanged(nameof(AreSubtitlesActive));
+            OnPropertyChanged(nameof(SubtitleTrackTooltip));
+        }
+
+        if (wasUnavailable)
+        {
+            OnPropertyChanged(nameof(TextSubtitlesUnavailable));
+        }
+    }
+
+    private void ApplyTracksSnapshot(MediaTracksSnapshot snapshot)
+    {
+        var audioHints = CurrentTrack?.AudioTrackHints;
+        var useAudioHints = audioHints is not null && audioHints.Count == snapshot.AudioTracks.Count;
+
+        AudioTracks.Clear();
+        for (var i = 0; i < snapshot.AudioTracks.Count; i++)
+        {
+            var option = snapshot.AudioTracks[i];
+            var label = useAudioHints ? audioHints![i] : option.Label;
+            var id = option.Id;
+            AudioTracks.Add(new MediaTrackChoiceViewModel(
+                id,
+                label,
+                isSelected: id == snapshot.ActiveAudioTrackId,
+                isOff: false,
+                selectCommand: new RelayCommand(() => SelectAudioTrack(id))));
+        }
+
+        var subtitleHints = CurrentTrack?.SubtitleTrackHints;
+        var realSubtitleCount = snapshot.SubtitleTracks.Count(t => !t.IsOff);
+        var useSubtitleHints = subtitleHints is not null && subtitleHints.Count == realSubtitleCount;
+
+        SubtitleTracks.Clear();
+        var realIndex = 0;
+        foreach (var option in snapshot.SubtitleTracks)
+        {
+            var label = !option.IsOff && useSubtitleHints ? subtitleHints![realIndex++] : option.Label;
+            var id = option.Id;
+            SubtitleTracks.Add(new MediaTrackChoiceViewModel(
+                id,
+                label,
+                isSelected: id == snapshot.ActiveSubtitleTrackId,
+                isOff: option.IsOff,
+                selectCommand: new RelayCommand(() => SelectSubtitleTrack(id))));
+        }
+
+        _activeAudioTrackId = snapshot.ActiveAudioTrackId;
+        _activeSubtitleTrackId = snapshot.ActiveSubtitleTrackId;
+        if (_activeSubtitleTrackId >= 0)
+        {
+            _lastSelectedSubtitleTrackId = _activeSubtitleTrackId;
+        }
+
+        _textSubtitlesUnavailable = snapshot.TextSubtitlesUnavailable;
+
+        OnPropertyChanged(nameof(HasMultipleAudioTracks));
+        OnPropertyChanged(nameof(HasSubtitleTracks));
+        OnPropertyChanged(nameof(AreSubtitlesActive));
+        OnPropertyChanged(nameof(TextSubtitlesUnavailable));
+        OnPropertyChanged(nameof(AudioTrackTooltip));
+        OnPropertyChanged(nameof(SubtitleTrackTooltip));
     }
 
     private void UpdateMediaQualityText()

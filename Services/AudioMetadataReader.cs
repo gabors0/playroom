@@ -71,7 +71,32 @@ public static class AudioMetadataReader
     internal static bool IsValidJellyfinRef(JellyfinRef item) =>
         IsValidJellyfinId(item.ServerId, 64) &&
         IsValidJellyfinId(item.ItemId, 64) &&
-        (item.MediaSourceId is null || IsValidJellyfinId(item.MediaSourceId, 128));
+        (item.MediaSourceId is null || IsValidJellyfinId(item.MediaSourceId, 128)) &&
+        IsValidPackedTrackLabels(item.AudioTrackLabels) &&
+        IsValidPackedTrackLabels(item.SubtitleTrackLabels);
+
+    private static bool IsValidPackedTrackLabels(string? value)
+    {
+        if (value is null)
+        {
+            return true;
+        }
+
+        if (value.Length > 4096)
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch) && ch != '\n')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     internal static bool IsValidJellyfinId(string? value, int maxLength)
     {

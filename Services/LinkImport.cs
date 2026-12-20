@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -190,8 +191,41 @@ internal static partial class LinkImport
         }
     }
 
+    internal static string BuildYouTubeSubtitleLanguages(CultureInfo? culture = null)
+    {
+        var langs = new List<string>(6);
+        void AddUnique(string code)
+        {
+            if (!langs.Any(c => c.Equals(code, StringComparison.OrdinalIgnoreCase)))
+            {
+                langs.Add(code);
+            }
+        }
+
+        var ui = culture ?? CultureInfo.CurrentUICulture;
+        var iso = ui.TwoLetterISOLanguageName;
+        if (iso.Length == 2 && iso.All(char.IsAsciiLetter) &&
+            !iso.Equals("iv", StringComparison.OrdinalIgnoreCase) &&
+            !iso.Equals("en", StringComparison.OrdinalIgnoreCase))
+        {
+            AddUnique(iso.ToLowerInvariant());
+            var full = ui.Name;
+            if (full.Length is >= 4 and <= 12 && !full.Equals(iso, StringComparison.OrdinalIgnoreCase) &&
+                full.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+            {
+                AddUnique(full);
+            }
+        }
+
+        AddUnique("en");
+        AddUnique("en-US");
+        AddUnique("en-GB");
+        langs.Add("-live_chat");
+        return string.Join(',', langs);
+    }
+
     internal static string[] BuildDownloadArguments(MediaLink link, int quality, bool audioOnly,
-        string ffmpeg, string runtime)
+        string ffmpeg, string runtime, CultureInfo? uiCulture = null)
     {
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
         var args = new List<string>
@@ -221,6 +255,16 @@ internal static partial class LinkImport
             args.Add("--format-sort-force");
             args.Add("-S");
             args.Add($"res:{quality},proto:https,vcodec:h264,acodec:aac,fps");
+            if (link.Provider == "YouTube")
+            {
+                // embed manual creator captions for English + the local UI language without triggering 429 wildcards
+                args.Add("--write-subs");
+                args.Add("--embed-subs");
+                args.Add("--sub-format");
+                args.Add("srt/vtt/best");
+                args.Add("--sub-langs");
+                args.Add(BuildYouTubeSubtitleLanguages(uiCulture));
+            }
         }
 
         args.Add("-o");

@@ -33,6 +33,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _fullscreenIdle = new() { Interval = TimeSpan.FromSeconds(2.5) };
     private static readonly Cursor HiddenCursor = new(StandardCursorType.None);
     private IPointer? _fullscreenPointer;
+    private int _openVideoTrackFlyouts;
+    private FlyoutBase? _activeTrackFlyout;
 
     public MainWindow()
     {
@@ -246,8 +248,9 @@ public partial class MainWindow : Window
 
     private void OnFullscreenIdle(object? sender, EventArgs e)
     {
-        // keep an active drag or quality popup usable even when the pointer is stationary
+        // keep an active drag, quality popup or track flyout usable even when the pointer is stationary
         if (FullscreenQuality.IsDropDownOpen ||
+            _openVideoTrackFlyouts > 0 ||
             _fullscreenPointer?.Captured is Visual captured && FullscreenControls.IsVisualAncestorOf(captured))
             return;
 
@@ -259,6 +262,27 @@ public partial class MainWindow : Window
         }
         FullscreenControls.IsVisible = false;
         FullscreenVideoOverlay.Cursor = HiddenCursor;
+    }
+
+    private void OnVideoTrackFlyoutOpened(object? sender, EventArgs e)
+    {
+        _openVideoTrackFlyouts++;
+        _activeTrackFlyout = sender as FlyoutBase;
+        if (_viewModel?.ShowVideoLarge == true) ShowFullscreenControls();
+    }
+
+    private void OnVideoTrackFlyoutClosed(object? sender, EventArgs e)
+    {
+        _openVideoTrackFlyouts = Math.Max(0, _openVideoTrackFlyouts - 1);
+        if (ReferenceEquals(_activeTrackFlyout, sender))
+        {
+            _activeTrackFlyout = null;
+        }
+    }
+
+    private void OnTrackChoiceClick(object? sender, RoutedEventArgs e)
+    {
+        _activeTrackFlyout?.Hide();
     }
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -1108,6 +1132,15 @@ public partial class MainWindow : Window
                 if (_viewModel.Player.HasVideo)
                 {
                     _viewModel.MaximizeVideoCommand.Execute(null);
+                    e.Handled = true;
+                }
+
+                return;
+
+            case Key.C:
+                if (_viewModel.Player.HasSubtitleTracks)
+                {
+                    _viewModel.Player.ToggleSubtitlesCommand.Execute(null);
                     e.Handled = true;
                 }
 

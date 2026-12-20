@@ -20,11 +20,14 @@ internal sealed class LocalMediaProxy : IDisposable
     private readonly Func<Guid, MediaOffer?> _lookup;
     private readonly Func<Guid, int, CancellationToken, Task<byte[]>> _read;
     private readonly string _origin;
+    private readonly TimeSpan _readTimeout;
 
-    public LocalMediaProxy(Func<Guid, MediaOffer?> lookup, Func<Guid, int, CancellationToken, Task<byte[]>> read)
+    public LocalMediaProxy(Func<Guid, MediaOffer?> lookup, Func<Guid, int, CancellationToken, Task<byte[]>> read,
+        TimeSpan? readTimeout = null)
     {
         _lookup = lookup;
         _read = read;
+        _readTimeout = readTimeout ?? TimeSpan.FromSeconds(20);
         _listener.Start();
         _origin = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
         _ = Task.Run(AcceptAsync);
@@ -156,7 +159,7 @@ internal sealed class LocalMediaProxy : IDisposable
             try
             {
                 using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-                readTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+                readTimeout.CancelAfter(_readTimeout);
                 bytes = await _read(id, index, readTimeout.Token);
             }
             catch (Exception ex) when (!headersSent && !_stop.IsCancellationRequested && RoomMedia.IsTransferError(ex))

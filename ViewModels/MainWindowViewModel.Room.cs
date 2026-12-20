@@ -449,6 +449,8 @@ public partial class MainWindowViewModel
             Player.ApplyPlayback(update.Playback);
         }
 
+        ApplyPlaybackActivity(update);
+
         if (update.Buffering is not null)
         {
             FinishBufferingUpdate(wasWaiting);
@@ -744,6 +746,7 @@ public partial class MainWindowViewModel
     {
         CancelImport();
         ResetRoomBufferingState();
+        ClearPlaybackActivity();
         _members.Clear();
         Player.Session = null;
         SyncDetails.StopHistory();

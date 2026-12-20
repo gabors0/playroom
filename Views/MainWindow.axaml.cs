@@ -122,6 +122,7 @@ public partial class MainWindow : Window
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _viewModel.ChatMessages.CollectionChanged += OnChatMessagesChanged;
             _viewModel.Player.PropertyChanged += OnPlayerPropertyChanged;
+            _viewModel.PlaybackActivityShown += ShowFullscreenControls;
 
             if (_isWideLayout is not null)
             {
@@ -145,6 +146,7 @@ public partial class MainWindow : Window
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.ChatMessages.CollectionChanged -= OnChatMessagesChanged;
         _viewModel.Player.PropertyChanged -= OnPlayerPropertyChanged;
+        _viewModel.PlaybackActivityShown -= ShowFullscreenControls;
         _viewModel.SyncDetails.Close();
         _viewModel.Player.Stop();
         _viewModel = null;
@@ -696,14 +698,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        var audioFileType = new FilePickerFileType("Music and video")
+        var audioFileType = new FilePickerFileType("Media files")
         {
             Patterns = AudioMetadataReader.SupportedExtensions.Select(ext => $"*{ext}").ToArray(),
         };
 
         var files = await storageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Add music or video",
+            Title = "Add media",
             AllowMultiple = true,
             FileTypeFilter = [audioFileType, FilePickerFileTypes.All],
         });

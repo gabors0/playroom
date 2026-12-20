@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Playroom
-Comment=Listen to music together in sync
+Name=playroom
+Comment=Watch and listen to media together in sync
 Exec=playroom
 Icon=playroom
 Categories=AudioVideo;Player;

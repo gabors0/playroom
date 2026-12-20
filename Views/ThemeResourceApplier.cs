@@ -31,7 +31,7 @@ internal readonly record struct ThemePaletteInput(
     DokiPaletteColors? DokiPalette = null,
     double BackgroundOpacity = 0.30);
 
-/// <summary>Applies runtime Semi.Avalonia accent, AMOLED black, Doki palette and Playroom surface resources.</summary>
+/// <summary>Applies runtime Semi.Avalonia accent, AMOLED black, Doki palette and playroom surface resources.</summary>
 internal static class ThemeResourceApplier
 {
     private static readonly Color StockSemiLightBlue = Color.Parse("#0064FA");

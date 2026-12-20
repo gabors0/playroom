@@ -1,10 +1,10 @@
 # playroom
 
-A cross-platform desktop app for watching videos and listening to music together in private rooms, in sync. Built with [Avalonia UI](https://avaloniaui.net/) on .NET 10, developed on Linux and Windows.
+A cross-platform desktop app for watching and listening to media together in private rooms, in sync. Built with [Avalonia UI](https://avaloniaui.net/) on .NET 10, developed on Linux and Windows.
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Phase 9 · Video, music and themes.** Watch videos or listen to music together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Online rooms use a [signaling server](Signaling/README.md) for introductions (defaulting to `https://playroom.gs0.workers.dev`, configurable or clearable in Settings).
+> **Phase 9 · Video, links and themes.** Watch and listen to media together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Online rooms use a [signaling server](Signaling/README.md) for introductions (defaulting to `https://playroom.gs0.workers.dev`, configurable or clearable in Settings).
 
 ## Features (current)
 
@@ -14,7 +14,7 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 - **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with in-window maximize (`T`) and fullscreen (`F`) toggles, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
 - **Clear queue** asks for confirmation before removing all items. Choose **Cancel** or press `Esc` to keep playing.
 - **Queue & metadata** accepts dropped video and audio files, **Add files** (`Ctrl+O`), and public links. The app reads media tags, displays embedded album covers on the device that has the original, and can show concise audio/video quality details in the status bar.
-- **Playback** supports local and imported video and audio in-app with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Everyone controls their own volume and mute.
+- **Playback** supports local and imported video and audio in-app with LibVLCSharp. Owners and Admins can play, pause, seek, skip and edit the queue. Members can also add items. Everyone controls their own volume and mute. When anyone plays, pauses, seeks or skips, a short label with their name (or **You**, also in solo mode) appears across the middle of the video (rewinds and previous on the left, play and pause in the centre, skips ahead and next on the right). Someone else's action also reveals the video controls. For songs, the label appears centred just above the playback bar. Pause labels stay until playback resumes, and the rest fade after two seconds.
 - **Room & Chat tabs** show connected members, live chat, and room controls (including an optional **Pause on buffer** toggle for video playback, controllable by Owners and Admins and visible to everyone). The owner can change roles or remove members. New and manual joins start as Guests.
 - **Automatic reconnect** restores the latest queue, playback position and previous role after a short interruption. Leave the room to stop retrying.
 - **Synchronized playback** schedules starts and seeks on the host's clock. Late joiners catch up after buffering. Large timing differences trigger a local correction. Any member can right-click a queue item and choose **Sync now** to cache it locally ahead of background prefetch or immediately realign the current item locally, or open **Sync details** (also available from the player bar and over maximized or fullscreen video) to see the overall status, two-minute charts and live sync, clock, transfer and bitrate diagnostics, and copy a privacy-safe report.
@@ -49,22 +49,22 @@ Debug builds include Avalonia's developer tools (press `F12` in the running app)
 ### Share a video or song
 
 1. In a room or in Local mode, paste or drop a public HTTPS link into the queue. Supported link formats include YouTube videos and Shorts, TikTok videos, Vimeo videos, Dailymotion videos and SoundCloud tracks. Other web pages work when the video is in the page itself (a `<video>` tag, `og:video` or an HLS/DASH stream). Direct audio file links are added as songs. Pages that load their player with scripts, DRM services and links to your own machine or local network do not work. Only share media you have permission to share.
-2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. The person adding the link prepares one temporary file before it appears in the queue. You can cancel during preparation. Other members receive media through the room and need no extra tools.
+2. Choose **Audio only** or a preferred video resolution and select **Set up links** if prompted, or **Add link** if the tools are ready. When the provider reports file sizes, as YouTube does, the item appears in the queue within seconds and can play while the rest downloads. Other links download in full first. You can cancel during preparation. Other members receive media through the room and need no extra tools.
 3. The owner or an Admin can double-click the item to play it for everyone. Use **Maximize in window** (`T`) to fill the app window while keeping it resizable, **Enter fullscreen** (`F`) for fullscreen, switch freely between them, and press `Esc` to restore the queue. The video overlay controls and cursor hide after 2.5 seconds of inactivity, even when paused. Move the pointer or press a key to bring them back.
 
 To search YouTube, type a title, song or artist in the same box. It shows up to ten results. **Songs** finds album versions on YouTube Music, which often sound better than old video uploads, and adds them as audio. **Videos** searches all of YouTube, including music videos and live versions. Check the title, artist and duration or use **Preview** to open a result on YouTube. Select **+ Audio** or pick a resolution under **+ Video** on the version you want. Only the search text goes into the search, without signing in. If song search is unavailable, use **Videos** or paste a YouTube Music link. Results stay on your device until you add one.
 
 **Video quality** defaults to 1080p and offers 360p through 2160p. The app asks for the closest available resolution at or below your preference and can use the smallest available higher format if necessary. The queue shows the actual resolution when provided. FFmpeg combines separate video and audio without re-encoding. To change the current video, hover over its top left, choose a resolution and select **Apply**. The person who imported it needs queue editing permission. The old copy keeps playing while the replacement downloads. Everyone switches at the same queue position and playback time.
 
-The importer accepts one item at a time with a ten-minute timeout and no size limit beyond free disk space. Combining separate streams can temporarily need twice the file size on disk. Live streams, playlist downloads, protected media and sign-in flows are unsupported. Provider restrictions, format availability and network conditions can prevent individual imports. Removing an import or leaving the room releases the temporary source. In Local mode, clear the queue or close the app.
+The importer prepares one item at a time and has no size limit beyond free disk space. A streamed link is remuxed into Matroska as it arrives, padded to the size announced to the room when it finishes, and only fails if its download stalls for two minutes. Playback or seeking past the downloaded part waits for it, including for other members. A complete download has a ten-minute timeout, and combining separate streams can temporarily need twice the file size on disk. Live streams, playlist downloads, protected media and sign-in flows are unsupported. Provider restrictions, format availability and network conditions can prevent individual imports. Removing an import or leaving the room releases the temporary source. In Local mode, clear the queue or close the app.
 
 The importer looks for [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/) and a [supported JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS) in the app's local `tools` directory and on `PATH`. On Windows and Linux x64, **Set up links** downloads missing tools from GitHub releases, including [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1), and checks pinned SHA-256 hashes. It uses Deno if available, otherwise Node, and downloads Deno if neither is installed. Tools live beside `settings.json` in the `tools` subdirectory. Other architectures need a compatible local installation.
 
 ### Spotify song links
 
-Paste a link to one Spotify song in the queue or search box, and Playroom looks up its title and artist on Spotify's public embed page, then searches YouTube Music for it, or regular YouTube if there is no match. Pick the version you want to add it to the queue. URIs such as `spotify:track:…` also work.
+Paste a link to one Spotify song in the queue or search box, and playroom looks up its title and artist on Spotify's public embed page, then searches YouTube Music for it, or regular YouTube if there is no match. Pick the version you want to add it to the queue. URIs such as `spotify:track:…` also work.
 
-Playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists, podcasts, Jam invites and shortened `spotify.link` addresses are not supported.
+playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists, podcasts, Jam invites and shortened `spotify.link` addresses are not supported.
 
 ### Watch or listen on two computers
 
@@ -85,7 +85,7 @@ Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a 
 
 1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Older profiles with a blank address pick up the default. Clearing the address and selecting **Save** disables online invites across restarts.
 2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create invite code**. Share this temporary code privately.
-3. The guest enters the invite code and optional password under **Join a room** and selects **Join with code**. Playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
+3. The guest enters the invite code and optional password under **Join a room** and selects **Join with code**. playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
 4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.
 
 Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.
@@ -113,7 +113,7 @@ Each player compares its reported position with the room timeline. Differences b
 Close any existing localhost room first so the default port is available.
 
 ```sh
-dotnet run --project Tests/Playroom.Integration.csproj
+dotnet run --project Tests/playroom.Integration.csproj
 ```
 
 The test starts two headless Avalonia windows in separate processes using LibVLC, generated WAV files and isolated settings. It checks admission, role changes, chat, queue editing, playback timing, seeking, automatic advance, reconnect after a forced drop, member removal and shutdown. It also stalls a chunk during playback, checks exact HTTP response bytes and cache eviction, and routes an upload through the host to a third listener. Sync checks cover different clock offsets, delayed replies, cancelled starts and buffering past a deadline. The test moves a running LibVLC client four seconds behind and ahead, then checks that it returns to within 250 ms of the timeline.
@@ -121,12 +121,12 @@ The test starts two headless Avalonia windows in separate processes using LibVLC
 To exercise LAN hosting, run the following on a trusted network. This adds a temporary password-protected room on a private IPv4 interface and checks encrypted LAN joining, playback in another process, permissions and recovery on the same machine.
 
 ```sh
-dotnet run --project Tests/Playroom.Integration.csproj -- --lan
+dotnet run --project Tests/playroom.Integration.csproj -- --lan
 ```
 
 For WebRTC, run [the desktop integration test](Signaling/README.md#checks) from `Signaling/`. It uses a temporary local Worker, real WebRTC channels and two LibVLC processes. It exercises mixed TCP and WebRTC membership, fragmented queues, upload relay, drift correction, role recovery and code retirement. It requires no public Worker or external STUN service.
 
-For an optional live test with the link tools installed, run `dotnet run --project Tests/Playroom.Integration.csproj -- --links "<public-video-url>"`. This contacts the provider and checks two players, pause, resize, seek, resume and cleanup. To inspect the desktop layouts without external downloads, run `dotnet run --project Tests/Playroom.Integration.csproj -- --preview "<output-directory>"`. Append a local video path to include playback screenshots.
+For an optional live test with the link tools installed, run `dotnet run --project Tests/playroom.Integration.csproj -- --links "<public-video-url>"`. This contacts the provider and checks two players, pause, resize, seek, resume and cleanup. To inspect the desktop layouts without external downloads, run `dotnet run --project Tests/playroom.Integration.csproj -- --preview "<output-directory>"`. Append a local video path to include playback screenshots.
 
 ### Check the files before packaging
 
@@ -153,7 +153,7 @@ The [Package workflow](.github/workflows/package.yml) builds an AppImage with VL
 
 ### Settings location
 
-Playroom saves to `settings.json` in the user's local data directory. On Linux, an absolute `XDG_DATA_HOME` overrides the default location. Each save replaces the file after the new copy is complete. If saving fails, Settings warns that changes only apply to this session.
+playroom saves to `settings.json` in the user's local data directory. On Linux, an absolute `XDG_DATA_HOME` overrides the default location. Each save replaces the file after the new copy is complete. If saving fails, Settings warns that changes only apply to this session.
 
 | OS      | Path                                      |
 | ------- | ----------------------------------------- |

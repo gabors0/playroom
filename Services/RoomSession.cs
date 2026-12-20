@@ -472,7 +472,9 @@ internal sealed class RoomSession : IDisposable
                 playback.AtMs < 0 || playback.AtMs > hostMs + 10_000) ||
             update.Buffering is { } buffering && (buffering.WaitingMembers is null ||
                 buffering.WaitingMembers.Length > 17 ||
-                buffering.WaitingMembers.Distinct().Count() != buffering.WaitingMembers.Length))
+                buffering.WaitingMembers.Distinct().Count() != buffering.WaitingMembers.Length) ||
+            update.Activity is { } activity && (string.IsNullOrWhiteSpace(activity.Name) || activity.Name.Length > 48 ||
+                !Enum.IsDefined(activity.Kind) || activity.PositionMs < 0))
         {
             throw new InvalidDataException("Invalid room data.");
         }
@@ -481,7 +483,7 @@ internal sealed class RoomSession : IDisposable
     private static bool IsEmptyUpdate(RoomUpdate update) =>
         update.Welcome is null && update.Members is null && update.Queue is null &&
         update.Playback is null && update.Message is null && update.Error is null &&
-        update.RejectedFiles is null && update.Buffering is null;
+        update.RejectedFiles is null && update.Buffering is null && update.Activity is null;
 
     private static async Task SendAsync(MediaPeer peer, RoomPacket message)
     {

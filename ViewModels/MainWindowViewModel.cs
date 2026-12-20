@@ -522,10 +522,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
         Player.SetSubtitleScale(_subtitleScale);
         Player.ErrorOccurred += ShowStatusError;
+        Player.SoloActivity += OnSoloActivity;
         Player.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
             {
+                SyncPlaybackActivityWithPlayer();
                 if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
@@ -536,9 +538,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             {
                 if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
+                NotifyPlaybackActivitySurfaces();
             }
             if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
             {
+                SyncPlaybackActivityWithPlayer();
                 OnPropertyChanged(nameof(WindowTitle));
                 OnPropertyChanged(nameof(ShowVideoPausedText));
             }
@@ -935,7 +939,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Player.OnTrackRemoved(track);
         Queue.Remove(track);
-        if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import.Import);
+        if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import);
     }
 
     private void ConfirmClearQueue()

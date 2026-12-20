@@ -202,7 +202,7 @@ public partial class MainWindowViewModel
         : "";
 
     public string UpdateTooltip => _availableUpdate is { } info
-        ? $"Playroom {info.TagName} - open release on GitHub"
+        ? $"playroom {info.TagName} - open release on GitHub"
         : "";
 
     public string UpdateCheckStatus
@@ -549,12 +549,27 @@ public partial class MainWindowViewModel
 
     private void ClearSoloImports()
     {
-        foreach (var item in _soloImports.Values) LinkImport.Discard(item.Import);
+        foreach (var item in _soloImports.Values) LinkImport.Discard(item);
         _soloImports.Clear();
         OnPropertyChanged(nameof(CacheDetails));
     }
 
     private void CancelImport() => _import?.Cancel();
+
+    // shows download progress for a solo link that plays while it is still arriving
+    private void WatchSoloStream(QueueTrackViewModel item, LinkStream stream)
+    {
+        item.CachedPercent = stream.Percent;
+        stream.Progressed += percent => Dispatcher.UIThread.Post(() =>
+        {
+            item.CachedPercent = percent;
+            if (ReferenceEquals(item, Player.CurrentTrack)) Player.RefreshBufferedPosition(force: percent == 100);
+        });
+        stream.Failed += message => Dispatcher.UIThread.Post(() =>
+        {
+            if (_soloImports.ContainsKey(item)) ShowStatusError(message);
+        });
+    }
 
     private async Task<bool> ImportAsync(QueueTrackViewModel? replace = null, string? urlOverride = null,
         bool? audioOnlyOverride = null)
@@ -608,14 +623,15 @@ public partial class MainWindowViewModel
             }
             else
             {
-                var item = new QueueTrackViewModel(MediaSource.FromFile(track.Path), track.Offer.Metadata, UserName);
+                var item = new QueueTrackViewModel(track.Source, track.Offer.Metadata, UserName);
                 _soloImports.Add(item, track);
+                if (track.Stream is { } stream) WatchSoloStream(item, stream);
                 if (replace == null) Queue.Add(item);
                 else
                 {
                     Queue[Queue.IndexOf(replace)] = item;
                     Player.ReplaceLocalVideo(item);
-                    if (_soloImports.Remove(replace, out var previous)) LinkImport.Discard(previous.Import);
+                    if (_soloImports.Remove(replace, out var previous)) LinkImport.Discard(previous);
                 }
             }
             track = null;
@@ -633,7 +649,7 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            LinkImport.Discard(track?.Import);
+            LinkImport.Discard(track);
             _import = null;
             LinkStatus = "";
             OnPropertyChanged(nameof(IsImporting));

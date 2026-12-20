@@ -57,11 +57,11 @@ jobs:
           sudo apt-get purge -y 'libvlc*' 'vlc-*'
           cp -r "$RUNNER_TEMP/appimage/AppDir/app" "$RUNNER_TEMP/smoke"
           cd "$RUNNER_TEMP"/playroom-preflight-*/runner
-          cp Playroom.Integration Playroom.Integration.{dll,deps.json,runtimeconfig.json} \
+          cp playroom.Integration playroom.Integration.{dll,deps.json,runtimeconfig.json} \
             Avalonia.Headless.dll "$RUNNER_TEMP/smoke/"
           cd "$RUNNER_TEMP/smoke"
           if find vlc -name '*.so*' -exec ldd {} + | grep 'not found'; then exit 1; fi
-          ./Playroom.Integration --smoke
+          ./playroom.Integration --smoke
 
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
@@ -130,5 +130,5 @@ jobs:
         run: |
           ls -l files
           gh release create "$GITHUB_REF_NAME" files/playroom-linux-x64.AppImage files/playroom-win-x64.zip \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Playroom $GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "playroom $GITHUB_REF_NAME" \
             --notes "Test build. **Windows:** extract the whole zip, then run \`playroom.exe\`. **Linux:** make the AppImage executable, then run it."

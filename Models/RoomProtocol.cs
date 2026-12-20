@@ -35,8 +35,11 @@ internal sealed record MediaOffer(Guid FileId, long Size, string Extension, Trac
 /// <summary>Requests one aligned chunk, including a possibly shorter last chunk.</summary>
 internal sealed record ChunkRequest(Guid RequestId, Guid FileId, int Index);
 
-/// <summary>Replies to exactly one request. A missing payload means the chunk is unavailable.</summary>
-internal sealed record ChunkData(Guid RequestId, byte[]? Bytes);
+/// <summary>
+/// Replies to exactly one request. A missing payload means the chunk is unavailable,
+/// unless Pending says the uploader is still downloading it and the request can be retried.
+/// </summary>
+internal sealed record ChunkData(Guid RequestId, byte[]? Bytes, bool Pending = false);
 
 /// <summary>Reports a playable prefix or a complete cached file to the host.</summary>
 internal sealed record BufferState(Guid FileId, bool Complete);
@@ -73,7 +76,16 @@ internal sealed record Welcome(Guid MemberId, string RoomName, string Code, bool
 /// <summary>Room-wide auto-pause-on-buffer setting and members currently holding video playback.</summary>
 internal sealed record RoomBuffering(bool PauseOnBuffer, bool Waiting, Guid[] WaitingMembers);
 
+/// <summary>Kinds of playback change a member can make that others see as a short on-screen label.</summary>
+internal enum PlaybackActivityKind
+{
+    Play, Pause, Resume, SeekForward, SeekBackward, Previous, Next
+}
+
+/// <summary>Host-stamped record of who changed playback, sent alongside the resulting playback state.</summary>
+internal sealed record PlaybackActivity(Guid MemberId, string Name, PlaybackActivityKind Kind, long PositionMs = 0);
+
 /// <summary>The first update is complete. Subsequent updates contain only changed sections.</summary>
 internal sealed record RoomUpdate(Welcome? Welcome = null, RoomMember[]? Members = null,
     RoomTrack[]? Queue = null, Playback? Playback = null, RoomMessage? Message = null, string? Error = null,
-    Guid[]? RejectedFiles = null, RoomBuffering? Buffering = null);
+    Guid[]? RejectedFiles = null, RoomBuffering? Buffering = null, PlaybackActivity? Activity = null);

@@ -11,7 +11,13 @@ namespace playroom.Services;
 
 /// <summary>Local information held only by the window that selected the file.</summary>
 internal sealed record LocalTrack(string Path, MediaOffer Offer, DateTime ModifiedUtc, DirectoryInfo? Import = null,
-    MediaLink? Link = null);
+    MediaLink? Link = null, LinkStream? Stream = null)
+{
+    // a link that is still downloading plays through its own range endpoint, which waits for missing data
+    public MediaSource Source => Stream is { } stream
+        ? MediaSource.FromUri(stream.Url, MediaSource.VideoExtension(Offer.Extension))
+        : MediaSource.FromFile(Path);
+}
 
 /// <summary>Resolves queued file IDs, relays uploads through the host and feeds the local player.</summary>
 internal sealed class RoomMedia : IDisposable
@@ -20,6 +26,8 @@ internal sealed class RoomMedia : IDisposable
     internal const int DefaultLargeFileThreshold = 2048;
     internal const int DefaultReadAheadChunks = 512;
     internal const int DefaultPrefetchConcurrency = 4;
+    // how long an uploader holds a request for a part of a link that is still downloading
+    internal static readonly TimeSpan PendingWait = TimeSpan.FromSeconds(3);
     private const int DefaultJellyfinBlockChunks = 8;
     private const int LargeJellyfinBlockChunks = 16;
 
@@ -103,7 +111,9 @@ internal sealed class RoomMedia : IDisposable
         _cache = new ChunkCache(cacheCapacity);
         _largeFileThreshold = largeFileThreshold;
         _readAheadChunks = Math.Clamp(readAheadChunks, 4, Math.Max(4, cacheCapacity - 4));
-        _proxy = new LocalMediaProxy(id => _files.GetValueOrDefault(id)?.File, ReadForPlayerAsync);
+        // each transfer attempt has its own timeout, while parts of a link still downloading may take longer
+        _proxy = new LocalMediaProxy(id => _files.GetValueOrDefault(id)?.File, ReadForPlayerAsync,
+            TimeSpan.FromMinutes(5));
     }
 
     public void ConfigureJellyfin(Func<string, JellyfinServerProfile?>? resolver, string? deviceId = null)
@@ -132,7 +142,7 @@ internal sealed class RoomMedia : IDisposable
     }
 
     public MediaSource Source(Guid fileId) => _files[fileId].Local is { } local
-        ? MediaSource.FromFile(local.Path)
+        ? local.Source
         : MediaSource.FromUri(_proxy.Url(fileId), MediaSource.VideoExtension(_files[fileId].File.Extension));
 
     public bool Retain(Guid fileId) =>
@@ -188,13 +198,19 @@ internal sealed class RoomMedia : IDisposable
     internal bool HasBufferedAhead(Guid fileId, TimeSpan position, TimeSpan duration, double requiredSeconds = 5.0,
         TimeSpan? currentPosition = null)
     {
-        if (!_files.TryGetValue(fileId, out var entry) || entry.Local is not null)
+        if (!_files.TryGetValue(fileId, out var entry))
         {
             return true;
         }
 
         var file = entry.File;
         var totalSec = duration.TotalSeconds > 0 ? duration.TotalSeconds : file.Metadata.Duration.TotalSeconds;
+        if (entry.Local is { } local)
+        {
+            return local.Stream is not { IsComplete: false } stream ||
+                stream.BufferedSeconds(totalSec) >= Math.Min(totalSec, position.TotalSeconds + requiredSeconds);
+        }
+
         int startChunk;
         var playerAnchor = entry.PlayerAnchor;
         if (playerAnchor >= 0)
@@ -246,6 +262,13 @@ internal sealed class RoomMedia : IDisposable
         var file = entry.File;
         var effectiveDuration = durationSeconds > 0 ? durationSeconds : file.Metadata.Duration.TotalSeconds;
         var clampedPos = effectiveDuration > 0 ? Math.Clamp(positionSeconds, 0, effectiveDuration) : 0;
+
+        if (entry.Local is { Stream: { IsComplete: false } stream })
+        {
+            var downloadedSec = Math.Max(0, stream.BufferedSeconds(effectiveDuration) - clampedPos);
+            var downloadedBytes = effectiveDuration > 0 ? (long)(file.Size * (downloadedSec / effectiveDuration)) : 0;
+            return new BufferAheadInfo(downloadedSec, downloadedBytes, IsWindowFull: false, ReachedEnd: false);
+        }
 
         if (entry.Local is not null)
         {
@@ -322,7 +345,9 @@ internal sealed class RoomMedia : IDisposable
 
         if (entry.Local is not null)
         {
-            return Math.Max(0, durationSeconds);
+            return entry.Local.Stream is { IsComplete: false } stream
+                ? stream.BufferedSeconds(Math.Max(0, durationSeconds))
+                : Math.Max(0, durationSeconds);
         }
 
         if (durationSeconds <= 0)
@@ -364,10 +389,10 @@ internal sealed class RoomMedia : IDisposable
             try
             {
                 // these requests share in-flight transfers with prefetch and the range proxy
-                var tasks = new List<Task>(3) { ReadAsync(entry, 0, cancellation) };
+                var tasks = new List<Task>(3) { Hint(ReadAsync(entry, 0, cancellation)) };
                 if (target > 0)
                 {
-                    tasks.Add(ReadAsync(entry, target, cancellation));
+                    tasks.Add(Hint(ReadAsync(entry, target, cancellation)));
                 }
 
                 // Jellyfin MKV/MP4 movies keep Cues/moov seek tables at the tail; warm it in parallel on direct Jellyfin streams
@@ -375,7 +400,7 @@ internal sealed class RoomMedia : IDisposable
                 if (entry.ActiveJellyfin is not null && tail > 1 && tail != target &&
                     MediaSource.VideoExtension(file.Extension))
                 {
-                    tasks.Add(ReadAsync(entry, tail, cancellation));
+                    tasks.Add(Hint(ReadAsync(entry, tail, cancellation)));
                 }
 
                 await Task.WhenAll(tasks);
@@ -385,6 +410,18 @@ internal sealed class RoomMedia : IDisposable
                 Interlocked.Decrement(ref _activeDemandReads);
             }
         }, cancellation);
+    }
+
+    // a part of a link that is still downloading is not an error here; the player waits for it instead
+    private static async Task Hint(Task<byte[]> read)
+    {
+        try
+        {
+            await read;
+        }
+        catch (ChunkPendingException)
+        {
+        }
     }
 
     // checks whether an explicit local download would fetch missing chunks for this remote item
@@ -913,7 +950,7 @@ internal sealed class RoomMedia : IDisposable
         {
             foreach (var id in rejected)
             {
-                if (_offered.Remove(id, out var item)) LinkImport.Discard(item.Import);
+                if (_offered.Remove(id, out var item)) LinkImport.Discard(item);
                 _offeredJellyfin.Remove(id);
             }
         }
@@ -931,7 +968,8 @@ internal sealed class RoomMedia : IDisposable
                     }
 
                     removed.Stop.Cancel();
-                    LinkImport.Discard(removed.Local?.Import);
+                    removed.Unwatch?.Invoke();
+                    LinkImport.Discard(removed.Local);
                     _cache.Remove(id);
                 }
             }
@@ -969,7 +1007,12 @@ internal sealed class RoomMedia : IDisposable
                             throw new InvalidDataException("Unknown upload.");
                         }
 
-                        _files[file.FileId] = new Entry(track.Id, file, track.UploaderId, original, null, null);
+                        var entry = new Entry(track.Id, file, track.UploaderId, original, null, null);
+                        _files[file.FileId] = entry;
+                        if (original.Stream is { } stream)
+                        {
+                            Watch(entry, stream);
+                        }
                     }
                 }
                 else
@@ -1102,7 +1145,23 @@ internal sealed class RoomMedia : IDisposable
 
         try
         {
-            var bytes = await ReadAsync(entry, index, token);
+            byte[] bytes;
+            while (true)
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+                attempt.CancelAfter(TimeSpan.FromSeconds(20));
+                try
+                {
+                    bytes = await ReadAsync(entry, index, attempt.Token);
+                    break;
+                }
+                catch (ChunkPendingException)
+                {
+                    // the uploader is still downloading this part of a link; wait like a slow network
+                    await Task.Delay(500, token);
+                }
+            }
+
             if (entry.Local is null)
             {
                 entry.RecordPlayerRead(index);
@@ -1411,6 +1470,12 @@ internal sealed class RoomMedia : IDisposable
             throw new InvalidDataException("Invalid audio chunk.");
         }
 
+        if (entry.Local is { Stream: { } download })
+        {
+            // answer before the requester's timeout, so it can retry instead of failing
+            return await download.ReadChunkAsync(index, PendingWait, token);
+        }
+
         if (entry.Local is { } source)
         {
             var info = new FileInfo(source.Path);
@@ -1485,6 +1550,36 @@ internal sealed class RoomMedia : IDisposable
         {
             entry.Fetches.TryRemove(index, out _);
         }
+    }
+
+    // shows the uploader's download progress for a link that is still arriving, like a remote cache
+    private void Watch(Entry entry, LinkStream stream)
+    {
+        void OnProgress(int percent)
+        {
+            Post(() =>
+            {
+                if (entry.Stop.IsCancellationRequested) return;
+                entry.DisplayedPercent = percent;
+                Progress?.Invoke(entry.File.FileId, percent, percent == 100);
+            });
+            NotifyActiveCacheChanged(entry, force: percent == 100);
+        }
+
+        void OnFailed(string message) => Post(() =>
+        {
+            if (!entry.Stop.IsCancellationRequested) Error?.Invoke(message);
+        });
+
+        stream.Progressed += OnProgress;
+        stream.Failed += OnFailed;
+        entry.Unwatch = () =>
+        {
+            stream.Progressed -= OnProgress;
+            stream.Failed -= OnFailed;
+        };
+        OnProgress(stream.Percent);
+        if (stream.Failure is { } failure) OnFailed(failure);
     }
 
     private int JellyfinBlockChunks(Entry entry) => entry.File.ChunkCount > _largeFileThreshold
@@ -1657,10 +1752,11 @@ internal sealed class RoomMedia : IDisposable
         foreach (var entry in _files.Values)
         {
             entry.Stop.Cancel();
-            LinkImport.Discard(entry.Local?.Import);
+            entry.Unwatch?.Invoke();
+            LinkImport.Discard(entry.Local);
         }
 
-        foreach (var item in _offered.Values) LinkImport.Discard(item.Import);
+        foreach (var item in _offered.Values) LinkImport.Discard(item);
         _offered.Clear();
         _offeredJellyfin.Clear();
         _files.Clear();
@@ -1690,6 +1786,7 @@ internal sealed class RoomMedia : IDisposable
         public int Percent;
         public int DisplayedPercent;
         public long LastActiveNotifyMs;
+        public Action? Unwatch;
 
         private readonly object _anchorGate = new();
         private int _playerAnchor = -1;

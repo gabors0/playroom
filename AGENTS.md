@@ -1,6 +1,6 @@
 # AGENTS.md
 
-playroom is an Avalonia desktop app (.NET 10) for listening to music together in sync, in private rooms. The same app runs as either the host or a client. For what it does, see [README.md](README.md). For architecture and roadmap questions, see [project_plan.md](project_plan.md). Read the plan only when a task needs it.
+playroom is an Avalonia desktop app (.NET 10) for watching and listening to media together in sync, in private rooms. The same app runs as either the host or a client. For what it does, see [README.md](README.md). For architecture and roadmap questions, see [project_plan.md](project_plan.md). Read the plan only when a task needs it.
 
 ## Current state
 
@@ -11,7 +11,7 @@ playroom is an Avalonia desktop app (.NET 10) for listening to music together in
   - `RoomClock` estimates host time. `PlaybackSync` schedules queue items using the host's monotonic timestamps. The player corrects drift locally and cancels pending starts when commands change.
   - `Signaling/worker.mjs` and `SignalingClient` handle temporary internet codes and WebRTC setup. `WebRtcSetup` negotiates one peer connection per guest. `WebRtcRoomTransport` carries the same room protocol as TCP, with a separate channel for chunk replies. Keep passwords, chat, queue, audio and playback traffic off the signaling connection.
   - `RoomMedia` keeps original paths local. `MediaPeer` transfers chunks by file ID through the host. `LocalMediaProxy` serves HTTP ranges from the per-session `ChunkCache` and fetches missing data on demand.
-  - Phase 9 also adds video playback, public single-item links, YouTube search (Spotify song links only supply the search text), and appearance customization in the classic desktop layout (one Theme picker: System/Light/Dark/Black AMOLED/Doki, where Doki Theme palettes bring their own accent; one Accent row of System, palette and custom-hex circles; one Background choice of None, opt-in cached Doki artwork or a local image). Only the local uploader invokes `LinkImport`. The room receives an ordinary media offer. Keep appearance preferences local.
+  - Phase 9 also adds video playback, public single-item links, YouTube search (Spotify song links only supply the search text), and appearance customization in the classic desktop layout (one Theme picker: System/Light/Dark/Black AMOLED/Doki, where Doki Theme palettes bring their own accent; one Accent row of System, palette and custom-hex circles; one Background choice of None, opt-in cached Doki artwork or a local image). Only the local uploader invokes `LinkImport`. The room receives an ordinary media offer. `LinkStream` offers a link while it still downloads, under a size padded with an EBML Void at the end, and chunks past the download get `ChunkData.Pending` replies so requesters retry. Keep appearance preferences local.
 - **Stay inside the current phase's scope.** The Phase 9 expansion brings video playback and yt-dlp links forward from the original plan. Other deferred items in `project_plan.md` remain out of scope.
 
 ## Commands
@@ -21,7 +21,7 @@ dotnet build        # must finish with 0 warnings and 0 errors
 dotnet run
 ```
 
-Run `dotnet run --project Tests/Playroom.Integration.csproj` with port 48392 available for the two-process headless LibVLC integration test.
+Run `dotnet run --project Tests/playroom.Integration.csproj` with port 48392 available for the two-process headless LibVLC integration test.
 Append `-- --lan` on a trusted network to include a temporary LAN room and a second process connecting via the machine's own private IPv4 address.
 
 For packaging checks, use PowerShell 7.4+ to run `pwsh -File Tests/Test-Publish.ps1`. Add `-SmokeTest` to exercise the local x64 target. See the [README](README.md#check-the-files-before-packaging) for build variants.

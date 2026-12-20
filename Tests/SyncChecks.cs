@@ -297,7 +297,7 @@ internal static class SyncChecks
             Playback = basePlayback with { Stalls = new StallSummary(1, 2_300, false, plentyStall with { IsActive = false }) },
             Transfer = fullWindowTransfer,
         });
-        Check(report.Contains("Playroom Sync Details") &&
+        Check(report.Contains("playroom Sync Details") &&
               report.Contains("Connection: Internet (WebRTC direct)") &&
               report.Contains("Expected host position: 1:05.0") &&
               report.Contains("Local position: 1:04.9") &&
@@ -834,7 +834,7 @@ internal static class SyncChecks
                   !client.SyncDetails.RoundTripText.Contains("Measuring"),
                 "sync details reflects live corrections, source, and clock RTT");
             var copiedReport = client.SyncDetails.BuildReportText();
-            Check(copiedReport.Contains("Playroom Sync Details") &&
+            Check(copiedReport.Contains("playroom Sync Details") &&
                   copiedReport.Contains("Corrections:") &&
                   copiedReport.Contains("Round trip:") &&
                   copiedReport.Contains("Average bitrate needed:"),

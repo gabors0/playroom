@@ -193,7 +193,7 @@ public partial class MainWindowViewModel
         : "";
 
     public string UpdateTooltip => _availableUpdate is { } info
-        ? $"Playroom {info.TagName} - open release on GitHub"
+        ? $"playroom {info.TagName} - open release on GitHub"
         : "";
 
     public string UpdateCheckStatus

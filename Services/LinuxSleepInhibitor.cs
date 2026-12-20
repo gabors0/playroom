@@ -205,7 +205,7 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
                     @interface: iface,
                     member: "Inhibit",
                     signature: "ss");
-                writer.WriteString("Playroom");
+                writer.WriteString("playroom");
                 writer.WriteString(reason);
                 request = writer.CreateMessage();
             }

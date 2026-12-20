@@ -44,8 +44,8 @@ internal sealed class MacOsSleepInhibitor : ISleepInhibitor
                 ? "PreventUserIdleDisplaySleep"
                 : "PreventUserIdleSystemSleep";
             var reason = mode == SleepInhibitMode.Video
-                ? "Playing video in Playroom"
-                : "Playing audio in Playroom";
+                ? "Playing video in playroom"
+                : "Playing audio in playroom";
 
             nint cfType = IntPtr.Zero;
             nint cfReason = IntPtr.Zero;

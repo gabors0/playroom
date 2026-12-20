@@ -1,4 +1,4 @@
-# Playroom signaling
+# playroom signaling
 
 The Worker assigns a private code to each temporary signaling room. A host and up to 16 pending peers can exchange WebRTC setup messages over WebSockets. The desktop app negotiates a direct connection for each guest and asks to join the room over that connection. The guest releases its signaling socket after admission. The host can keep the code open to accept more guests.
 
@@ -65,5 +65,5 @@ The service removes the destination ID on delivery to a guest and adds the actua
 
 - One Durable Object handles one code. It temporarily stores a generation ID, the digest of the unused host claim and an expiry time. It keeps peer IDs, counters and deadlines in [hibernating WebSocket attachments](https://developers.cloudflare.com/durable-objects/best-practices/websockets/).
 - Claiming the room consumes the token and gives the host four hours. Guest setup lasts at most two minutes and cannot outlive the room. Host exit closes all guests. [Durable Object alarms](https://developers.cloudflare.com/durable-objects/api/alarms/) clean up unused reservations and expired sockets. A new host session needs a new code.
-- The Worker doesn't persist signaling messages or provide a music, account, chat or playlist API. SDP and ICE may include network addresses, so use a trusted service.
+- The Worker doesn't persist signaling messages or provide a media, account, chat or playlist API. SDP and ICE may include network addresses, so use a trusted service.
 - The configured [Cloudflare rate limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) are approximate per location and client IP. The defaults allow 10 creations and 100 combined lookups and upgrades per minute. A throttled request receives HTTP 429.

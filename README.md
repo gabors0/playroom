@@ -1,10 +1,10 @@
 # playroom
 
-A cross-platform desktop app for watching videos and listening to music together in private rooms, in sync. Built with [Avalonia UI](https://avaloniaui.net/) on .NET 10, developed on Linux and Windows.
+A cross-platform desktop app for watching and listening to media together in private rooms, in sync. Built with [Avalonia UI](https://avaloniaui.net/) on .NET 10, developed on Linux and Windows.
 
 There is one app. Creating a room makes your instance the **host**. Joining a room makes it a **client**. Host and client are runtime roles, not separate programs.
 
-> **Phase 9 · Video, music and themes.** Watch videos or listen to music together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Online rooms use a [signaling server](Signaling/README.md) for introductions (defaulting to `https://playroom.gs0.workers.dev`, configurable or clearable in Settings).
+> **Phase 9 · Video, links and themes.** Watch and listen to media together on one computer, on a private IPv4 network, or over a direct WebRTC connection. Use the same build for everyone in a room. Online rooms use a [signaling server](Signaling/README.md) for introductions (defaulting to `https://playroom.gs0.workers.dev`, configurable or clearable in Settings).
 
 ## Features (current)
 
@@ -62,9 +62,9 @@ The importer looks for [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](http
 
 ### Spotify song links
 
-Paste a link to one Spotify song in the queue or search box, and Playroom looks up its title and artist on Spotify's public embed page, then searches YouTube Music for it, or regular YouTube if there is no match. Pick the version you want to add it to the queue. URIs such as `spotify:track:…` also work.
+Paste a link to one Spotify song in the queue or search box, and playroom looks up its title and artist on Spotify's public embed page, then searches YouTube Music for it, or regular YouTube if there is no match. Pick the version you want to add it to the queue. URIs such as `spotify:track:…` also work.
 
-Playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists, podcasts, Jam invites and shortened `spotify.link` addresses are not supported.
+playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists, podcasts, Jam invites and shortened `spotify.link` addresses are not supported.
 
 ### Watch or listen on two computers
 
@@ -85,7 +85,7 @@ Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a 
 
 1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Older profiles with a blank address pick up the default. Clearing the address and selecting **Save** disables online invites across restarts.
 2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create invite code**. Share this temporary code privately.
-3. The guest enters the invite code and optional password under **Join a room** and selects **Join with code**. Playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
+3. The guest enters the invite code and optional password under **Join a room** and selects **Join with code**. playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
 4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.
 
 Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.
@@ -113,7 +113,7 @@ Each player compares its reported position with the room timeline. Differences b
 Close any existing localhost room first so the default port is available.
 
 ```sh
-dotnet run --project Tests/Playroom.Integration.csproj
+dotnet run --project Tests/playroom.Integration.csproj
 ```
 
 The test starts two headless Avalonia windows in separate processes using LibVLC, generated WAV files and isolated settings. It checks admission, role changes, chat, queue editing, playback timing, seeking, automatic advance, reconnect after a forced drop, member removal and shutdown. It also stalls a chunk during playback, checks exact HTTP response bytes and cache eviction, and routes an upload through the host to a third listener. Sync checks cover different clock offsets, delayed replies, cancelled starts and buffering past a deadline. The test moves a running LibVLC client four seconds behind and ahead, then checks that it returns to within 250 ms of the timeline.
@@ -121,12 +121,12 @@ The test starts two headless Avalonia windows in separate processes using LibVLC
 To exercise LAN hosting, run the following on a trusted network. This adds a temporary password-protected room on a private IPv4 interface and checks encrypted LAN joining, playback in another process, permissions and recovery on the same machine.
 
 ```sh
-dotnet run --project Tests/Playroom.Integration.csproj -- --lan
+dotnet run --project Tests/playroom.Integration.csproj -- --lan
 ```
 
 For WebRTC, run [the desktop integration test](Signaling/README.md#checks) from `Signaling/`. It uses a temporary local Worker, real WebRTC channels and two LibVLC processes. It exercises mixed TCP and WebRTC membership, fragmented queues, upload relay, drift correction, role recovery and code retirement. It requires no public Worker or external STUN service.
 
-For an optional live test with the link tools installed, run `dotnet run --project Tests/Playroom.Integration.csproj -- --links "<public-video-url>"`. This contacts the provider and checks two players, pause, resize, seek, resume and cleanup. To inspect the desktop layouts without external downloads, run `dotnet run --project Tests/Playroom.Integration.csproj -- --preview "<output-directory>"`. Append a local video path to include playback screenshots.
+For an optional live test with the link tools installed, run `dotnet run --project Tests/playroom.Integration.csproj -- --links "<public-video-url>"`. This contacts the provider and checks two players, pause, resize, seek, resume and cleanup. To inspect the desktop layouts without external downloads, run `dotnet run --project Tests/playroom.Integration.csproj -- --preview "<output-directory>"`. Append a local video path to include playback screenshots.
 
 ### Check the files before packaging
 
@@ -153,7 +153,7 @@ The [Package workflow](.github/workflows/package.yml) builds an AppImage with VL
 
 ### Settings location
 
-Playroom saves to `settings.json` in the user's local data directory. On Linux, an absolute `XDG_DATA_HOME` overrides the default location. Each save replaces the file after the new copy is complete. If saving fails, Settings warns that changes only apply to this session.
+playroom saves to `settings.json` in the user's local data directory. On Linux, an absolute `XDG_DATA_HOME` overrides the default location. Each save replaces the file after the new copy is complete. If saving fails, Settings warns that changes only apply to this session.
 
 | OS      | Path                                      |
 | ------- | ----------------------------------------- |

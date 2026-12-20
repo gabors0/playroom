@@ -106,7 +106,7 @@ internal sealed class WindowsSleepInhibitor : ISleepInhibitor
             return true;
         }
 
-        var reasonPtr = Marshal.StringToHGlobalUni("Playroom media playback");
+        var reasonPtr = Marshal.StringToHGlobalUni("playroom media playback");
         try
         {
             var context = new ReasonContext

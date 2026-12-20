@@ -82,8 +82,8 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             IsAvailable = false;
             UnavailableReason = OperatingSystem.IsLinux()
-                ? "Playback unavailable. Install VLC 3 with libvlc and its playback plugins, then restart Playroom."
-                : "Playback unavailable. Check the LibVLC installation and restart Playroom.";
+                ? "Playback unavailable. Install VLC 3 with libvlc and its playback plugins, then restart playroom."
+                : "Playback unavailable. Check the LibVLC installation and restart playroom.";
 
             _mediaPlayer?.Dispose();
             _libVlc?.Dispose();

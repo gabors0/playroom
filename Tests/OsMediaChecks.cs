@@ -217,8 +217,8 @@ internal static class OsMediaChecks
         // Root properties
         var identity = await GetPropertyAsync(client, busName, "org.mpris.MediaPlayer2", "Identity");
         var desktopEntry = await GetPropertyAsync(client, busName, "org.mpris.MediaPlayer2", "DesktopEntry");
-        Check(identity.GetString() == "Playroom" && desktopEntry.GetString() == "playroom",
-            "MPRIS2 root Identity and DesktopEntry match Playroom");
+        Check(identity.GetString() == "playroom" && desktopEntry.GetString() == "playroom",
+            "MPRIS2 root Identity and DesktopEntry match playroom");
 
         // Queue tracks and play via D-Bus
         vm.SetLocalMode(true);

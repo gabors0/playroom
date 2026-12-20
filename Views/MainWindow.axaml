@@ -56,8 +56,69 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Border.videoControls:focus-within, Border.videoSurface:pointerover Border.videoControls, Border.videoControls.paused">
+        <Style Selector="Border.videoControls:focus-within, Border.videoSurface:pointerover Border.videoControls, Border.videoControls.paused, Border.videoControls.activity">
             <Setter Property="Opacity" Value="1" />
+        </Style>
+        <!-- labels naming who else changed playback; they fade in when shown -->
+        <Style Selector="Border.activityPill">
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="10 6" />
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="TextElement.FontSize" Value="12" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.activityPill.shown">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Border.activityPill PathIcon">
+            <Setter Property="Width" Value="15" />
+            <Setter Property="Height" Value="15" />
+        </Style>
+        <!-- narrow enough for the smallest inline video -->
+        <Style Selector="Border.activityPill TextBlock.activityName">
+            <Setter Property="MaxWidth" Value="80" />
+        </Style>
+        <Style Selector="Border.activityPill TextBlock.activityDetail">
+            <Setter Property="MaxWidth" Value="155" />
+        </Style>
+        <Style Selector="Border.activityPill.overVideo">
+            <Setter Property="Background" Value="#CC121212" />
+            <Setter Property="TextElement.Foreground" Value="White" />
+        </Style>
+        <Style Selector="Border.activityPill.overVideo PathIcon">
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="Border.activityPill.large">
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="14 9" />
+            <Setter Property="TextElement.FontSize" Value="14" />
+        </Style>
+        <Style Selector="Border.activityPill.large PathIcon">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+        </Style>
+        <Style Selector="Border.activityPill.large TextBlock.activityName, Border.activityPill.onBar TextBlock.activityName">
+            <Setter Property="MaxWidth" Value="200" />
+        </Style>
+        <Style Selector="Border.activityPill.large TextBlock.activityDetail, Border.activityPill.onBar TextBlock.activityDetail">
+            <Setter Property="MaxWidth" Value="360" />
+        </Style>
+        <Style Selector="Border.activityPill.onBar">
+            <Setter Property="Background" Value="{DynamicResource SemiColorBackground3}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BoxShadow" Value="0 2 8 0 #33000000" />
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+        <Style Selector="Border.activityPill.onBar PathIcon">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+        </Style>
+        <Style Selector="Border.activityPill.onBar TextBlock.activityDetail">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
         </Style>
         <Style Selector="Border.matchRow">
             <Setter Property="Background" Value="Transparent" />
@@ -98,6 +159,28 @@
 
     <Window.Resources>
         <StreamGeometry x:Key="BufferingSpinnerArc">M12,2 A10,10 0 1,1 2,12 L4.5,12 A7.5,7.5 0 1,0 12,4.5 Z</StreamGeometry>
+        <!-- icon, member name and action of a playback activity label -->
+        <DataTemplate x:Key="ActivityContent" x:DataType="vm:PlaybackActivityViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <Panel VerticalAlignment="Center" Margin="0 0 2 0">
+                    <PathIcon Data="{StaticResource PlayRegular}" IsVisible="{Binding IsPlay}" />
+                    <PathIcon Data="{StaticResource PauseRegular}" IsVisible="{Binding IsPause}" />
+                    <PathIcon Data="{StaticResource FastForwardRegular}" IsVisible="{Binding IsSeekForward}" />
+                    <PathIcon Data="{StaticResource RewindRegular}" IsVisible="{Binding IsSeekBackward}" />
+                    <PathIcon Data="{StaticResource PrevRegular}" IsVisible="{Binding IsPrevious}" />
+                    <PathIcon Data="{StaticResource NextRegular}" IsVisible="{Binding IsNext}" />
+                </Panel>
+                <TextBlock Classes="activityName"
+                           Text="{Binding Name}"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <TextBlock Classes="activityDetail"
+                           Text="{Binding Detail}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
         <!-- queue view -->
         <DataTemplate x:Key="QueueView" x:DataType="vm:MainWindowViewModel">
             <Panel>
@@ -135,7 +218,7 @@
                             <Border x:Name="InlineBufferingOverlay"
                                     IsVisible="{Binding ShowVideoBufferingOverlay}"
                                     IsHitTestVisible="False"
-                                    Background="#CC0D1020"
+                                    Background="#CC121212"
                                     CornerRadius="8"
                                     Padding="12 7"
                                     HorizontalAlignment="Center"
@@ -157,10 +240,20 @@
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
+                            <views:ActivityLane IsVisible="{Binding ShowVideoActivity}"
+                                                IsHitTestVisible="False"
+                                                Anchor="{Binding PlaybackActivity.Anchor}">
+                                <Border Classes="activityPill overVideo"
+                                        Classes.shown="{Binding HasPlaybackActivity}">
+                                    <ContentControl Content="{Binding PlaybackActivity}"
+                                                    ContentTemplate="{StaticResource ActivityContent}" />
+                                </Border>
+                            </views:ActivityLane>
                             <Border IsVisible="{Binding CanChangeQuality}"
                                     Classes="videoControls"
                                     Classes.paused="{Binding !Player.IsPlaying}"
-                                    Background="#B9101020"
+                                    Classes.activity="{Binding HasPlaybackActivity}"
+                                    Background="#B9121212"
                                     CornerRadius="6"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Top"
@@ -192,7 +285,7 @@
                                         MinWidth="0"
                                         Command="{Binding MaximizeVideoCommand}"
                                         ToolTip.Tip="Maximize in window (T)"
-                                        Background="#990D1020"
+                                        Background="#99121212"
                                         Foreground="White">
                                     <PathIcon Data="{StaticResource WindowMaximizeVideo}" Width="14" Height="14" />
                                 </Button>
@@ -201,7 +294,7 @@
                                         MinWidth="0"
                                         Command="{Binding TheaterCommand}"
                                         ToolTip.Tip="Enter fullscreen (F)"
-                                        Background="#990D1020"
+                                        Background="#99121212"
                                         Foreground="White">
                                     <PathIcon Data="{StaticResource Expand}" Width="14" Height="14" />
                                 </Button>
@@ -1732,6 +1825,21 @@
         </Panel>
         <!-- main grid: content, playback controls, status bar -->
         <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !HasPendingConfirmation}">
+            <!-- activity label for audio tracks, centred just above the playback bar -->
+            <views:ActivityLane Grid.Row="0"
+                                ZIndex="5"
+                                Height="44"
+                                Margin="0 0 0 6"
+                                VerticalAlignment="Bottom"
+                                IsVisible="{Binding ShowBarActivity}"
+                                IsHitTestVisible="False"
+                                Anchor="0.5">
+                <Border Classes="activityPill onBar"
+                        Classes.shown="{Binding HasPlaybackActivity}">
+                    <ContentControl Content="{Binding PlaybackActivity}"
+                                    ContentTemplate="{StaticResource ActivityContent}" />
+                </Border>
+            </views:ActivityLane>
             <!-- large window: queue + tabs -->
             <Grid x:Name="WideMainContent"
                   Grid.Row="0"
@@ -2165,7 +2273,7 @@
                 <Border x:Name="FullscreenBufferingOverlay"
                         IsVisible="{Binding ShowVideoBufferingOverlay}"
                         IsHitTestVisible="False"
-                        Background="#CC0D1020"
+                        Background="#CC121212"
                         CornerRadius="10"
                         Padding="16 10"
                         HorizontalAlignment="Center"
@@ -2187,17 +2295,32 @@
                                    VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
+                <views:ActivityLane IsVisible="{Binding ShowVideoActivity}"
+                                    IsHitTestVisible="False"
+                                    Anchor="{Binding PlaybackActivity.Anchor}">
+                    <Border Classes="activityPill overVideo large"
+                            Classes.shown="{Binding HasPlaybackActivity}">
+                        <ContentControl Content="{Binding PlaybackActivity}"
+                                        ContentTemplate="{StaticResource ActivityContent}" />
+                    </Border>
+                </views:ActivityLane>
                 <ThemeVariantScope RequestedThemeVariant="Dark">
                     <Panel x:Name="FullscreenControls">
                         <TextBlock Text="Video paused"
                                    Foreground="#A8FFFFFF"
-                                   IsVisible="{Binding ShowVideoPausedText}"
                                    HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
+                                   VerticalAlignment="Center">
+                            <TextBlock.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="ShowVideoPausedText" />
+                                    <Binding Path="!ShowVideoActivity" />
+                                </MultiBinding>
+                            </TextBlock.IsVisible>
+                        </TextBlock>
 
                         <!-- top overlay bar -->
                         <Border VerticalAlignment="Top"
-                                Background="#CC0D1020"
+                                Background="#CC121212"
                                 Margin="12"
                                 CornerRadius="8"
                                 Padding="10 6">
@@ -2284,7 +2407,7 @@
 
                         <!-- bottom overlay playback bar -->
                         <Border VerticalAlignment="Bottom"
-                                Background="#CC0D1020"
+                                Background="#CC121212"
                                 Margin="16 0 16 14"
                                 CornerRadius="8"
                                 Padding="8 6">

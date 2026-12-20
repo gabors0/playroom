@@ -120,6 +120,7 @@ public partial class MainWindow : Window
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _viewModel.ChatMessages.CollectionChanged += OnChatMessagesChanged;
             _viewModel.Player.PropertyChanged += OnPlayerPropertyChanged;
+            _viewModel.PlaybackActivityShown += ShowFullscreenControls;
 
             if (_isWideLayout is not null)
             {
@@ -143,6 +144,7 @@ public partial class MainWindow : Window
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.ChatMessages.CollectionChanged -= OnChatMessagesChanged;
         _viewModel.Player.PropertyChanged -= OnPlayerPropertyChanged;
+        _viewModel.PlaybackActivityShown -= ShowFullscreenControls;
         _viewModel.SyncDetails.Close();
         _viewModel.Player.Stop();
         _viewModel = null;

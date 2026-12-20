@@ -55,6 +55,8 @@ internal static class Program
                         Check(!peer.Closed.IsCancellationRequested, "native WebRTC library starts without signaling");
                     }
                     MediaImportChecks.Run();
+                    ActivityChecks.Run();
+                    await ActivityLabelChecks.RunAsync(directory);
                     ThemeAccentChecks.Run();
                     SettingsChecks.Run(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);

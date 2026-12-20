@@ -323,8 +323,10 @@ internal sealed class HostedRoom
                 var sameTrack = _queue[requested].Id == _playback.TrackId;
                 var clearedOnPlay = ClearBufferingState();
                 _autoPauseBlockedUntilMs = sameTrack && clearedOnPlay ? _clock() + ManualOverrideCooldownMs : 0;
-                return Select(requested, true) with { Buffering = clearedOnPlay ? CurrentBuffering() : null };
+                var started = Select(requested, true) with { Buffering = clearedOnPlay ? CurrentBuffering() : null };
+                return WithActivity(started, member, PlaybackActivityKind.Play);
             case RoomAction.Resume:
+                var wasPlaying = _playback.Playing;
                 var clearedOnResume = ClearBufferingState();
                 if (clearedOnResume)
                 {
@@ -332,14 +334,21 @@ internal sealed class HostedRoom
                 }
 
                 var resumed = index == -1 ? Select(0, true) : Select(index, true, _playback.PositionAt(_clock()));
-                return clearedOnResume ? resumed with { Buffering = CurrentBuffering() } : resumed;
+                if (clearedOnResume) resumed = resumed with { Buffering = CurrentBuffering() };
+                // an empty queue stays stopped, so nothing was started
+                return wasPlaying || !resumed.Playback!.Playing ? resumed :
+                    WithActivity(resumed, member, index == -1 ? PlaybackActivityKind.Play : PlaybackActivityKind.Resume);
             case RoomAction.Pause when index >= 0:
+                var shouldAnnouncePause = _playback.Playing || _pausedForBuffer;
                 var clearedOnPause = ClearBufferingState();
                 _autoPauseBlockedUntilMs = 0;
                 var paused = Select(index, false, _playback.PositionAt(_clock()));
-                return clearedOnPause ? paused with { Buffering = CurrentBuffering() } : paused;
+                if (clearedOnPause) paused = paused with { Buffering = CurrentBuffering() };
+                return shouldAnnouncePause ? WithActivity(paused, member, PlaybackActivityKind.Pause) : paused;
             case RoomAction.Seek when index >= 0 && command.Target == _playback.TrackId:
                 var shouldPlayOnSeek = _playback.Playing || _pausedForBuffer;
+                var direction = command.PositionMs >= _playback.PositionAt(_clock())
+                    ? PlaybackActivityKind.SeekForward : PlaybackActivityKind.SeekBackward;
                 var clearedOnSeek = ClearBufferingState();
                 if (clearedOnSeek)
                 {
@@ -347,10 +356,12 @@ internal sealed class HostedRoom
                 }
 
                 var sought = Select(index, shouldPlayOnSeek, command.PositionMs);
-                return clearedOnSeek ? sought with { Buffering = CurrentBuffering() } : sought;
+                if (clearedOnSeek) sought = sought with { Buffering = CurrentBuffering() };
+                return WithActivity(sought, member, direction);
             case RoomAction.Previous when index >= 0:
                 var prevIndex = index == 0 || _playback.PositionAt(_clock()) > 3000 ? index : index - 1;
                 var shouldPlayOnPrev = _playback.Playing || _pausedForBuffer;
+                var beforePrev = _playback;
                 var clearedOnPrev = ClearBufferingState();
                 if (clearedOnPrev || prevIndex != index)
                 {
@@ -358,13 +369,18 @@ internal sealed class HostedRoom
                 }
 
                 var prev = Select(prevIndex, shouldPlayOnPrev);
-                return clearedOnPrev ? prev with { Buffering = CurrentBuffering() } : prev;
+                if (clearedOnPrev) prev = prev with { Buffering = CurrentBuffering() };
+                return Unmoved(beforePrev, prev.Playback!) ? prev :
+                    WithActivity(prev, member, PlaybackActivityKind.Previous);
             case RoomAction.Next:
                 var shouldPlayOnNext = _playback.Playing || _pausedForBuffer;
+                var beforeNext = _playback;
                 var clearedOnNext = ClearBufferingState();
                 _autoPauseBlockedUntilMs = 0;
                 var next = Select(index + 1, shouldPlayOnNext);
-                return clearedOnNext ? next with { Buffering = CurrentBuffering() } : next;
+                if (clearedOnNext) next = next with { Buffering = CurrentBuffering() };
+                return Unmoved(beforeNext, next.Playback!) ? next :
+                    WithActivity(next, member, PlaybackActivityKind.Next);
             case RoomAction.Ended when sender == OwnerId && command.Target == _playback.TrackId &&
                                        _playback.Playing:
                 var clearedOnEnd = ClearBufferingState();
@@ -382,6 +398,14 @@ internal sealed class HostedRoom
                 return Denied(command.Action);
         }
     }
+
+    // tells the others who changed playback; the position is the one the host settled on
+    private static RoomUpdate WithActivity(RoomUpdate update, RoomMember member, PlaybackActivityKind kind) =>
+        update with { Activity = new(member.Id, member.Name, kind, update.Playback!.PositionMs) };
+
+    // paused on the same spot before and after, so there is nothing to announce
+    private static bool Unmoved(Playback before, Playback after) =>
+        !before.Playing && !after.Playing && before.TrackId == after.TrackId && before.PositionMs == after.PositionMs;
 
     private RoomUpdate HandleBuffering(Guid sender, Guid targetTrackId, bool isBuffering)
     {

@@ -1333,7 +1333,12 @@ internal static class ExperienceChecks
         var audioFile = AudioMetadataReader.IsSupportedAudioFile(linkPath) &&
             !MediaSource.VideoExtension(Path.GetExtension(linkPath));
         var video = MediaLink.Parse(url).Provider != "SoundCloud" && !audioFile;
-        var path = host.Queue[0].Source.Location;
+        // a streamed link plays through a loopback URL, so watch the temporary import folder itself
+        var path = LinkFolder();
+        var source = host.Queue[0].Source;
+        Check(path != null && (source.IsLocalFile ? source.Location.StartsWith(path, StringComparison.Ordinal)
+                : new Uri(source.Location) is { Scheme: "http", IsLoopback: true }),
+            "the uploader plays the import file or its streaming endpoint");
         Check(host.Queue[0].Title == remote.Queue[0].Title && remote.Queue[0].Source.IsVideo == video &&
             remote.Queue[0].IsRemote && new Uri(remote.Queue[0].Source.Location).IsLoopback,
             "remote item has the same title, media type and a local proxy");
@@ -1362,22 +1367,29 @@ internal static class ExperienceChecks
         if (url.EndsWith("aqz-KE-bpKQ", StringComparison.Ordinal))
         {
             Check(host.CanChangeQuality && !remote.CanChangeQuality, "only uploader with queue control can change quality");
+            Check(!host.Queue[0].Source.IsLocalFile && host.Queue[0].Source.Location.EndsWith(host.Queue[0].FileId.ToString("N")),
+                "YouTube video plays while it is still downloading");
             Check(host.Queue[0].Album?.Contains("1080p") == true, $"1080p selected, got {host.Queue[0].Album}");
             var screen = window.GetVisualDescendants().OfType<VideoScreen>().First(s => s.IsEffectivelyVisible);
             await Until(() => screen.Source?.Size.Width >= 1900, "Full HD video reached the desktop");
             host.VideoQuality = "360p";
             await ((IAsyncRelayCommand)host.ChangeQualityCommand).ExecuteAsync(null);
-            await Until(() => !File.Exists(path) && remote.Queue.SingleOrDefault()?.Album?.Contains("360p") == true,
+            await Until(() => !Directory.Exists(path) && remote.Queue.SingleOrDefault()?.Album?.Contains("360p") == true,
                 "room switched to 360p without creating another entry");
             Check(!remote.Player.IsPlaying && Math.Abs(remote.Player.Position - 3) < .1, "quality change kept paused position");
-            path = host.Queue[0].Source.Location;
+            path = LinkFolder();
         }
         host.Player.PlayPauseCommand.Execute(null);
         await Until(() => remoteEngine.IsPlaying && remoteEngine.Position.TotalSeconds > 3, "playback resumed at seek");
         host.ClearQueueCommand.Execute(null);
         host.ConfirmClearQueueCommand.Execute(null);
-        await Until(() => !File.Exists(path) && remote.Queue.Count == 0, "clearing releases the temporary source");
+        await Until(() => !Directory.Exists(path) && remote.Queue.Count == 0, "clearing releases the temporary source");
         host.LeaveRoomCommand.Execute(null);
         Console.WriteLine($"PASS: shared {MediaLink.Parse(url).Provider} playback");
+
+        static string? LinkFolder() => Directory.Exists(AppPaths.Downloads)
+            ? new DirectoryInfo(AppPaths.Downloads).EnumerateDirectories("playroom-link-*")
+                .OrderByDescending(d => d.CreationTimeUtc).FirstOrDefault()?.FullName
+            : null;
     }
 }

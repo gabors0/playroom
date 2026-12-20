@@ -305,7 +305,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
         else
         {
-            next = 0;
+            // a solo link still downloading reports how much has arrived
+            next = DurationSeconds * Math.Clamp(CurrentTrack.CachedPercent, 0, 100) / 100d;
         }
 
         _lastBufferUpdateMs = now;

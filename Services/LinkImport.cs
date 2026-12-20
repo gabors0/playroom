@@ -190,8 +190,9 @@ internal static partial class LinkImport
         }
     }
 
+    // probe mode prints the chosen formats as JSON instead of downloading them
     internal static string[] BuildDownloadArguments(MediaLink link, int quality, bool audioOnly,
-        string ffmpeg, string runtime)
+        string ffmpeg, string runtime, bool probe = false)
     {
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
         var args = new List<string>
@@ -223,13 +224,222 @@ internal static partial class LinkImport
             args.Add($"res:{quality},proto:https,vcodec:h264,acodec:aac,fps");
         }
 
-        args.Add("-o");
-        args.Add("media.%(ext)s");
-        args.Add("--print");
-        args.Add("after_move:%(.{title,uploader,duration,vcodec,acodec,width,height})j");
+        if (probe)
+        {
+            args.Add("-J");
+        }
+        else
+        {
+            args.Add("-o");
+            args.Add("media.%(ext)s");
+            args.Add("--print");
+            args.Add("after_move:%(.{title,uploader,duration,vcodec,acodec,width,height})j");
+        }
         args.Add("--");
         args.Add(link.Url);
         return args.ToArray();
+    }
+
+    // downloads one format chosen by the probe to standard output with yt-dlp's own downloader
+    internal static string[] BuildStreamArguments(string infoJson, string formatId, string ffmpeg, string runtime) =>
+    [
+        "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-cache-dir",
+        "--js-runtimes", runtime, "--encoding", "utf-8",
+        "--socket-timeout", "15", "--retries", "10", "--fragment-retries", "10",
+        "--no-progress", "--quiet", "--ffmpeg-location", ffmpeg,
+        "--load-info-json", infoJson, "-f", formatId, "-o", "-"
+    ];
+
+    // remuxes the downloaded formats without re-encoding into Matroska, which plays while it grows
+    internal static string[] BuildRemuxArguments(IReadOnlyList<string> inputs, bool audioOnly)
+    {
+        var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin" };
+        foreach (var input in inputs)
+        {
+            args.Add("-i");
+            args.Add(input);
+        }
+
+        args.AddRange(inputs.Count == 2 ? ["-map", "0:v:0", "-map", "1:a:0"] :
+            audioOnly ? ["-map", "0:a:0"] : ["-map", "0:v:0", "-map", "0:a:0"]);
+        args.AddRange(["-c", "copy", "-flush_packets", "1", "-cluster_time_limit", "2000", "-f", "matroska", "pipe:1"]);
+        return args.ToArray();
+    }
+
+    /// <summary>Formats to stream in order (video first), the expected bytes and the padded size to announce.</summary>
+    internal sealed record StreamPlan(string[] Formats, bool AudioOnly, long Expected, long Size, double Seconds);
+
+    // picks a streamable plan from yt-dlp's JSON, or null when the link should download in full first
+    internal static StreamPlan? PlanStream(MediaLink link, bool audioOnly, JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object ||
+            root.TryGetProperty("is_live", out var live) && live.ValueKind == JsonValueKind.True ||
+            Number(root, "duration") is not (> 0 and < 86400))
+            return null;
+        var seconds = Number(root, "duration")!.Value;
+
+        var formats = root.TryGetProperty("requested_formats", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().ToArray()
+            : [root];
+        static bool Has(JsonElement format, string key) =>
+            format.TryGetProperty(key, out var codec) && codec.ValueKind == JsonValueKind.String &&
+            codec.GetString() is { Length: > 0 } name && name != "none";
+        static bool None(JsonElement format, string key) =>
+            format.TryGetProperty(key, out var codec) && codec.ValueKind == JsonValueKind.String && codec.GetString() == "none";
+
+        var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
+        // a web page or file link may only hold audio, which plays as a song
+        if (!isAudioOnly && link.IsWebPage && formats.All(f => None(f, "vcodec")) && formats.Any(f => Has(f, "acodec")))
+            isAudioOnly = true;
+        if (isAudioOnly)
+        {
+            if (formats.Length != 1 || !Has(formats[0], "acodec")) return null;
+        }
+        else if (formats.Length == 2)
+        {
+            if (!Has(formats[0], "vcodec")) formats = [formats[1], formats[0]];
+            if (!Has(formats[0], "vcodec") || !Has(formats[1], "acodec")) return null;
+        }
+        else if (formats.Length != 1 || !Has(formats[0], "vcodec") || !Has(formats[0], "acodec"))
+        {
+            return null;
+        }
+
+        long expected = 0;
+        double padded = 0;
+        var ids = new string[formats.Length];
+        for (var i = 0; i < formats.Length; i++)
+        {
+            if (!formats[i].TryGetProperty("format_id", out var id) || id.ValueKind != JsonValueKind.String ||
+                !FormatId().IsMatch(id.GetString()!))
+                return null;
+            ids[i] = id.GetString()!;
+            // remuxing adds little; estimated sizes get a wider margin than exact ones
+            if (Number(formats[i], "filesize") is > 0 and var exact)
+            {
+                expected += (long)exact;
+                padded += exact * 1.02;
+            }
+            else if (Number(formats[i], "filesize_approx") is > 0 and var approx)
+            {
+                expected += (long)approx;
+                padded += approx * 1.25;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return new StreamPlan(ids, isAudioOnly, expected, (long)Math.Ceiling(padded) + 4 * 1024 * 1024, seconds);
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9_.=-]{1,64}$")]
+    private static partial Regex FormatId();
+
+    private static double? Number(JsonElement root, string key) =>
+        root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetDouble(out var number) ? number : null;
+
+    // a metadata string from yt-dlp, collapsed and shortened for display
+    private static string? Text(JsonElement root, string key)
+    {
+        if (!root.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        var clean = Regex.Replace(value.GetString()!, @"\s+", " ").Trim();
+        return clean.Length == 0 ? null : clean[..Math.Min(240, clean.Length)];
+    }
+
+    private static int Dimension(JsonElement root, string key) => root.TryGetProperty(key, out var item) &&
+        item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var n) ? n : 0;
+
+    private static string Album(MediaLink link, bool audioOnly, JsonElement root)
+    {
+        var resolution = Math.Min(Dimension(root, "width"), Dimension(root, "height"));
+        return audioOnly
+            ? (link.Provider == "SoundCloud" ? link.Provider : $"{link.Provider}  ·  Audio")
+            : (resolution > 0 ? $"{link.Provider}  ·  {resolution}p" : link.Provider);
+    }
+
+    private static ProcessStartInfo StartInfo(string program, DirectoryInfo folder, IEnumerable<string> args)
+    {
+        var start = new ProcessStartInfo(program)
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder.FullName,
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
+        };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    // starts a playable stream when yt-dlp reports the formats and their sizes, or returns null to download first
+    private static async Task<LocalTrack?> TryStreamAsync(MediaLink link, int quality, bool audioOnly, string tool,
+        string ffmpeg, string runtime, DirectoryInfo temp, CancellationToken cancellation)
+    {
+        var probe = StartInfo(tool, temp, BuildDownloadArguments(link, quality, audioOnly, ffmpeg, runtime, probe: true));
+        probe.StandardOutputEncoding = Encoding.UTF8;
+        probe.StandardErrorEncoding = Encoding.UTF8;
+        string text;
+        using (var process = Process.Start(probe) ?? throw new IOException("Cannot start yt-dlp."))
+        {
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEndAsync();
+            _ = process.StandardError.ReadToEndAsync();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromMinutes(2));
+            try
+            {
+                await process.WaitForExitAsync(deadline.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                await process.WaitForExitAsync();
+                cancellation.ThrowIfCancellationRequested();
+                return null;
+            }
+
+            text = (await output).Trim();
+            if (process.ExitCode != 0 || text.Length == 0) return null;
+        }
+
+        JsonDocument info;
+        try
+        {
+            info = JsonDocument.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        using var document = info;
+        var root = info.RootElement;
+        if (PlanStream(link, audioOnly, root) is not { } plan) return null;
+        var infoPath = Path.Combine(temp.FullName, "stream.json");
+        await File.WriteAllTextAsync(infoPath, text, cancellation);
+
+        var name = plan.AudioOnly ? "stream.mka" : "stream.mkv";
+        var path = Path.Combine(temp.FullName, name);
+        var metadata = new TrackMetadata(Text(root, "title") ?? link.Provider, Text(root, "uploader"),
+            Album(link, plan.AudioOnly, root), TimeSpan.FromSeconds(plan.Seconds), name);
+        var offer = new MediaOffer(Guid.NewGuid(), plan.Size, Path.GetExtension(name), metadata);
+        if (!AudioMetadataReader.IsValidOffer(offer)) return null;
+
+        var downloads = plan.Formats
+            .Select(id => StartInfo(tool, temp, BuildStreamArguments(infoPath, id, ffmpeg, runtime))).ToArray();
+        try
+        {
+            var stream = await LinkStream.StartAsync(path, offer, plan.Expected, downloads,
+                inputs => StartInfo(ffmpeg, temp, BuildRemuxArguments(inputs, plan.AudioOnly)), cancellation);
+            return new LocalTrack(path, offer, DateTime.UtcNow, temp, link, stream);
+        }
+        catch (IOException) when (!cancellation.IsCancellationRequested)
+        {
+            // some sources only work as a complete download, such as MP4 files with the index at the end
+            return null;
+        }
     }
 
     // turns a yt-dlp error log into a message for the uploader
@@ -283,6 +493,10 @@ internal static partial class LinkImport
         var temp = Directory.CreateDirectory(Path.Combine(AppPaths.Downloads, $"playroom-link-{Guid.NewGuid():N}"));
         try
         {
+            if (await TryStreamAsync(link, quality, audioOnly, tool, ffmpeg, runtime, temp, cancellation) is { } streamed)
+                return streamed;
+            Clear(temp);
+
             var start = new ProcessStartInfo(tool)
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = temp.FullName,
@@ -344,13 +558,7 @@ internal static partial class LinkImport
             var file = temp.EnumerateFiles("media.*").FirstOrDefault(f =>
                 f.Name == "media" + f.Extension && AudioMetadataReader.IsSupportedAudioFile(f.Name) && f.Length > 0)
                 ?? throw new InvalidDataException("No playable file was available. Try a lower resolution.");
-            string? Field(string key)
-            {
-                if (!metadata.RootElement.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String)
-                    return null;
-                var clean = Regex.Replace(value.GetString()!, @"\s+", " ").Trim();
-                return clean.Length == 0 ? null : clean[..Math.Min(240, clean.Length)];
-            }
+            string? Field(string key) => Text(metadata.RootElement, key);
 
             if (Field("vcodec") == "none")
             {
@@ -379,14 +587,8 @@ internal static partial class LinkImport
             if (duration <= TimeSpan.Zero && metadata.RootElement.TryGetProperty("duration", out var seconds) &&
                 seconds.ValueKind == JsonValueKind.Number && seconds.TryGetDouble(out var value) && value is > 0 and < 86400)
                 duration = TimeSpan.FromSeconds(value);
-            int Dimension(string key) => metadata.RootElement.TryGetProperty(key, out var item) &&
-                item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var n) ? n : 0;
-            var resolution = Math.Min(Dimension("width"), Dimension("height"));
-            var album = isAudioOnly
-                ? (link.Provider == "SoundCloud" ? link.Provider : $"{link.Provider}  ·  Audio")
-                : (resolution > 0 ? $"{link.Provider}  ·  {resolution}p" : link.Provider);
             tags = tags with { Title = Field("title") ?? link.Provider, Artist = Field("uploader"),
-                Album = album, Duration = duration };
+                Album = Album(link, isAudioOnly, metadata.RootElement), Duration = duration };
             var offer = new MediaOffer(Guid.NewGuid(), file.Length, file.Extension.ToLowerInvariant(), tags);
             if (!AudioMetadataReader.IsValidOffer(offer)) throw new InvalidDataException("Invalid media metadata.");
             return new LocalTrack(file.FullName, offer, file.LastWriteTimeUtc, temp, link);
@@ -395,6 +597,23 @@ internal static partial class LinkImport
         {
             Discard(temp);
             throw;
+        }
+    }
+
+    // stops a streaming download, then removes its temporary folder
+    public static void Discard(LocalTrack? track)
+    {
+        track?.Stream?.Dispose();
+        Discard(track?.Import);
+    }
+
+    // removes stream leftovers before falling back to a complete download in the same folder
+    private static void Clear(DirectoryInfo directory)
+    {
+        foreach (var file in directory.EnumerateFiles())
+        {
+            try { file.Delete(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 

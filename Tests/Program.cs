@@ -61,6 +61,7 @@ internal static class Program
                     LanChecks.CheckAddresses();
                     await SyncChecks.CheckTimingAsync();
                     await StreamingChecks.RunAsync();
+                    await LinkStreamChecks.RunAsync(directory);
                     await BufferingChecks.RunAsync(directory);
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
@@ -75,6 +76,10 @@ internal static class Program
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
                     await OsMediaChecks.RunAsync(directory, path, shorter);
+                }
+                else if (args is ["--link-stream"])
+                {
+                    await LinkStreamChecks.RunAsync(directory);
                 }
                 else if (args is ["--buffering"])
                 {

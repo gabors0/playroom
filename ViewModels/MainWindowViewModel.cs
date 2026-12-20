@@ -503,6 +503,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             {
                 if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
+                NotifyPlaybackActivitySurfaces();
             }
             if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
             {

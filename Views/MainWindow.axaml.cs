@@ -282,7 +282,12 @@ public partial class MainWindow : Window
 
     private void OnTrackChoiceClick(object? sender, RoutedEventArgs e)
     {
-        _activeTrackFlyout?.Hide();
+        var flyout = _activeTrackFlyout;
+        if (flyout is not null)
+        {
+            // hide after Button.OnClick finishes executing Command, otherwise detaching the flyout clears the binding
+            Dispatcher.UIThread.Post(flyout.Hide);
+        }
     }
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)

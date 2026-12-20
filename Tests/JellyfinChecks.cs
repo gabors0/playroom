@@ -4,12 +4,17 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using playroom.Models;
 using playroom.Services;
 using playroom.ViewModels;
+using playroom.Views;
 using static playroom.Tests.Program;
 
 namespace playroom.Tests;
@@ -548,6 +553,81 @@ internal static class JellyfinChecks
         player.Stop();
         Check(player.AudioTracks.Count == 0 && player.SubtitleTracks.Count == 0 && !player.AreSubtitlesActive,
             "stopping playback clears track lists");
+
+        // 1b. Clicking a track button inside the actual MainWindow Flyout must invoke selection and close the flyout
+        {
+            var uiSettings = new JsonSettingsService(Path.Combine(directory.FullName, "track-ui-settings.json"));
+            using var uiFake = new TrackFakePlayer();
+            using var uiVm = new MainWindowViewModel(() => { }, uiFake, uiSettings);
+            var uiWindow = new MainWindow { DataContext = uiVm };
+            uiWindow.Show();
+            try
+            {
+                uiVm.IsLocalMode = true;
+                uiVm.ConfirmLocalModeCommand.Execute(null);
+                var uiMovie = new QueueTrackViewModel(
+                    MediaSource.FromFile(moviePath),
+                    new TrackMetadata("Movie", null, null, TimeSpan.FromMinutes(2), "fake-movie.mkv"),
+                    "Alice",
+                    audioTrackHints: ["English - DTS 5.1", "Japanese - AAC Stereo"],
+                    subtitleTrackHints: ["English - ASS", "Hungarian - SRT"]);
+                uiVm.Queue.Add(uiMovie);
+                Check(uiVm.Player.PlayTrack(uiMovie), "UI window started multi-track video");
+                uiFake.EmitTracks(new MediaTracksSnapshot(
+                    AudioTracks:
+                    [
+                        new MediaTrackOption(1, "Track 1 - [English]", "eng"),
+                        new MediaTrackOption(2, "Track 2 - [Japanese]", "jpn"),
+                    ],
+                    ActiveAudioTrackId: 1,
+                    SubtitleTracks:
+                    [
+                        new MediaTrackOption(-1, "Off", IsOff: true),
+                        new MediaTrackOption(3, "Track 1 - [English]", "eng"),
+                        new MediaTrackOption(4, "Track 2 - [Hungarian]", "hun"),
+                    ],
+                    ActiveSubtitleTrackId: 3));
+                await Task.Delay(50);
+
+                var audioBtn = uiWindow.GetVisualDescendants().OfType<Button>()
+                    .First(b => b.Name == "InlineAudioTrackButton");
+                var audioFlyout = (Flyout)audioBtn.Flyout!;
+                audioFlyout.ShowAt(audioBtn);
+                await Task.Delay(50);
+
+                var flyoutRoot = (Control)audioFlyout.Content!;
+                var choiceButtons = flyoutRoot.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.DataContext is MediaTrackChoiceViewModel).ToArray();
+                Check(choiceButtons.Length == 2, $"audio flyout rendered 2 choice buttons (got {choiceButtons.Length})");
+                typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(choiceButtons[1], null);
+                await Task.Delay(50);
+                Check(uiFake.LastAudioTrackId == 2 && uiVm.Player.AudioTracks[1].IsSelected,
+                    $"clicking audio track choice in flyout switches audio track (got {uiFake.LastAudioTrackId})");
+                Check(!audioFlyout.IsOpen, "audio flyout closes after choosing a track");
+
+                var subBtn = uiWindow.GetVisualDescendants().OfType<Button>()
+                    .First(b => b.Name == "InlineSubtitleTrackButton");
+                var subFlyout = (Flyout)subBtn.Flyout!;
+                subFlyout.ShowAt(subBtn);
+                await Task.Delay(50);
+
+                var subRoot = (Control)subFlyout.Content!;
+                var subButtons = subRoot.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.DataContext is MediaTrackChoiceViewModel).ToArray();
+                Check(subButtons.Length == 3, $"subtitle flyout rendered 3 choice buttons (got {subButtons.Length})");
+                typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(subButtons[2], null);
+                await Task.Delay(50);
+                Check(uiFake.LastSubtitleTrackId == 4 && uiVm.Player.SubtitleTracks[2].IsSelected,
+                    $"clicking subtitle track choice in flyout switches caption track (got {uiFake.LastSubtitleTrackId})");
+                Check(!subFlyout.IsOpen, "subtitle flyout closes after choosing a track");
+            }
+            finally
+            {
+                uiWindow.Close();
+            }
+        }
 
         // 2. Real LibVLC integration check on a multi-audio + embedded subtitle MP4 (when ffmpeg is on PATH)
         var mp4Path = await TryCreateMultiTrackMp4Async(directory);

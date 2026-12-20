@@ -46,7 +46,7 @@ public partial class MainWindowViewModel
     }
 
     // runs after the update's playback has been applied
-    private void ApplyPlaybackActivity(RoomUpdate update)
+    internal void ApplyPlaybackActivity(RoomUpdate update)
     {
         if (update.Activity is { } activity)
         {

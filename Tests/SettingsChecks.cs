@@ -103,7 +103,7 @@ internal static class SettingsChecks
             "AMOLED black theme, custom accent, opacity, AudioOnly, and Doki fields normalize and persist");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.AppVersionLabel == "v0.5.0" && !vm.AppVersionLabel.Contains('+'),
+            Check(vm.AppVersionLabel == "v0.5.1" && !vm.AppVersionLabel.Contains('+'),
                 $"app version label reads assembly version without metadata suffix (got {vm.AppVersionLabel})");
             Check(vm.AudioOnly && vm.ImportFormat == "Audio only", "AudioOnly preference loads into the format picker");
             vm.ImportFormat = "1080p";

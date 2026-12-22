@@ -27,12 +27,16 @@ public enum VideoViewMode
 /// <summary>Media imports, invites and the active room's cache controls.</summary>
 public partial class MainWindowViewModel
 {
+    private sealed record PendingLinkImport(MediaLink Link, int Quality, bool AudioOnly, TaskCompletionSource<bool> Result);
+
     private readonly Dictionary<QueueTrackViewModel, LocalTrack> _soloImports = new();
+    private readonly Queue<PendingLinkImport> _pendingImports = new();
     private readonly DispatcherTimer _cacheFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private CancellationTokenSource? _import;
     private string _cacheFeedback = "";
     private string _linkDraft = "";
     private string _linkStatus = "";
+    private double? _linkProgress;
     private VideoViewMode _videoViewMode = VideoViewMode.Inline;
     private Bitmap? _cover;
     private byte[]? _coverBytes;
@@ -148,7 +152,7 @@ public partial class MainWindowViewModel
         InitializeDiscovery();
         Frames = (player as LibVlcMediaPlayer)?.Frames;
         _preset = Presets.FirstOrDefault(p => p.Name == _settings.Preset) ?? Presets[0];
-        ImportCommand = new AsyncRelayCommand(() => ImportAsync());
+        ImportCommand = new AsyncRelayCommand(() => ImportAsync(), AsyncRelayCommandOptions.AllowConcurrentExecutions);
         ChangeQualityCommand = new AsyncRelayCommand(() => CanChangeQuality
             ? ImportAsync(Player.CurrentTrack) : Task.CompletedTask);
         PropertyChanged += (_, e) =>
@@ -502,10 +506,44 @@ public partial class MainWindowViewModel
     public string LinkStatus
     {
         get => _linkStatus;
-        private set => SetProperty(ref _linkStatus, value);
+        private set
+        {
+            if (SetProperty(ref _linkStatus, value)) OnPropertyChanged(nameof(LinkStatusDisplay));
+        }
     }
 
+    public double LinkProgress => _linkProgress ?? 0;
+
+    public bool IsLinkProgressIndeterminate => IsImporting && _linkProgress is null;
+
+    public int QueuedImportCount => _pendingImports.Count;
+
+    public string LinkStatusDisplay => _pendingImports.Count > 0 && !string.IsNullOrEmpty(LinkStatus)
+        ? $"{LinkStatus}  (+{_pendingImports.Count} queued)"
+        : LinkStatus;
+
     public bool IsImporting => _import != null;
+
+    private void SetLinkProgress(double? value)
+    {
+        if (_linkProgress == value) return;
+        _linkProgress = value;
+        OnPropertyChanged(nameof(LinkProgress));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+    }
+
+    private void NotifyPendingImportsChanged()
+    {
+        OnPropertyChanged(nameof(QueuedImportCount));
+        OnPropertyChanged(nameof(LinkStatusDisplay));
+    }
+
+    private void ClearPendingImports()
+    {
+        if (_pendingImports.Count == 0) return;
+        while (_pendingImports.TryDequeue(out var pending)) pending.Result.TrySetResult(false);
+        NotifyPendingImportsChanged();
+    }
     public string[] VideoQualities { get; } = LinkImport.Qualities.Select(q => $"{q}p").ToArray();
     public string VideoQuality
     {
@@ -549,34 +587,24 @@ public partial class MainWindowViewModel
 
     private void ClearSoloImports()
     {
-        foreach (var item in _soloImports.Values) LinkImport.Discard(item);
+        foreach (var item in _soloImports.Values) LinkImport.Discard(item.Import);
         _soloImports.Clear();
         OnPropertyChanged(nameof(CacheDetails));
     }
 
-    private void CancelImport() => _import?.Cancel();
-
-    // shows download progress for a solo link that plays while it is still arriving
-    private void WatchSoloStream(QueueTrackViewModel item, LinkStream stream)
+    private void CancelImport()
     {
-        item.CachedPercent = stream.Percent;
-        stream.Progressed += percent => Dispatcher.UIThread.Post(() =>
-        {
-            item.CachedPercent = percent;
-            if (ReferenceEquals(item, Player.CurrentTrack)) Player.RefreshBufferedPosition(force: percent == 100);
-        });
-        stream.Failed += message => Dispatcher.UIThread.Post(() =>
-        {
-            if (_soloImports.ContainsKey(item)) ShowStatusError(message);
-        });
+        ClearPendingImports();
+        _import?.Cancel();
     }
 
     private async Task<bool> ImportAsync(QueueTrackViewModel? replace = null, string? urlOverride = null,
         bool? audioOnlyOverride = null)
     {
-        if (IsImporting || !CanAddMedia || CurrentRoom == null) return false;
+        if (!CanAddMedia || CurrentRoom == null) return false;
         if (replace == null && urlOverride == null && IsSearchQueryDraft)
         {
+            if (IsImporting) return false;
             var query = LinkDraft.Trim();
             LinkDraft = "";
             SearchText = query;
@@ -584,13 +612,112 @@ public partial class MainWindowViewModel
             await SearchAsync();
             return false;
         }
-        var room = CurrentRoom;
+
+        if (replace != null)
+        {
+            if (IsImporting) return false;
+            return await RunSingleImportAsync(replace, urlOverride, audioOnlyOverride);
+        }
+
+        var draft = urlOverride ?? LinkDraft;
+        if (string.IsNullOrWhiteSpace(draft))
+        {
+            if (IsImporting || !NeedsTool) return false;
+            return await RunSingleImportAsync(null, urlOverride, audioOnlyOverride);
+        }
+
+        if (JellyfinLink.TryParse(draft, _settings.JellyfinServers, out _))
+        {
+            if (IsImporting) return false;
+            return await RunSingleImportAsync(null, urlOverride, audioOnlyOverride);
+        }
+
+        if (IsSearching) return false;
+        MediaLink link;
+        try
+        {
+            link = MediaLink.Parse(draft);
+        }
+        catch (InvalidDataException ex)
+        {
+            ShowStatusError(ex.Message);
+            return false;
+        }
+
+        var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
+        var useAudioOnly = audioOnlyOverride ?? AudioOnly;
+        if (urlOverride == null && LinkDraft == draft) LinkDraft = "";
+        ClearStatusError();
+
+        var pending = new PendingLinkImport(link, quality, useAudioOnly,
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+        _pendingImports.Enqueue(pending);
+        NotifyPendingImportsChanged();
+        if (_import == null)
+        {
+            _ = DrainPendingImportsAsync(CurrentRoom);
+        }
+
+        return await pending.Result.Task;
+    }
+
+    private async Task DrainPendingImportsAsync(RoomViewModel room)
+    {
         using var import = new CancellationTokenSource();
         _import = import;
+        SetLinkProgress(null);
         OnPropertyChanged(nameof(IsImporting));
         OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+        PendingLinkImport? lastPending = null;
+        var lastResult = false;
+        try
+        {
+            while (!import.IsCancellationRequested && ReferenceEquals(CurrentRoom, room) && CanAddMedia &&
+                   _pendingImports.TryDequeue(out var current))
+            {
+                if (lastPending != null)
+                {
+                    lastPending.Result.TrySetResult(lastResult);
+                    lastPending = null;
+                }
+
+                NotifyPendingImportsChanged();
+                lastPending = current;
+                lastResult = await PrepareAndAddLinkAsync(current.Link, current.Quality, current.AudioOnly,
+                    replace: null, room, import);
+                if (_pendingImports.Count > 0)
+                {
+                    current.Result.TrySetResult(lastResult);
+                    lastPending = null;
+                }
+            }
+        }
+        finally
+        {
+            ClearPendingImports();
+            _import = null;
+            SetLinkProgress(null);
+            LinkStatus = "";
+            OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(IsDownloading));
+            OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+            OnPropertyChanged(nameof(CacheDetails));
+            lastPending?.Result.TrySetResult(lastResult);
+        }
+    }
+
+    private async Task<bool> RunSingleImportAsync(QueueTrackViewModel? replace, string? urlOverride,
+        bool? audioOnlyOverride)
+    {
+        var room = CurrentRoom!;
+        using var import = new CancellationTokenSource();
+        _import = import;
+        SetLinkProgress(null);
+        OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         ClearStatusError();
-        LocalTrack? track = null;
         try
         {
             var link = replace != null ? OriginalLink(replace) : null;
@@ -609,10 +736,47 @@ public partial class MainWindowViewModel
             if (NeedsTool) await SetupAsync(import.Token);
             if (link == null) return false;
             var useAudioOnly = replace == null && (audioOnlyOverride ?? AudioOnly);
+            var added = await PrepareAndAddLinkAsync(link, quality, useAudioOnly, replace, room, import);
+            if (added && replace == null && urlOverride == null && LinkDraft == draft) LinkDraft = "";
+            return added;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or
+            UnauthorizedAccessException or OperationCanceledException or JsonException or Win32Exception)
+        {
+            RefreshLinkTools();
+            if (!import.IsCancellationRequested)
+                ShowStatusError(ex is InvalidDataException ? ex.Message :
+                    "Could not prepare this link. Check your connection, yt-dlp installation and available disk space.");
+            return false;
+        }
+        finally
+        {
+            _import = null;
+            SetLinkProgress(null);
+            LinkStatus = "";
+            OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(IsDownloading));
+            OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+            OnPropertyChanged(nameof(CacheDetails));
+        }
+    }
+
+    private async Task<bool> PrepareAndAddLinkAsync(MediaLink link, int quality, bool useAudioOnly,
+        QueueTrackViewModel? replace, RoomViewModel room, CancellationTokenSource import)
+    {
+        LocalTrack? track = null;
+        try
+        {
+            if (NeedsTool) await SetupAsync(import.Token);
+            SetLinkProgress(null);
             LinkStatus = useAudioOnly ? $"Preparing {link.Provider} audio…" : $"Preparing {link.Provider}…";
-            track = await LinkImport.PrepareAsync(link, quality, new Progress<string>(message =>
+            track = await LinkImport.PrepareAsync(link, quality, new Progress<ImportProgress>(update =>
             {
-                if (_import == import) LinkStatus = message;
+                if (_import == import)
+                {
+                    LinkStatus = update.Message;
+                    SetLinkProgress(update.Percent);
+                }
             }), import.Token, audioOnly: useAudioOnly);
             if (import.IsCancellationRequested || !ReferenceEquals(CurrentRoom, room) || !CanAddMedia) return false;
             if (replace != null && (!CanChangeQuality || !ReferenceEquals(replace, Player.CurrentTrack))) return false;
@@ -623,19 +787,17 @@ public partial class MainWindowViewModel
             }
             else
             {
-                var item = new QueueTrackViewModel(track.Source, track.Offer.Metadata, UserName);
+                var item = new QueueTrackViewModel(MediaSource.FromFile(track.Path), track.Offer.Metadata, UserName);
                 _soloImports.Add(item, track);
-                if (track.Stream is { } stream) WatchSoloStream(item, stream);
                 if (replace == null) Queue.Add(item);
                 else
                 {
                     Queue[Queue.IndexOf(replace)] = item;
                     Player.ReplaceLocalVideo(item);
-                    if (_soloImports.Remove(replace, out var previous)) LinkImport.Discard(previous);
+                    if (_soloImports.Remove(replace, out var previous)) LinkImport.Discard(previous.Import);
                 }
             }
             track = null;
-            if (replace == null && urlOverride == null && LinkDraft == draft) LinkDraft = "";
             return true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or
@@ -649,11 +811,7 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            LinkImport.Discard(track);
-            _import = null;
-            LinkStatus = "";
-            OnPropertyChanged(nameof(IsImporting));
-            OnPropertyChanged(nameof(IsDownloading));
+            LinkImport.Discard(track?.Import);
             OnPropertyChanged(nameof(CacheDetails));
         }
     }

@@ -78,9 +78,19 @@ internal sealed record MediaLink(string Provider, string Url)
         host.EndsWith(".spotify.com", StringComparison.Ordinal);
 }
 
+/// <summary>Live status text and optional download percentage reported while preparing a link.</summary>
+internal readonly record struct ImportProgress(string Message, double? Percent = null);
+
 /// <summary>Prepares one temporary original for the existing uploader and room cache.</summary>
 internal static partial class LinkImport
 {
+    private const string ProgressPrefix = "PLAYROOM_PROGRESS|";
+    private const string PostprocessPrefix = "PLAYROOM_POST|";
+    private const string DownloadProgressTemplate =
+        "download:" + ProgressPrefix +
+        "%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s";
+    private const string PostprocessProgressTemplate =
+        "postprocess:" + PostprocessPrefix + "%(progress.status)s|%(progress.postprocessor)s";
     internal static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160];
     private static readonly string? Tools = AppPaths.Data is { } folder ? Path.Combine(folder, "tools") : null;
     private static string ProgramName(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
@@ -224,9 +234,8 @@ internal static partial class LinkImport
         return string.Join(',', langs);
     }
 
-    // probe mode prints the chosen formats as JSON instead of downloading them
     internal static string[] BuildDownloadArguments(MediaLink link, int quality, bool audioOnly,
-        string ffmpeg, string runtime, CultureInfo? uiCulture = null, bool probe = false)
+        string ffmpeg, string runtime, CultureInfo? uiCulture = null)
     {
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
         var args = new List<string>
@@ -234,7 +243,11 @@ internal static partial class LinkImport
             "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-playlist",
             "--no-cache-dir", "--js-runtimes", runtime, "--encoding", "utf-8",
             "--socket-timeout", "15", "--retries", "2", "--extractor-retries", "1",
-            "--match-filters", "!is_live", "--no-progress",
+            "--concurrent-fragments", "4",
+            "--match-filters", "!is_live",
+            "--progress", "--newline", "--progress-delta", "0.25",
+            "--progress-template", DownloadProgressTemplate,
+            "--progress-template", PostprocessProgressTemplate,
             "--playlist-end", "1", "--no-overwrites",
             "--ffmpeg-location", ffmpeg
         };
@@ -268,122 +281,93 @@ internal static partial class LinkImport
             }
         }
 
-        if (probe)
-        {
-            args.Add("-J");
-        }
-        else
-        {
-            args.Add("-o");
-            args.Add("media.%(ext)s");
-            args.Add("--print");
-            args.Add("after_move:%(.{title,uploader,duration,vcodec,acodec,width,height})j");
-        }
+        args.Add("-o");
+        args.Add("media.%(ext)s");
+        args.Add("--print");
+        args.Add("after_move:%(.{title,uploader,duration,vcodec,acodec,width,height})j");
         args.Add("--");
         args.Add(link.Url);
         return args.ToArray();
     }
 
-    // downloads one format chosen by the probe to standard output with yt-dlp's own downloader
-    internal static string[] BuildStreamArguments(string infoJson, string formatId, string ffmpeg, string runtime) =>
-    [
-        "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-cache-dir",
-        "--js-runtimes", runtime, "--encoding", "utf-8",
-        "--socket-timeout", "15", "--retries", "10", "--fragment-retries", "10",
-        "--no-progress", "--quiet", "--ffmpeg-location", ffmpeg,
-        "--load-info-json", infoJson, "-f", formatId, "-o", "-"
-    ];
-
-    // remuxes the downloaded formats without re-encoding into Matroska, which plays while it grows
-    internal static string[] BuildRemuxArguments(IReadOnlyList<string> inputs, bool audioOnly)
+    // parses structured yt-dlp progress and postprocessor lines for the UI status bar
+    internal static bool TryParseProgressLine(string line, string provider, bool isAudioOnly, out ImportProgress progress)
     {
-        var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin" };
-        foreach (var input in inputs)
+        progress = default;
+        if (line.StartsWith(ProgressPrefix, StringComparison.Ordinal))
         {
-            args.Add("-i");
-            args.Add(input);
-        }
-
-        args.AddRange(inputs.Count == 2 ? ["-map", "0:v:0", "-map", "1:a:0"] :
-            audioOnly ? ["-map", "0:a:0"] : ["-map", "0:v:0", "-map", "0:a:0"]);
-        args.AddRange(["-c", "copy", "-flush_packets", "1", "-cluster_time_limit", "2000", "-f", "matroska", "pipe:1"]);
-        return args.ToArray();
-    }
-
-    /// <summary>Formats to stream in order (video first), the expected bytes and the padded size to announce.</summary>
-    internal sealed record StreamPlan(string[] Formats, bool AudioOnly, long Expected, long Size, double Seconds);
-
-    // picks a streamable plan from yt-dlp's JSON, or null when the link should download in full first
-    internal static StreamPlan? PlanStream(MediaLink link, bool audioOnly, JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object ||
-            root.TryGetProperty("is_live", out var live) && live.ValueKind == JsonValueKind.True ||
-            Number(root, "duration") is not (> 0 and < 86400))
-            return null;
-        var seconds = Number(root, "duration")!.Value;
-
-        var formats = root.TryGetProperty("requested_formats", out var list) && list.ValueKind == JsonValueKind.Array
-            ? list.EnumerateArray().ToArray()
-            : [root];
-        static bool Has(JsonElement format, string key) =>
-            format.TryGetProperty(key, out var codec) && codec.ValueKind == JsonValueKind.String &&
-            codec.GetString() is { Length: > 0 } name && name != "none";
-        static bool None(JsonElement format, string key) =>
-            format.TryGetProperty(key, out var codec) && codec.ValueKind == JsonValueKind.String && codec.GetString() == "none";
-
-        var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
-        // a web page or file link may only hold audio, which plays as a song
-        if (!isAudioOnly && link.IsWebPage && formats.All(f => None(f, "vcodec")) && formats.Any(f => Has(f, "acodec")))
-            isAudioOnly = true;
-        if (isAudioOnly)
-        {
-            if (formats.Length != 1 || !Has(formats[0], "acodec")) return null;
-        }
-        else if (formats.Length == 2)
-        {
-            if (!Has(formats[0], "vcodec")) formats = [formats[1], formats[0]];
-            if (!Has(formats[0], "vcodec") || !Has(formats[1], "acodec")) return null;
-        }
-        else if (formats.Length != 1 || !Has(formats[0], "vcodec") || !Has(formats[0], "acodec"))
-        {
-            return null;
-        }
-
-        long expected = 0;
-        double padded = 0;
-        var ids = new string[formats.Length];
-        for (var i = 0; i < formats.Length; i++)
-        {
-            if (!formats[i].TryGetProperty("format_id", out var id) || id.ValueKind != JsonValueKind.String ||
-                !FormatId().IsMatch(id.GetString()!))
-                return null;
-            ids[i] = id.GetString()!;
-            // remuxing adds little; estimated sizes get a wider margin than exact ones
-            if (Number(formats[i], "filesize") is > 0 and var exact)
+            var parts = line[ProgressPrefix.Length..].Split('|');
+            if (parts.Length < 6) return false;
+            var status = parts[0];
+            var label = isAudioOnly ? $"{provider} audio" : provider;
+            if (status == "finished")
             {
-                expected += (long)exact;
-                padded += exact * 1.02;
+                progress = new ImportProgress($"{label}  ·  100%", 100);
+                return true;
             }
-            else if (Number(formats[i], "filesize_approx") is > 0 and var approx)
+
+            if (status != "downloading") return false;
+            var downloaded = TryParseDouble(parts[1]);
+            var total = TryParseDouble(parts[2]) ?? TryParseDouble(parts[3]);
+            var speed = TryParseDouble(parts[4]);
+            var eta = TryParseDouble(parts[5]);
+
+            var segments = new List<string>(4) { label };
+            double? percent = null;
+            if (total is > 0 && downloaded is >= 0)
             {
-                expected += (long)approx;
-                padded += approx * 1.25;
+                percent = Math.Clamp(downloaded.Value * 100d / total.Value, 0, 100);
+                segments.Add($"{percent.Value:0}%");
+            }
+            else if (downloaded is > 0)
+            {
+                segments.Add($"{downloaded.Value / 1048576d:0.0} MiB");
             }
             else
             {
-                return null;
+                return false;
+            }
+
+            if (speed is > 0)
+            {
+                segments.Add(speed.Value >= 1048576d
+                    ? $"{speed.Value / 1048576d:0.0} MiB/s"
+                    : $"{speed.Value / 1024d:0} KiB/s");
+            }
+
+            if (eta is > 0 and < 86400)
+            {
+                var etaText = FormatDuration((int)Math.Round(eta.Value));
+                if (etaText.Length > 0) segments.Add($"{etaText} left");
+            }
+
+            progress = new ImportProgress(string.Join("  ·  ", segments), percent);
+            return true;
+        }
+
+        if (line.StartsWith(PostprocessPrefix, StringComparison.Ordinal))
+        {
+            var parts = line[PostprocessPrefix.Length..].Split('|');
+            if (parts.Length < 2 || parts[0] is not ("started" or "processing")) return false;
+            if (parts[1].Contains("Merger", StringComparison.OrdinalIgnoreCase))
+            {
+                progress = new ImportProgress("Combining video and audio…");
+                return true;
+            }
+
+            if (parts[1].Contains("Subtitle", StringComparison.OrdinalIgnoreCase))
+            {
+                progress = new ImportProgress("Embedding captions…");
+                return true;
             }
         }
 
-        return new StreamPlan(ids, isAudioOnly, expected, (long)Math.Ceiling(padded) + 4 * 1024 * 1024, seconds);
+        return false;
     }
 
-    [GeneratedRegex(@"^[A-Za-z0-9_.=-]{1,64}$")]
-    private static partial Regex FormatId();
-
-    private static double? Number(JsonElement root, string key) =>
-        root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
-        value.TryGetDouble(out var number) ? number : null;
+    private static double? TryParseDouble(string raw) =>
+        double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
+        double.IsFinite(value) ? value : null;
 
     // a metadata string from yt-dlp, collapsed and shortened for display
     private static string? Text(JsonElement root, string key)
@@ -403,87 +387,6 @@ internal static partial class LinkImport
         return audioOnly
             ? (link.Provider == "SoundCloud" ? link.Provider : $"{link.Provider}  ·  Audio")
             : (resolution > 0 ? $"{link.Provider}  ·  {resolution}p" : link.Provider);
-    }
-
-    private static ProcessStartInfo StartInfo(string program, DirectoryInfo folder, IEnumerable<string> args)
-    {
-        var start = new ProcessStartInfo(program)
-        {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder.FullName,
-            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
-        };
-        foreach (var arg in args) start.ArgumentList.Add(arg);
-        return start;
-    }
-
-    // starts a playable stream when yt-dlp reports the formats and their sizes, or returns null to download first
-    private static async Task<LocalTrack?> TryStreamAsync(MediaLink link, int quality, bool audioOnly, string tool,
-        string ffmpeg, string runtime, DirectoryInfo temp, CancellationToken cancellation)
-    {
-        var probe = StartInfo(tool, temp, BuildDownloadArguments(link, quality, audioOnly, ffmpeg, runtime, probe: true));
-        probe.StandardOutputEncoding = Encoding.UTF8;
-        probe.StandardErrorEncoding = Encoding.UTF8;
-        string text;
-        using (var process = Process.Start(probe) ?? throw new IOException("Cannot start yt-dlp."))
-        {
-            process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEndAsync();
-            _ = process.StandardError.ReadToEndAsync();
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            deadline.CancelAfter(TimeSpan.FromMinutes(2));
-            try
-            {
-                await process.WaitForExitAsync(deadline.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(entireProcessTree: true); }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                await process.WaitForExitAsync();
-                cancellation.ThrowIfCancellationRequested();
-                return null;
-            }
-
-            text = (await output).Trim();
-            if (process.ExitCode != 0 || text.Length == 0) return null;
-        }
-
-        JsonDocument info;
-        try
-        {
-            info = JsonDocument.Parse(text);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-
-        using var document = info;
-        var root = info.RootElement;
-        if (PlanStream(link, audioOnly, root) is not { } plan) return null;
-        var infoPath = Path.Combine(temp.FullName, "stream.json");
-        await File.WriteAllTextAsync(infoPath, text, cancellation);
-
-        var name = plan.AudioOnly ? "stream.mka" : "stream.mkv";
-        var path = Path.Combine(temp.FullName, name);
-        var metadata = new TrackMetadata(Text(root, "title") ?? link.Provider, Text(root, "uploader"),
-            Album(link, plan.AudioOnly, root), TimeSpan.FromSeconds(plan.Seconds), name);
-        var offer = new MediaOffer(Guid.NewGuid(), plan.Size, Path.GetExtension(name), metadata);
-        if (!AudioMetadataReader.IsValidOffer(offer)) return null;
-
-        var downloads = plan.Formats
-            .Select(id => StartInfo(tool, temp, BuildStreamArguments(infoPath, id, ffmpeg, runtime))).ToArray();
-        try
-        {
-            var stream = await LinkStream.StartAsync(path, offer, plan.Expected, downloads,
-                inputs => StartInfo(ffmpeg, temp, BuildRemuxArguments(inputs, plan.AudioOnly)), cancellation);
-            return new LocalTrack(path, offer, DateTime.UtcNow, temp, link, stream);
-        }
-        catch (IOException) when (!cancellation.IsCancellationRequested)
-        {
-            // some sources only work as a complete download, such as MP4 files with the index at the end
-            return null;
-        }
     }
 
     // turns a yt-dlp error log into a message for the uploader
@@ -523,7 +426,7 @@ internal static partial class LinkImport
             throw new InvalidDataException("Links to this machine or the local network are not supported.");
     }
 
-    public static async Task<LocalTrack> PrepareAsync(MediaLink link, int quality, IProgress<string> progress,
+    public static async Task<LocalTrack> PrepareAsync(MediaLink link, int quality, IProgress<ImportProgress> progress,
         CancellationToken cancellation, bool audioOnly = false)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -537,10 +440,6 @@ internal static partial class LinkImport
         var temp = Directory.CreateDirectory(Path.Combine(AppPaths.Downloads, $"playroom-link-{Guid.NewGuid():N}"));
         try
         {
-            if (await TryStreamAsync(link, quality, audioOnly, tool, ffmpeg, runtime, temp, cancellation) is { } streamed)
-                return streamed;
-            Clear(temp);
-
             var start = new ProcessStartInfo(tool)
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = temp.FullName,
@@ -552,8 +451,28 @@ internal static partial class LinkImport
 
             using var process = Process.Start(start) ?? throw new IOException("Cannot start yt-dlp.");
             process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEndAsync();
-            var errors = process.StandardError.ReadToEndAsync();
+            string? metadataLine = null;
+            var diagnostics = new StringBuilder();
+            var outputTask = Task.Run(async () =>
+            {
+                while (await process.StandardOutput.ReadLineAsync() is { } line)
+                {
+                    if (TryParseProgressLine(line, link.Provider, isAudioOnly, out var update))
+                        progress.Report(update);
+                    else if (!string.IsNullOrWhiteSpace(line))
+                        metadataLine = line.Trim();
+                }
+            });
+            var errorTask = Task.Run(async () =>
+            {
+                while (await process.StandardError.ReadLineAsync() is { } line)
+                {
+                    if (TryParseProgressLine(line, link.Provider, isAudioOnly, out var update))
+                        progress.Report(update);
+                    else if (diagnostics.Length < 65536)
+                        diagnostics.AppendLine(line);
+                }
+            });
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
             // Desktop shutdown can stop the dispatcher before async continuations run.
@@ -568,19 +487,7 @@ internal static partial class LinkImport
             });
             try
             {
-                var exit = process.WaitForExitAsync(deadline.Token);
-                while (!exit.IsCompleted)
-                {
-                    if (await Task.WhenAny(exit, Task.Delay(350, deadline.Token)) == exit) break;
-                    deadline.Token.ThrowIfCancellationRequested();
-                    var parts = temp.EnumerateFiles().ToArray();
-                    var merging = parts.Any(f => f.Name.Contains(".temp.", StringComparison.Ordinal));
-                    var size = parts.Where(f => !f.Name.Contains(".temp.", StringComparison.Ordinal)).Sum(f => f.Length);
-                    if (size > 0) progress.Report(merging ? "Combining video and audio…" :
-                        isAudioOnly ? $"{link.Provider} audio  ·  {size / 1048576d:0.0} MiB downloaded" :
-                        $"{link.Provider}  ·  {size / 1048576d:0.0} MiB downloaded");
-                }
-                await exit;
+                await process.WaitForExitAsync(deadline.Token);
                 deadline.Token.ThrowIfCancellationRequested();
             }
             finally
@@ -591,10 +498,11 @@ internal static partial class LinkImport
                     catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
                     await process.WaitForExitAsync();
                 }
+                await Task.WhenAll(outputTask, errorTask);
             }
 
-            var text = (await output).Trim();
-            var diagnostic = await errors;
+            var text = metadataLine ?? "";
+            var diagnostic = diagnostics.ToString();
             if (process.ExitCode != 0 || text.Length == 0)
                 throw new InvalidDataException(FailureMessage(link, diagnostic));
 
@@ -641,23 +549,6 @@ internal static partial class LinkImport
         {
             Discard(temp);
             throw;
-        }
-    }
-
-    // stops a streaming download, then removes its temporary folder
-    public static void Discard(LocalTrack? track)
-    {
-        track?.Stream?.Dispose();
-        Discard(track?.Import);
-    }
-
-    // removes stream leftovers before falling back to a complete download in the same folder
-    private static void Clear(DirectoryInfo directory)
-    {
-        foreach (var file in directory.EnumerateFiles())
-        {
-            try { file.Delete(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 

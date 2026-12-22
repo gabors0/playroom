@@ -38,8 +38,10 @@ internal static class MediaImportChecks
 
         Check(videoArgs.Contains("--merge-output-format") &&
               videoArgs.Contains("bv*+ba/b") && !videoArgs.Contains("--max-filesize") &&
+              videoArgs.Contains("--concurrent-fragments") && videoArgs.Contains("--progress") &&
+              videoArgs.Contains("--newline") && videoArgs.Contains("--progress-template") &&
               videoArgs.Any(a => a.StartsWith("res:720,", StringComparison.Ordinal)),
-            "video mode includes merge-output-format, video+audio format selector, and resolution sort");
+            "video mode includes merge-output-format, concurrent fragments, structured progress, and resolution sort");
         Check(videoArgs.Contains("--write-subs") &&
               videoArgs.Contains("--embed-subs") &&
               !videoArgs.Contains("--write-auto-subs") &&
@@ -60,6 +62,24 @@ internal static class MediaImportChecks
             "SoundCloud always uses audio-only arguments without subtitles");
         Check(!vimeoArgs.Contains("--write-subs"),
             "non-YouTube video links do not add YouTube-specific subtitle flags");
+
+        Check(LinkImport.TryParseProgressLine("PLAYROOM_PROGRESS|downloading|52428800|104857600|NA|10485760|18", "YouTube", false, out var pct) &&
+              pct.Percent is >= 49.9 and <= 50.1 && pct.Message == "YouTube  ·  50%  ·  10.0 MiB/s  ·  0:18 left",
+            "download progress parses percent, MiB/s speed and ETA");
+        Check(LinkImport.TryParseProgressLine("PLAYROOM_PROGRESS|downloading|2097152|NA|NA|512000|NA", "YouTube", true, out var noTotal) &&
+              noTotal.Percent is null && noTotal.Message == "YouTube audio  ·  2.0 MiB  ·  500 KiB/s",
+            "download progress falls back to MiB and KiB/s when total size is unknown");
+        Check(LinkImport.TryParseProgressLine("PLAYROOM_PROGRESS|finished|1000|1000|NA|NA|NA", "YouTube", false, out var done) &&
+              done.Percent == 100 && done.Message == "YouTube  ·  100%",
+            "finished progress reports 100%");
+        Check(LinkImport.TryParseProgressLine("PLAYROOM_POST|started|Merger", "YouTube", false, out var merge) &&
+              merge.Percent is null && merge.Message == "Combining video and audio…",
+            "merger postprocessor reports combining state");
+        Check(LinkImport.TryParseProgressLine("PLAYROOM_POST|started|EmbedSubtitle", "YouTube", false, out var subs) &&
+              subs.Percent is null && subs.Message == "Embedding captions…",
+            "subtitle postprocessor reports embedding captions state");
+        Check(!LinkImport.TryParseProgressLine("{\"title\":\"Big Buck Bunny\"}", "YouTube", false, out _),
+            "JSON metadata lines are not treated as progress");
     }
 
     private static void CheckDiscoveryFormatting()

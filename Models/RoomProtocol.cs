@@ -35,11 +35,8 @@ internal sealed record MediaOffer(Guid FileId, long Size, string Extension, Trac
 /// <summary>Requests one aligned chunk, including a possibly shorter last chunk.</summary>
 internal sealed record ChunkRequest(Guid RequestId, Guid FileId, int Index);
 
-/// <summary>
-/// Replies to exactly one request. A missing payload means the chunk is unavailable,
-/// unless Pending says the uploader is still downloading it and the request can be retried.
-/// </summary>
-internal sealed record ChunkData(Guid RequestId, byte[]? Bytes, bool Pending = false);
+/// <summary>Replies to exactly one request. A missing payload means the chunk is unavailable.</summary>
+internal sealed record ChunkData(Guid RequestId, byte[]? Bytes);
 
 /// <summary>Reports a playable prefix or a complete cached file to the host.</summary>
 internal sealed record BufferState(Guid FileId, bool Complete);

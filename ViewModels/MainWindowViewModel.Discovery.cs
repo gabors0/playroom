@@ -208,8 +208,10 @@ public partial class MainWindowViewModel
             DisposeMatchItems();
             SearchHint = DefaultSearchHint;
         });
-        AddMatchAsAudioCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: true));
-        AddMatchAsVideoCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: false));
+        AddMatchAsAudioCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: true),
+            AsyncRelayCommandOptions.AllowConcurrentExecutions);
+        AddMatchAsVideoCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: false),
+            AsyncRelayCommandOptions.AllowConcurrentExecutions);
     }
 
     private void ClearDiscovery()
@@ -257,8 +259,9 @@ public partial class MainWindowViewModel
 
     private async Task AddMatchCoreAsync(VideoMatch? match, bool audioOnly)
     {
-        if (!CanAddMedia || IsImporting || match == null || !Matches.Contains(match)) return;
+        if (!CanAddMedia || IsSearching || match == null || !Matches.Contains(match)) return;
         var item = MatchItems.FirstOrDefault(m => m.Match == match);
+        if (item is { IsAdding: true }) return;
         if (item != null) item.IsAdding = true;
         try
         {
@@ -316,10 +319,12 @@ public partial class MainWindowViewModel
 
         using var import = new CancellationTokenSource();
         _import = import;
+        SetLinkProgress(null);
         IsSearching = true;
         SearchError = false;
         OnPropertyChanged(nameof(IsImporting));
         OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         Matches = [];
         DisposeMatchItems();
         SearchHint = "";
@@ -367,10 +372,12 @@ public partial class MainWindowViewModel
         finally
         {
             _import = null;
+            SetLinkProgress(null);
             LinkStatus = "";
             IsSearching = false;
             OnPropertyChanged(nameof(IsImporting));
             OnPropertyChanged(nameof(IsDownloading));
+            OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         }
     }
 

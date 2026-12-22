@@ -252,10 +252,12 @@ internal static class StreamingChecks
             Check(sender.MaxInFlight >= 2,
                 $"prefetch pipelines multiple chunks in parallel (maxInFlight={sender.MaxInFlight})");
 
-            // paused seek to 50% (chunk 1200) must load ahead from the new paused position
+            // paused seek to 50% (chunk 1200) must load ahead from the new paused position and warm the tail seek table
             var midMs = (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
             media.Apply(new(Playback: new Playback(largeTrack.Id, false, midMs, Environment.TickCount64)), _ => peer);
             await media.PrepareAsync(largeTrack.Id, midMs, CancellationToken.None);
+            await Until(() => media.IsChunkCached(largeOffer.FileId, largeChunks - 1),
+                "PrepareAsync warms the tail seek-table chunk for remote videos");
             await Until(() => sender.CompletedAtOrAbove(1200) >= 40,
                 "paused seek on >256 MiB item loads ahead from seek position");
 

@@ -26,6 +26,7 @@ internal static class BugFixChecks
         await CheckVideoOverlayContrastInLightThemesAsync(directory);
         CheckDisabledSeekTrackVisibility(directory);
         await CheckStatusBarNarrowBoundsAsync(directory);
+        CheckRoomViewMinHeightScrollable(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -340,6 +341,48 @@ internal static class BugFixChecks
             var dismissRightNoUpdate = dismissButton.TranslatePoint(new Point(dismissButton.Bounds.Width, 0), window)!.Value.X;
             Check(statusText.Bounds.Width >= 100 && dismissRightNoUpdate <= window.ClientSize.Width + 0.5,
                 $"StatusText ({statusText.Bounds.Width:0.#}px) and dismiss button ({dismissRightNoUpdate:0.#}px) fit at 520px");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 5: RoomView scrolls vertically at MinHeight (440px) so Members never collapses and Leave room is never clipped
+    private static void CheckRoomViewMinHeightScrollable(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug5-roomview.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        vm.SignalingUrlDraft = "https://playroom.gs0.workers.dev";
+        vm.SaveSignalingUrlCommand.Execute(null);
+        var window = new MainWindow { DataContext = vm, Width = 520, Height = 440 };
+        window.Show();
+        try
+        {
+            vm.CreateRoomCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Check(vm.CanOfferInternetCode, "online invite section is active during Bug 5 check");
+
+            var scrollViewer = window.GetVisualDescendants().OfType<ScrollViewer>()
+                .FirstOrDefault(sv => sv.Name == "RoomScrollViewer" && sv.IsEffectivelyVisible);
+            var membersList = window.GetVisualDescendants().OfType<ListBox>()
+                .FirstOrDefault(lb => lb.Name == "RoomMembersListBox" && lb.IsEffectivelyVisible);
+            var leaveButton = window.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.Name == "LeaveRoomButton" && b.IsEffectivelyVisible);
+
+            Check(scrollViewer is not null, "RoomView is wrapped in a visible ScrollViewer");
+            Check(membersList is not null && membersList.Bounds.Height >= 96,
+                $"Room members list keeps usable height at 520x440 (height={membersList?.Bounds.Height:0.#}px)");
+            Check(leaveButton is not null && leaveButton.Bounds.Height >= 28,
+                $"Leave room button keeps full height at 520x440 (height={leaveButton?.Bounds.Height:0.#}px)");
+            // verify Leave room button is reachable within the ScrollViewer extent
+            var leaveBottom = leaveButton!.TranslatePoint(new Point(0, leaveButton!.Bounds.Height), scrollViewer!.Content as Visual ?? scrollViewer)!.Value.Y;
+            Check(leaveBottom <= scrollViewer.Extent.Height + 1,
+                $"Leave room button fits inside RoomView scroll extent ({leaveBottom:0.#} <= {scrollViewer.Extent.Height:0.#})");
+
+            vm.LeaveRoomCommand.Execute(null);
         }
         finally
         {

@@ -141,6 +141,17 @@ internal static class ThemeResourceApplier
         ApplyPlayroomSurfaces(resources, activeThemeResources, input, effectiveIsDark,
             baseWindowColor, toolbarBaseColor, cardBaseColor);
 
+        // keep disabled seek slider tracks visible against PlayroomToolbarBackground across all themes
+        var disabledTrack = WithAlpha(effectiveIsDark ? Colors.White : Colors.Black,
+            effectiveIsDark ? (byte)0x38 : (byte)0x2E);
+        SetBrush(activeThemeResources, "SliderTrackDisabledBackground", disabledTrack);
+        if (!effectiveIsDark)
+        {
+            darkOverlayResources ??= new ResourceDictionary();
+            SetBrush(darkOverlayResources, "SliderTrackDisabledBackground", WithAlpha(Colors.White, 0x38));
+            resources.ThemeDictionaries[ThemeVariant.Dark] = darkOverlayResources;
+        }
+
         if (app is not null)
         {
             var merged = app.Resources.MergedDictionaries;

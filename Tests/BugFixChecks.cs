@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -23,6 +24,7 @@ internal static class BugFixChecks
     {
         await CheckSettingsRadioGroupsAcrossLayoutSwitchesAsync(directory);
         await CheckVideoOverlayContrastInLightThemesAsync(directory);
+        CheckDisabledSeekTrackVisibility(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -194,6 +196,79 @@ internal static class BugFixChecks
             AssertOverlayLegible("Light + Background Image + Dark Custom Accent");
 
             vm.ClearCustomBackgroundCommand.Execute(null);
+            vm.ThemePreference = ThemePreference.System;
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 3: disabled seek slider track must contrast visibly against the playback toolbar in Dark, Light, Black, and Doki
+    private static void CheckDisabledSeekTrackVisibility(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug3-disabled-seek.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            static Color CompositeOver(Color fg, Color bg, double extraOpacity = 1.0)
+            {
+                var a = (fg.A / 255.0) * extraOpacity;
+                return Color.FromRgb(
+                    (byte)Math.Round(fg.R * a + bg.R * (1 - a)),
+                    (byte)Math.Round(fg.G * a + bg.G * (1 - a)),
+                    (byte)Math.Round(fg.B * a + bg.B * (1 - a)));
+            }
+
+            var seekSlider = window.FindControl<BufferedSlider>("SeekSlider")!;
+            Check(!seekSlider.IsEnabled, "SeekSlider starts disabled when queue is empty");
+
+            var themes = new (string Label, ThemePreference Theme, DokiTheme? Doki)[]
+            {
+                ("Dark", ThemePreference.Dark, null),
+                ("Light", ThemePreference.Light, null),
+                ("Black", ThemePreference.Black, null),
+                ("Doki Dark", ThemePreference.Doki, vm.DokiThemes.First(t => t.Dark)),
+                ("Doki Light", ThemePreference.Doki, vm.DokiThemes.First(t => !t.Dark)),
+            };
+
+            foreach (var (label, theme, doki) in themes)
+            {
+                if (doki is not null) vm.SelectedDokiTheme = doki;
+                vm.ThemePreference = theme;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+
+                Check(window.TryFindResource("PlayroomToolbarBackground", window.ActualThemeVariant, out var tbVal) &&
+                      tbVal is ISolidColorBrush tbBrush, $"{label}: resolved PlayroomToolbarBackground");
+                var toolbarColor = ((ISolidColorBrush)tbVal!).Color;
+
+                var increaseButton = seekSlider.GetVisualDescendants().OfType<RepeatButton>()
+                    .FirstOrDefault(b => b.Name == "PART_IncreaseButton");
+                Check(increaseButton is not null, $"{label}: SeekSlider has PART_IncreaseButton");
+                var trackBg = increaseButton!.GetVisualDescendants().OfType<Border>()
+                    .FirstOrDefault(b => b.Name == "TrackBackground");
+                Check(trackBg is not null && trackBg.IsEffectivelyVisible && trackBg.Bounds.Width > 50,
+                    $"{label}: PART_IncreaseButton TrackBackground exists and spans track ({trackBg?.Bounds.Width:0.#}px)");
+                Check(trackBg!.Background is ISolidColorBrush, $"{label}: TrackBackground has a SolidColorBrush");
+
+                // compute effective opacity along ancestors up to SeekSlider
+                var opacity = 1.0;
+                for (Visual? v = trackBg; v is not null; v = v.GetVisualParent())
+                {
+                    opacity *= v.Opacity;
+                    if (ReferenceEquals(v, seekSlider)) break;
+                }
+
+                var rawColor = ((ISolidColorBrush)trackBg.Background!).Color;
+                var rendered = CompositeOver(rawColor, toolbarColor, opacity);
+                var contrast = ThemeAccentResolver.ContrastRatio(rendered, toolbarColor);
+                Check(contrast >= 1.35,
+                    $"{label}: disabled seek track contrasts visibly on toolbar (raw={rawColor}, op={opacity:0.##}, rendered={rendered}, bg={toolbarColor}, ratio={contrast:0.##})");
+            }
+
             vm.ThemePreference = ThemePreference.System;
         }
         finally

@@ -60,6 +60,7 @@ internal static class Program
                     await JellyfinChecks.RunAsync(directory);
                     ThemeAccentChecks.Run();
                     SettingsChecks.Run(directory);
+                    await BugFixChecks.RunAsync(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);
                     LanChecks.CheckAddresses();
                     await SyncChecks.CheckTimingAsync();
@@ -72,6 +73,10 @@ internal static class Program
                     await StreamingChecks.CheckUploaderExitAsync(path);
                     await LanChecks.CheckRoomAsync(vm, directory, path, lan: args is ["--lan"]);
                     await HostAsync(path, shorter);
+                }
+                else if (args is ["--bug-fixes"])
+                {
+                    await BugFixChecks.RunAsync(directory);
                 }
                 else if (args is ["--os-media"])
                 {

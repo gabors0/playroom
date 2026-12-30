@@ -1345,32 +1345,27 @@
                             <StackPanel Grid.Column="1" Spacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceTheme"
                                                  Content="System"
                                                  IsChecked="{Binding IsThemeSystem, Mode=OneWay}"
                                                  Command="{Binding SetThemeCommand}"
                                                  CommandParameter="{x:Static models:ThemePreference.System}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceTheme"
                                                  Content="Light"
                                                  IsChecked="{Binding IsThemeLight, Mode=OneWay}"
                                                  Command="{Binding SetThemeCommand}"
                                                  CommandParameter="{x:Static models:ThemePreference.Light}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceTheme"
                                                  Content="Dark"
                                                  IsChecked="{Binding IsThemeDark, Mode=OneWay}"
                                                  Command="{Binding SetThemeCommand}"
                                                  CommandParameter="{x:Static models:ThemePreference.Dark}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceTheme"
                                                  Content="Black"
                                                  ToolTip.Tip="Pure black for OLED screens"
                                                  IsChecked="{Binding IsAmoledBlack, Mode=OneWay}"
                                                  Command="{Binding SetThemeCommand}"
                                                  CommandParameter="{x:Static models:ThemePreference.Black}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceTheme"
                                                  Content="Doki"
                                                  ToolTip.Tip="Anime character palettes from the Doki Theme project"
                                                  IsChecked="{Binding IsDokiTheme, Mode=OneWay}"
@@ -1545,20 +1540,17 @@
                             <StackPanel Grid.Column="1" Spacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceBackground"
                                                  Content="None"
                                                  IsChecked="{Binding IsBackgroundNone, Mode=OneWay}"
                                                  Command="{Binding SetBackgroundCommand}"
                                                  CommandParameter="{x:Static models:BackgroundSource.None}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceBackground"
                                                  Content="Doki artwork"
                                                  IsVisible="{Binding IsDokiTheme}"
                                                  IsChecked="{Binding IsBackgroundDokiArtwork, Mode=OneWay}"
                                                  Command="{Binding SetBackgroundCommand}"
                                                  CommandParameter="{x:Static models:BackgroundSource.DokiArtwork}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 GroupName="AppearanceBackground"
                                                  Content="Image"
                                                  IsChecked="{Binding IsBackgroundImage, Mode=OneWay}"
                                                  Click="OnBackgroundImageClick" />

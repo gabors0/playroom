@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -30,6 +31,7 @@ internal static class BugFixChecks
         await CheckSettingsViewNoHorizontalClippingAsync(directory);
         await CheckEmptyQueueTransportDisabledAsync(directory);
         await CheckNarrowVideoHeaderAndSearchModalAsync(directory);
+        CheckLightThemeSelectedPillBackground(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -594,6 +596,65 @@ internal static class BugFixChecks
 
             vm.DiscoverOpen = false;
             vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 9: selected Theme pill in Light and Light Doki themes has a distinct filled pill background
+    private static void CheckLightThemeSelectedPillBackground(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug9-light-pill.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            static Color CompositeOver(Color fg, Color bg)
+            {
+                var a = fg.A / 255.0;
+                return Color.FromRgb(
+                    (byte)Math.Round(fg.R * a + bg.R * (1 - a)),
+                    (byte)Math.Round(fg.G * a + bg.G * (1 - a)),
+                    (byte)Math.Round(fg.B * a + bg.B * (1 - a)));
+            }
+
+            window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+            vm.ThemePreference = ThemePreference.Light;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var lightPill = window.GetVisualDescendants().OfType<RadioButton>()
+                .Single(r => r.IsEffectivelyVisible && Equals(r.Content, "Light"));
+            Check(lightPill.IsChecked == true, "Light theme pill is checked");
+            Check(window.TryFindResource("PlayroomSurfaceBackground", window.ActualThemeVariant, out var bgObj) &&
+                  bgObj is ISolidColorBrush surfaceBrush, "resolved Light PlayroomSurfaceBackground");
+            var surfaceColor = ((ISolidColorBrush)bgObj!).Color;
+
+            // inspect the actual rendered background on the checked ButtonRadioButton or its template presenter
+            var rawPillBrush = lightPill.Background as ISolidColorBrush ??
+                lightPill.GetVisualDescendants()
+                    .Select(v => v switch
+                    {
+                        Border b => b.Background as ISolidColorBrush,
+                        ContentPresenter cp => cp.Background as ISolidColorBrush,
+                        Panel p => p.Background as ISolidColorBrush,
+                        _ => null,
+                    })
+                    .FirstOrDefault(sb => sb is { Color.A: > 0 });
+            Check(rawPillBrush is { Color.A: > 0 },
+                $"checked Light pill renders a non-transparent fill (bg={lightPill.Background}, resolved={rawPillBrush?.Color})");
+            var rawPill = rawPillBrush!.Color;
+            var renderedPill = CompositeOver(rawPill, surfaceColor);
+            var delta = Math.Abs(renderedPill.R - surfaceColor.R) +
+                        Math.Abs(renderedPill.G - surfaceColor.G) +
+                        Math.Abs(renderedPill.B - surfaceColor.B);
+            Check(delta >= 30,
+                $"checked Light Theme pill contrasts visually against white surface (pill={renderedPill}, surface={surfaceColor}, delta={delta})");
+
+            vm.ThemePreference = ThemePreference.System;
         }
         finally
         {

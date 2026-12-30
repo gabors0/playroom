@@ -147,6 +147,8 @@ internal static class ThemeResourceApplier
         SetBrush(activeThemeResources, "SliderTrackDisabledBackground", disabledTrack);
         if (!effectiveIsDark)
         {
+            // Semi's ButtonRadioButton uses white for its checked background in Light mode, which blends into light surfaces
+            SetBrush(activeThemeResources, "RadioButtonButtonCheckedBackground", WithAlpha(playroomAccent, 0x22));
             darkOverlayResources ??= new ResourceDictionary();
             SetBrush(darkOverlayResources, "SliderTrackDisabledBackground", WithAlpha(Colors.White, 0x38));
             resources.ThemeDictionaries[ThemeVariant.Dark] = darkOverlayResources;

@@ -48,6 +48,7 @@ internal static class BugFixChecks
         await CheckClockProbeHighRttDoesNotStarveAsync();
         await CheckLibVlcSeekWhenEndedPreservesTargetAsync(directory);
         CheckLibVlcLogAfterDisposeSafe();
+        CheckLibVlcStaleLengthCallbackIgnored();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1324,6 +1325,31 @@ internal static class BugFixChecks
         vlc.HandleTextRendererLog("main", "using text renderer module \"tdummy\"");
         vlc.HandleTextRendererLog("main", "using text renderer module \"freetype\"");
         Check(true, "late LibVLC log callbacks after Dispose() are safely ignored");
+    }
+
+    // bug 23: stale or post-dispose OnLengthChanged callbacks never overwrite Duration or emit DurationChanged
+    private static void CheckLibVlcStaleLengthCallbackIgnored()
+    {
+        using var vlc = new LibVlcMediaPlayer();
+        Check(vlc.IsAvailable, "LibVLC available for Bug 23 check");
+
+        var emitted = 0;
+        vlc.DurationChanged += _ => emitted++;
+
+        // generation -1 does not match current _playbackId (0)
+        vlc.ApplyLengthChanged(gen: -1, TimeSpan.FromSeconds(99));
+        Check(emitted == 0 && vlc.Duration == TimeSpan.Zero,
+            "stale generation length update is ignored");
+
+        vlc.Stop(); // bumps _playbackId to 1
+        vlc.ApplyLengthChanged(gen: 0, TimeSpan.FromSeconds(77));
+        Check(emitted == 0 && vlc.Duration == TimeSpan.Zero,
+            "previous-track generation length update after Stop() is ignored");
+
+        vlc.Dispose();
+        vlc.ApplyLengthChanged(gen: 2, TimeSpan.FromSeconds(55));
+        Check(emitted == 0 && vlc.Duration == TimeSpan.Zero,
+            "post-dispose length update is ignored");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

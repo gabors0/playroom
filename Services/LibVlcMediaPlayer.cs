@@ -719,34 +719,41 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         var gen = Volatile.Read(ref _playbackId);
         var dur = TimeSpan.FromMilliseconds(e.Length);
 
-        ThreadPool.QueueUserWorkItem(_ =>
+        ThreadPool.QueueUserWorkItem(_ => ApplyLengthChanged(gen, dur));
+    }
+
+    internal void ApplyLengthChanged(long gen, TimeSpan dur)
+    {
+        if (Volatile.Read(ref _disposed) || gen != Volatile.Read(ref _playbackId))
+        {
+            return;
+        }
+
+        MediaQualityInfo? qualityUpdate;
+        MediaTracksSnapshot? tracksUpdate;
+        lock (_stateLock)
         {
             if (_disposed || gen != Volatile.Read(ref _playbackId))
             {
                 return;
             }
 
-            MediaQualityInfo? qualityUpdate;
-            MediaTracksSnapshot? tracksUpdate;
-            lock (_stateLock)
-            {
-                _duration = dur;
-                qualityUpdate = TryExtractMediaQualityLocked();
-                tracksUpdate = TryExtractTracksLocked();
-            }
+            _duration = dur;
+            qualityUpdate = TryExtractMediaQualityLocked();
+            tracksUpdate = TryExtractTracksLocked();
+        }
 
-            if (qualityUpdate is not null)
-            {
-                MediaQualityChanged?.Invoke(qualityUpdate);
-            }
+        if (qualityUpdate is not null)
+        {
+            MediaQualityChanged?.Invoke(qualityUpdate);
+        }
 
-            if (tracksUpdate is not null)
-            {
-                TracksChanged?.Invoke(tracksUpdate);
-            }
+        if (tracksUpdate is not null)
+        {
+            TracksChanged?.Invoke(tracksUpdate);
+        }
 
-            DurationChanged?.Invoke(dur);
-        });
+        DurationChanged?.Invoke(dur);
     }
 
     private void OnPlaying(object? sender, EventArgs e)

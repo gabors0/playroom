@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -42,8 +43,8 @@ internal static class ThemeResourceApplier
     private static readonly Color VideoOverlaySurface = Color.Parse("#121212");
     private static readonly Color VideoOverlayButtonSurface = Color.Parse("#0D1020");
 
-    // active off-tree-built dictionary swapped atomically into Application.Resources.MergedDictionaries
-    private static ResourceDictionary? _managedResources;
+    // active theme-scoped provider updated in place inside Application.Resources.MergedDictionaries
+    private static ThemeResourceProvider? _managedResources;
     private static ThemePaletteInput? _lastInput;
 
     public static void Apply(Window window, ThemePaletteInput input)
@@ -61,14 +62,13 @@ internal static class ThemeResourceApplier
             return;
         }
 
-        // build the full dictionary off-tree so Avalonia broadcasts one resource change instead of ~60
-        // theme-scoped Semi overrides live in ThemeDictionaries so dark video overlay scopes stay dark in Light/Doki modes
-        var resources = new ResourceDictionary();
+        // build dictionaries off-tree and emit a single ResourcesChanged broadcast on swap;
+        // theme-scoped Semi overrides keep dark video overlay scopes dark in Light/Doki modes
+        var resources = new Dictionary<object, object?>();
         var effectiveIsDark = input.IsBlack || (input.DokiPalette?.IsDark ?? input.IsDark);
         var activeVariant = effectiveIsDark ? ThemeVariant.Dark : ThemeVariant.Light;
-        var activeThemeResources = new ResourceDictionary();
-        resources.ThemeDictionaries[activeVariant] = activeThemeResources;
-        ResourceDictionary? darkOverlayResources = null;
+        var activeThemeResources = new Dictionary<object, object?>();
+        Dictionary<object, object?>? darkOverlayResources = null;
 
         var rawAccent = input.DokiPalette is { } dokiAccentPalette
             ? dokiAccentPalette.Accent
@@ -111,9 +111,8 @@ internal static class ThemeResourceApplier
                         : input.PresetBright;
                 var darkOverlayAccent = ThemeAccentResolver.EnsureContrast(
                     darkSeed, 4.5, VideoOverlaySurface, VideoOverlayButtonSurface);
-                darkOverlayResources = new ResourceDictionary();
+                darkOverlayResources = new Dictionary<object, object?>();
                 ApplyAccentResources(darkOverlayResources, darkOverlayAccent, isDark: true);
-                resources.ThemeDictionaries[ThemeVariant.Dark] = darkOverlayResources;
             }
         }
         else
@@ -149,26 +148,31 @@ internal static class ThemeResourceApplier
         {
             // Semi's ButtonRadioButton uses white for its checked background in Light mode, which blends into light surfaces
             SetBrush(activeThemeResources, "RadioButtonButtonCheckedBackground", WithAlpha(playroomAccent, 0x22));
-            darkOverlayResources ??= new ResourceDictionary();
+            darkOverlayResources ??= new Dictionary<object, object?>();
             SetBrush(darkOverlayResources, "SliderTrackDisabledBackground", WithAlpha(Colors.White, 0x38));
-            resources.ThemeDictionaries[ThemeVariant.Dark] = darkOverlayResources;
         }
 
         if (app is not null)
         {
             var merged = app.Resources.MergedDictionaries;
-            var index = _managedResources is not null ? merged.IndexOf(_managedResources) : -1;
-            if (index >= 0)
+            if (_managedResources is { } existing && merged.Contains(existing))
             {
-                merged[index] = resources;
+                existing.Update(resources, activeVariant, activeThemeResources, darkOverlayResources);
             }
             else
             {
-                merged.Add(resources);
+                var provider = new ThemeResourceProvider();
+                provider.Update(resources, activeVariant, activeThemeResources, darkOverlayResources);
+                merged.Add(provider);
+                _managedResources = provider;
             }
         }
+        else
+        {
+            _managedResources ??= new ThemeResourceProvider();
+            _managedResources.Update(resources, activeVariant, activeThemeResources, darkOverlayResources);
+        }
 
-        _managedResources = resources;
         _lastInput = input;
     }
 
@@ -203,7 +207,7 @@ internal static class ThemeResourceApplier
         }
     }
 
-    private static void ApplyBlackSurfaces(ResourceDictionary resources)
+    private static void ApplyBlackSurfaces(Dictionary<object, object?> resources)
     {
         SetBrush(resources, "SemiColorBackground0", Color.Parse("#000000"));
         SetBrush(resources, "SemiColorBackground1", Color.Parse("#070707"));
@@ -222,7 +226,7 @@ internal static class ThemeResourceApplier
         SetBrush(resources, "SemiColorText3", Color.Parse("#6E6E6E"));
     }
 
-    private static void ApplyDokiSurfaces(ResourceDictionary resources, DokiPaletteColors doki)
+    private static void ApplyDokiSurfaces(Dictionary<object, object?> resources, DokiPaletteColors doki)
     {
         var text0 = ThemeAccentResolver.EnsureContrast(doki.ForegroundColor, 7.0, doki.BaseBackground, doki.HeaderColor);
         var text2 = ThemeAccentResolver.EnsureContrast(doki.InfoForeground, 4.5, doki.BaseBackground, doki.HeaderColor);
@@ -244,7 +248,7 @@ internal static class ThemeResourceApplier
         SetBrush(resources, "SemiColorText3", text3);
     }
 
-    private static void ApplyAccentResources(ResourceDictionary target, Color accent, bool isDark)
+    private static void ApplyAccentResources(Dictionary<object, object?> target, Color accent, bool isDark)
     {
         var hover = Mix(accent, isDark ? Colors.White : Colors.Black, 0.12);
         var active = Mix(accent, isDark ? Colors.White : Colors.Black, 0.22);
@@ -299,7 +303,7 @@ internal static class ThemeResourceApplier
         SetBrush(target, "ButtonOutlineColorfulPrimaryForeground", accent);
     }
 
-    private static void ApplyPlayroomSurfaces(ResourceDictionary resources, ResourceDictionary activeThemeResources,
+    private static void ApplyPlayroomSurfaces(Dictionary<object, object?> resources, Dictionary<object, object?> activeThemeResources,
         ThemePaletteInput input, bool effectiveIsDark,
         Color baseWindowColor, Color toolbarBaseColor, Color cardBaseColor)
     {
@@ -343,7 +347,7 @@ internal static class ThemeResourceApplier
         }
     }
 
-    private static void SetBrush(ResourceDictionary resources, string key, Color color) =>
+    private static void SetBrush(Dictionary<object, object?> resources, string key, Color color) =>
         resources[key] = new SolidColorBrush(color);
 
     private static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
@@ -352,5 +356,50 @@ internal static class ThemeResourceApplier
     {
         byte Blend(byte a, byte b) => (byte)Math.Clamp(Math.Round(a + (b - a) * ratio), 0, 255);
         return Color.FromRgb(Blend(source.R, target.R), Blend(source.G, target.G), Blend(source.B, target.B));
+    }
+
+    /// <summary>
+    /// Theme-scoped resource provider that swaps Light, Dark and shared dictionaries in place
+    /// so theme changes emit a single ResourcesChanged broadcast.
+    /// </summary>
+    private sealed class ThemeResourceProvider : ResourceProvider
+    {
+        private Dictionary<object, object?> _shared = [];
+        private ThemeVariant _activeVariant = ThemeVariant.Light;
+        private Dictionary<object, object?> _active = [];
+        private Dictionary<object, object?>? _darkOverlay;
+
+        public override bool HasResources => _shared.Count > 0 || _active.Count > 0 || _darkOverlay is { Count: > 0 };
+
+        public override bool TryGetResource(object key, ThemeVariant? theme, out object? value)
+        {
+            if (theme == _activeVariant || theme is null || theme == ThemeVariant.Default)
+            {
+                if (_active.TryGetValue(key, out value))
+                {
+                    return true;
+                }
+            }
+            else if (theme == ThemeVariant.Dark && _darkOverlay is not null &&
+                     _darkOverlay.TryGetValue(key, out value))
+            {
+                return true;
+            }
+
+            return _shared.TryGetValue(key, out value);
+        }
+
+        public void Update(
+            Dictionary<object, object?> shared,
+            ThemeVariant activeVariant,
+            Dictionary<object, object?> active,
+            Dictionary<object, object?>? darkOverlay)
+        {
+            _shared = shared;
+            _activeVariant = activeVariant;
+            _active = active;
+            _darkOverlay = darkOverlay;
+            RaiseResourcesChanged();
+        }
     }
 }

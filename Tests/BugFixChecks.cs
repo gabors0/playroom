@@ -54,6 +54,7 @@ internal static class BugFixChecks
         await CheckPublicOnlyProxyBlocksSsrfAsync();
         await CheckUnknownDurationDoesNotClampPositionAsync(directory);
         await CheckDokiArtworkStatusClearsAfterThemeSwitchAsync(directory);
+        await CheckDemotionToGuestClosesSearchAndCancelsImportAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1560,6 +1561,59 @@ internal static class BugFixChecks
 
         Check(!vm.IsDownloadingArtwork && !vm.HasArtworkStatus && vm.ArtworkStatus == "",
             $"ArtworkStatus cleared after switching Doki themes mid-download (status='{vm.ArtworkStatus}')");
+    }
+
+    // bug 29: demoting a member to Guest closes the YouTube Search modal and cancels any in-flight link import
+    private static async Task CheckDemotionToGuestClosesSearchAndCancelsImportAsync(DirectoryInfo directory)
+    {
+        var hostSettings = new JsonSettingsService(Path.Combine(directory.FullName, "bug29-host.json"));
+        var guestSettings = new JsonSettingsService(Path.Combine(directory.FullName, "bug29-guest.json"));
+        using var host = new MainWindowViewModel(() => { }, new TestMediaPlayer(), hostSettings);
+        using var client = new MainWindowViewModel(() => { }, new TestMediaPlayer(), guestSettings);
+
+        host.UserName = "Owner";
+        host.CreateRoomCommand.Execute(null);
+        Check(host.CurrentRoom?.IsHost == true, "Bug 29 host room created");
+
+        client.UserName = "MemberOne";
+        client.JoinCodeDraft = host.CurrentRoom!.JoinCode;
+        await ((IAsyncRelayCommand)client.JoinWithCodeCommand).ExecuteAsync(null);
+        await Until(() => host.CurrentRoom.Members.Count == 2 && client.CurrentRoom?.Members.Count == 2,
+            "Bug 29 client joined room");
+
+        // promote client to Member so they can open Search and start an import
+        var memberEntry = host.CurrentRoom.Members.Single(m => !m.IsLocal);
+        memberEntry.SelectedRole = RoomRole.Member;
+        await Until(() => client.CanAddMedia, "Bug 29 client promoted to Member");
+
+        var importCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.LinkPreparer = async (_, _, _, token, _) =>
+        {
+            var tcs = new TaskCompletionSource<LocalTrack>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var reg = token.Register(() =>
+            {
+                importCanceled.TrySetResult(true);
+                tcs.TrySetCanceled(token);
+            });
+            return await tcs.Task;
+        };
+
+        client.DiscoverOpen = true;
+        client.LinkDraft = "https://www.youtube.com/watch?v=aqz-KE_bpKQ";
+        var importTask = ((IAsyncRelayCommand)client.ImportCommand).ExecuteAsync(null);
+        await Until(() => client.IsImporting && client.DiscoverOpen,
+            "Bug 29 Member has Search open and an import in flight");
+
+        // demote Member back to Guest
+        memberEntry.SelectedRole = RoomRole.Guest;
+        await Until(() => !client.CanAddMedia && !client.DiscoverOpen && !client.IsImporting,
+            "demoting to Guest closes YouTube Search modal and stops in-flight import");
+        Check(await importCanceled.Task.WaitAsync(TimeSpan.FromSeconds(3)),
+            "in-flight import CancellationToken was canceled upon demotion to Guest");
+        await importTask.WaitAsync(TimeSpan.FromSeconds(3));
+
+        client.LeaveRoomCommand.Execute(null);
+        host.LeaveRoomCommand.Execute(null);
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

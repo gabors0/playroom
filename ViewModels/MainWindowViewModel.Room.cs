@@ -513,6 +513,11 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanControlPlayback));
         OnPropertyChanged(nameof(CanAddMedia));
         OnPropertyChanged(nameof(CanEditQueue));
+        if (!CanAddMedia)
+        {
+            DiscoverOpen = false;
+            CancelImport();
+        }
         if (!CanEditQueue) IsClearQueuePending = false;
         OnPropertyChanged(nameof(CanSeek));
         _removeTrackCommand.NotifyCanExecuteChanged();

@@ -31,4 +31,7 @@ public sealed record DokiTheme(
 
     [JsonIgnore]
     public string PreferredAssetPath => !string.IsNullOrWhiteSpace(WallpaperPath) ? WallpaperPath : StickerPath;
+
+    // exposes readable theme names to screen readers and ComboBox accessibility peers instead of the record dump
+    public override string ToString() => Label;
 }

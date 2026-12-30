@@ -938,7 +938,8 @@
                            Text="{Binding CurrentRoom.Name}"
                            FontSize="20"
                            FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis" />
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding CurrentRoom.Name}" />
                 <TextBlock Grid.Row="1"
                            Text="{Binding CurrentRoom.ConnectionSummary}"
                            IsVisible="{Binding !IsConnecting}"
@@ -1125,6 +1126,7 @@
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding DisplayName}"
                                            TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding DisplayName}"
                                            VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1"
                                            IsVisible="{Binding !CanChangeRole}"
@@ -1649,6 +1651,7 @@
                                                Classes="muted"
                                                FontSize="12"
                                                TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding CustomBackgroundName}"
                                                VerticalAlignment="Center" />
                                     <Button Grid.Column="1"
                                             Content="Change…"
@@ -1729,11 +1732,13 @@
                                                 <TextBlock Text="{Binding ServerName}"
                                                            FontWeight="SemiBold"
                                                            FontSize="13"
-                                                           TextTrimming="CharacterEllipsis" />
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding ServerName}" />
                                                 <TextBlock Text="{Binding Subtitle}"
                                                            Classes="muted"
                                                            FontSize="11"
-                                                           TextTrimming="CharacterEllipsis" />
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding Subtitle}" />
                                             </StackPanel>
                                             <Button Grid.Column="1"
                                                     Content="Remove"
@@ -2045,6 +2050,7 @@
                                                        FontWeight="SemiBold"
                                                        MaxWidth="130"
                                                        TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding SenderName}"
                                                        VerticalAlignment="Top" />
                                             <SelectableTextBlock Grid.Column="1"
                                                                  Text="{Binding Body}"
@@ -2636,6 +2642,7 @@
                                            FontSize="13"
                                            FontWeight="SemiBold"
                                            TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Player.NowPlayingText}"
                                            VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1"
                                             Orientation="Horizontal"
@@ -3003,7 +3010,8 @@
                             <TextBlock Text="{Binding SyncDetails.ItemTitle}"
                                        IsVisible="{Binding SyncDetails.HasItemTitle}"
                                        FontSize="11"
-                                       TextTrimming="CharacterEllipsis" />
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding SyncDetails.ItemTitle}" />
                         </StackPanel>
                         <Button Grid.Column="1"
                                 Theme="{DynamicResource BorderlessButton}"

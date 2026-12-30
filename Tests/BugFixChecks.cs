@@ -33,6 +33,7 @@ internal static class BugFixChecks
         await CheckNarrowVideoHeaderAndSearchModalAsync(directory);
         CheckLightThemeSelectedPillBackground(directory);
         CheckQueueSearchPlaceholderFits(directory);
+        await CheckAccessibilityAndTruncationTooltipsAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -686,6 +687,77 @@ internal static class BugFixChecks
             Check(box.PlaceholderText!.Length <= 35 && box.PlaceholderText.Length * box.FontSize * 0.65 <= box.Bounds.Width - 16,
                 $"QueueLinkBox placeholder is concise enough to avoid clipping at 960px (len={box.PlaceholderText.Length}, boxWidth={box.Bounds.Width:0.#}px)");
 
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 11: App.Name, DokiTheme.ToString(), and truncation tooltips on ellipsized fields
+    private static async Task CheckAccessibilityAndTruncationTooltipsAsync(DirectoryInfo directory)
+    {
+        Check(Application.Current?.Name == "playroom",
+            $"Application.Name is 'playroom' (got '{Application.Current?.Name}')");
+
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug11-a11y.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        var doki = vm.DokiThemes[0];
+        Check(doki.ToString() == doki.Label && !doki.ToString().Contains("WallpaperPath"),
+            $"DokiTheme.ToString() returns readable Label ('{doki}')");
+
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            vm.NewRoomNameDraft = "Very Long Accessibility Room Name";
+            vm.UserName = "LongMemberName";
+            vm.CreateRoomCommand.Execute(null);
+            vm.ApplyChatMessage(new RoomMessage("LongChatSender", "hello", DateTimeOffset.UtcNow));
+
+            var bgPath = CreateTinyPng(directory, "very-long-background-image-name.png");
+            vm.SetCustomBackground(bgPath);
+            await Until(() => vm.HasWindowBackgroundImage, "Bug 11 background loaded");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            // room name & member display name tooltips
+            var roomNameTb = window.GetVisualDescendants().OfType<TextBlock>()
+                .First(t => t.IsEffectivelyVisible && t.Text == "Very Long Accessibility Room Name");
+            Check(Equals(ToolTip.GetTip(roomNameTb), "Very Long Accessibility Room Name"),
+                "CurrentRoom.Name has matching ToolTip.Tip");
+
+            var memberTb = window.GetVisualDescendants().OfType<TextBlock>()
+                .First(t => t.IsEffectivelyVisible && t.Text?.Contains("LongMemberName") == true);
+            Check(Equals(ToolTip.GetTip(memberTb), memberTb.Text),
+                "Room member DisplayName has matching ToolTip.Tip");
+
+            // chat sender tooltip
+            window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideChatTab");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var chatSenderTb = window.GetVisualDescendants().OfType<TextBlock>()
+                .First(t => t.IsEffectivelyVisible && t.Text == "LongChatSender");
+            Check(Equals(ToolTip.GetTip(chatSenderTb), "LongChatSender"),
+                "Chat SenderName has matching ToolTip.Tip");
+
+            // custom background filename tooltip
+            window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var bgNameTb = window.GetVisualDescendants().OfType<TextBlock>()
+                .First(t => t.IsEffectivelyVisible && t.Text == "very-long-background-image-name.png");
+            Check(Equals(ToolTip.GetTip(bgNameTb), "very-long-background-image-name.png"),
+                "CustomBackgroundName has matching ToolTip.Tip");
+
+            // fullscreen top bar title tooltip
+            var fsControls = window.FindControl<Panel>("FullscreenControls")!;
+            var fsTitleTb = fsControls.GetVisualDescendants().OfType<TextBlock>()
+                .First(t => t.TextTrimming == TextTrimming.CharacterEllipsis && t.FontWeight == FontWeight.SemiBold);
+            Check(ToolTip.GetTip(fsTitleTb) is not null, "Fullscreen top bar NowPlayingText binds ToolTip.Tip");
+
+            vm.ClearCustomBackgroundCommand.Execute(null);
             vm.LeaveRoomCommand.Execute(null);
         }
         finally

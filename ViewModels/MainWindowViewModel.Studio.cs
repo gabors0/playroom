@@ -146,6 +146,8 @@ public partial class MainWindowViewModel
     public ICommand CheckForUpdatesCommand { get; private set; } = null!;
     public ICommand DismissUpdateCommand { get; private set; } = null!;
     internal VideoFrames? Frames { get; private set; }
+    // optional test hook replacing yt-dlp invocation in link import checks
+    internal Func<MediaLink, int, IProgress<ImportProgress>, CancellationToken, bool, Task<LocalTrack>>? LinkPreparer { get; set; }
 
     private void InitializeStudio(IMediaPlayer? player)
     {
@@ -733,7 +735,7 @@ public partial class MainWindowViewModel
 
             var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
             if (replace == null && !string.IsNullOrWhiteSpace(draft)) link = MediaLink.Parse(draft);
-            if (NeedsTool) await SetupAsync(import.Token);
+            if (LinkPreparer is null && NeedsTool) await SetupAsync(import.Token);
             if (link == null) return false;
             var useAudioOnly = replace == null && (audioOnlyOverride ?? AudioOnly);
             var added = await PrepareAndAddLinkAsync(link, quality, useAudioOnly, replace, room, import);
@@ -751,13 +753,23 @@ public partial class MainWindowViewModel
         }
         finally
         {
+            var shouldDrain = !import.IsCancellationRequested && _pendingImports.Count > 0 &&
+                ReferenceEquals(CurrentRoom, room) && CanAddMedia;
             _import = null;
             SetLinkProgress(null);
             LinkStatus = "";
-            OnPropertyChanged(nameof(IsImporting));
-            OnPropertyChanged(nameof(IsDownloading));
-            OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
-            OnPropertyChanged(nameof(CacheDetails));
+            if (shouldDrain)
+            {
+                _ = DrainPendingImportsAsync(room);
+            }
+            else
+            {
+                ClearPendingImports();
+                OnPropertyChanged(nameof(IsImporting));
+                OnPropertyChanged(nameof(IsDownloading));
+                OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+                OnPropertyChanged(nameof(CacheDetails));
+            }
         }
     }
 
@@ -767,17 +779,20 @@ public partial class MainWindowViewModel
         LocalTrack? track = null;
         try
         {
-            if (NeedsTool) await SetupAsync(import.Token);
+            if (LinkPreparer is null && NeedsTool) await SetupAsync(import.Token);
             SetLinkProgress(null);
             LinkStatus = useAudioOnly ? $"Preparing {link.Provider} audio…" : $"Preparing {link.Provider}…";
-            track = await LinkImport.PrepareAsync(link, quality, new Progress<ImportProgress>(update =>
+            var progress = new Progress<ImportProgress>(update =>
             {
                 if (_import == import)
                 {
                     LinkStatus = update.Message;
                     SetLinkProgress(update.Percent);
                 }
-            }), import.Token, audioOnly: useAudioOnly);
+            });
+            track = LinkPreparer is not null
+                ? await LinkPreparer(link, quality, progress, import.Token, useAudioOnly)
+                : await LinkImport.PrepareAsync(link, quality, progress, import.Token, audioOnly: useAudioOnly);
             if (import.IsCancellationRequested || !ReferenceEquals(CurrentRoom, room) || !CanAddMedia) return false;
             if (replace != null && (!CanChangeQuality || !ReferenceEquals(replace, Player.CurrentTrack))) return false;
 

@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using CommunityToolkit.Mvvm.Input;
 using playroom.Models;
 using playroom.Services;
 using playroom.ViewModels;
@@ -41,6 +42,7 @@ internal static class BugFixChecks
         await CheckJellyfinCardUsesCardBackgroundAsync(directory);
         await CheckWebRtcConcurrentControlAndFileFlowControlAsync();
         await CheckNonLeftClickOnSeekSliderIgnoredAsync(directory);
+        await CheckQueuedLinkDrainsAfterSingleImportAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1039,6 +1041,78 @@ internal static class BugFixChecks
         {
             window.Close();
         }
+    }
+
+    // bug 17: links queued while RunSingleImportAsync (e.g. quality change) is active drain automatically and never deadlock
+    private static async Task CheckQueuedLinkDrainsAfterSingleImportAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug17-pending-drain.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        vm.SetLocalMode(true);
+
+        var videoPath1 = Path.Combine(directory.FullName, "bug17-v1.mp4");
+        var videoPath2 = Path.Combine(directory.FullName, "bug17-v2.mp4");
+        var audioPath = CreateSilence(directory, name: "bug17-a1.wav", seconds: 4);
+        File.WriteAllBytes(videoPath1, [0x00, 0x00, 0x00, 0x18]);
+        File.WriteAllBytes(videoPath2, [0x00, 0x00, 0x00, 0x18]);
+
+        static LocalTrack MakeLocalTrack(string path, string title, MediaLink link)
+        {
+            var ext = Path.GetExtension(path);
+            var offer = new MediaOffer(Guid.NewGuid(), new FileInfo(path).Length, ext,
+                new TrackMetadata(title, "Channel", null, TimeSpan.FromSeconds(10), Path.GetFileName(path)));
+            return new LocalTrack(path, offer, File.GetLastWriteTimeUtc(path), Import: null, Link: link);
+        }
+
+        TaskCompletionSource? qualityGate = null;
+        var callIndex = 0;
+        vm.LinkPreparer = async (link, quality, _, token, audioOnly) =>
+        {
+            var n = System.Threading.Interlocked.Increment(ref callIndex);
+            if (n == 1)
+            {
+                return MakeLocalTrack(videoPath1, "Initial Video", link);
+            }
+
+            if (n == 2)
+            {
+                await qualityGate!.Task.WaitAsync(token);
+                return MakeLocalTrack(videoPath2, "Initial Video 720p", link);
+            }
+
+            return MakeLocalTrack(audioPath, "Queued Search Song", link);
+        };
+
+        // 1. Add initial video link and start playing so CanChangeQuality is true
+        vm.LinkDraft = "https://www.youtube.com/watch?v=aqz-KE_bpKQ";
+        await ((IAsyncRelayCommand)vm.ImportCommand).ExecuteAsync(null);
+        Check(vm.Queue.Count == 1, "Bug 17 initial video link imported");
+        vm.PlayTrackCommand.Execute(vm.Queue[0]);
+        Check(vm.CanChangeQuality, "Bug 17 CanChangeQuality is enabled");
+
+        // 2. Start a quality change (enters RunSingleImportAsync and pauses on qualityGate)
+        qualityGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.VideoQuality = "720p";
+        var qualityTask = ((IAsyncRelayCommand)vm.ChangeQualityCommand).ExecuteAsync(null);
+        await Until(() => vm.IsImporting, "Bug 17 quality change is in flight");
+
+        // 3. While RunSingleImportAsync holds _import, queue a YouTube Search match
+        var match = new VideoMatch("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Queued Search Song", "Artist", "Artist", "3:33", "1M");
+        vm.SetMatchesForTest([match]);
+        var addMatchTask = ((IAsyncRelayCommand)vm.AddMatchAsAudioCommand).ExecuteAsync(match);
+        await Until(() => vm.MatchItems[0].IsAdding && vm.QueuedImportCount == 1,
+            "Bug 17 search match queued behind in-flight quality change");
+
+        // 4. Release the quality change; the queued match MUST drain automatically without deadlocking
+        qualityGate.SetResult();
+        await Task.WhenAll(qualityTask, addMatchTask).WaitAsync(TimeSpan.FromSeconds(5));
+        await Until(() => !vm.IsImporting, "Bug 17 import pipeline became idle after draining");
+
+        Check(vm.Queue.Count == 2 && vm.Queue[1].Title == "Queued Search Song",
+            $"queued search match drained and added to queue (count={vm.Queue.Count})");
+        Check(!vm.MatchItems[0].IsAdding && vm.MatchItems[0].IsAdded && vm.QueuedImportCount == 0,
+            "search match resolved cleanly with IsAdded=true and QueuedImportCount=0");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

@@ -992,7 +992,11 @@ public partial class MainWindow : Window
         {
             if (e.Key == Key.Tab)
             {
-                CycleActiveTab(hasShift ? -1 : 1);
+                if (!_viewModel.ShowVideoLarge)
+                {
+                    CycleActiveTab(hasShift ? -1 : 1);
+                }
+
                 e.Handled = true;
                 return;
             }
@@ -1007,7 +1011,7 @@ public partial class MainWindow : Window
                         return;
 
                     case Key.O:
-                        if (_viewModel.IsUserInRoom && _viewModel.CanAddMedia)
+                        if (!_viewModel.ShowVideoLarge && _viewModel.IsUserInRoom && _viewModel.CanAddMedia)
                         {
                             _ = PickAndAddAudioFilesAsync();
                             e.Handled = true;
@@ -1017,35 +1021,43 @@ public partial class MainWindow : Window
 
                     case Key.D1:
                     case Key.NumPad1:
-                        FocusQueue();
+                        if (!_viewModel.ShowVideoLarge)
+                        {
+                            FocusQueue();
+                        }
+
                         e.Handled = true;
                         return;
 
                     case Key.D2:
                     case Key.NumPad2:
-                        if (!_viewModel.IsLocalMode)
+                        if (!_viewModel.ShowVideoLarge && !_viewModel.IsLocalMode)
                         {
                             SelectSection(Section.Room);
-                            e.Handled = true;
                         }
 
+                        e.Handled = true;
                         return;
 
                     case Key.D3:
                     case Key.NumPad3:
-                        if (!_viewModel.IsLocalMode)
+                        if (!_viewModel.ShowVideoLarge && !_viewModel.IsLocalMode)
                         {
                             SelectSection(Section.Chat);
                             FocusChatInput();
-                            e.Handled = true;
                         }
 
+                        e.Handled = true;
                         return;
 
                     case Key.D4:
                     case Key.NumPad4:
                     case Key.OemComma:
-                        SelectSection(Section.Settings);
+                        if (!_viewModel.ShowVideoLarge)
+                        {
+                            SelectSection(Section.Settings);
+                        }
+
                         e.Handled = true;
                         return;
 
@@ -1170,6 +1182,12 @@ public partial class MainWindow : Window
                 return;
 
             case Key.OemQuestion:
+                if (_viewModel.ShowVideoLarge)
+                {
+                    e.Handled = true;
+                    return;
+                }
+
                 if (_viewModel.IsUserInRoom && !_viewModel.IsLocalMode)
                 {
                     SelectSection(Section.Chat);
@@ -1204,7 +1222,8 @@ public partial class MainWindow : Window
 
     private void SelectSection(Section section)
     {
-        if (_viewModel?.IsLocalMode == true && section is Section.Room or Section.Chat)
+        if (_viewModel?.ShowVideoLarge == true ||
+            (_viewModel?.IsLocalMode == true && section is Section.Room or Section.Chat))
         {
             return;
         }
@@ -1231,6 +1250,11 @@ public partial class MainWindow : Window
 
     private void FocusQueue()
     {
+        if (_viewModel?.ShowVideoLarge == true)
+        {
+            return;
+        }
+
         if (!WideMainContent.IsVisible)
         {
             CompactTabControl.SelectedItem = CompactQueueTab;
@@ -1238,6 +1262,11 @@ public partial class MainWindow : Window
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (_viewModel?.ShowVideoLarge == true)
+            {
+                return;
+            }
+
             var queueList = ActiveContentRoot
                 .GetVisualDescendants()
                 .OfType<ListBox>()
@@ -1249,13 +1278,18 @@ public partial class MainWindow : Window
 
     private void FocusChatInput()
     {
-        if (_viewModel is not { IsUserInRoom: true, IsLocalMode: false })
+        if (_viewModel is not { IsUserInRoom: true, IsLocalMode: false, ShowVideoLarge: false })
         {
             return;
         }
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (_viewModel?.ShowVideoLarge == true)
+            {
+                return;
+            }
+
             var chatBox = ActiveContentRoot
                 .GetVisualDescendants()
                 .OfType<TextBox>()
@@ -1267,6 +1301,10 @@ public partial class MainWindow : Window
 
     private void CycleActiveTab(int delta)
     {
+        if (_viewModel?.ShowVideoLarge == true)
+        {
+            return;
+        }
         var tabs = ActiveTabControl;
         var visibleTabs = tabs.Items.OfType<TabItem>().Where(tab => tab.IsVisible).ToList();
 

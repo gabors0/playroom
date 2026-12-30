@@ -43,6 +43,7 @@ internal static class BugFixChecks
         await CheckWebRtcConcurrentControlAndFileFlowControlAsync();
         await CheckNonLeftClickOnSeekSliderIgnoredAsync(directory);
         await CheckQueuedLinkDrainsAfterSingleImportAsync(directory);
+        await CheckVideoOverlayBlocksBehindShortcutsAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1113,6 +1114,68 @@ internal static class BugFixChecks
             $"queued search match drained and added to queue (count={vm.Queue.Count})");
         Check(!vm.MatchItems[0].IsAdding && vm.MatchItems[0].IsAdded && vm.QueuedImportCount == 0,
             "search match resolved cleanly with IsAdded=true and QueuedImportCount=0");
+    }
+
+    // bug 18: section/focus shortcuts (Ctrl+1..4, Ctrl+,, Ctrl+Tab, /) are blocked while FullscreenVideoOverlay is shown
+    private static async Task CheckVideoOverlayBlocksBehindShortcutsAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug18-overlay-keys.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var sampleVideo = Path.Combine(directory.FullName, "bug18-video.mp4");
+            File.WriteAllBytes(sampleVideo, [0x00, 0x00, 0x00, 0x18]);
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([sampleVideo]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.IsPlaying && vm.Player.HasVideo, "Bug 18 video playing");
+
+            var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+            var initialTab = wideTabs.SelectedItem;
+            var overlay = window.FindControl<Panel>("FullscreenVideoOverlay")!;
+
+            // enter maximized in-window video via T
+            window.KeyPressQwerty(PhysicalKey.T, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.T, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.ShowVideoLarge && overlay.IsEffectivelyVisible, "Bug 18 entered maximized video overlay");
+
+            var primaryMod = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+            // press /, Ctrl+3, Ctrl+1, Ctrl+2, Ctrl+4, Ctrl+,, Ctrl+Tab
+            window.KeyPressQwerty(PhysicalKey.Slash, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Slash, RawInputModifiers.None);
+            foreach (var key in new[] { PhysicalKey.Digit3, PhysicalKey.Digit1, PhysicalKey.Digit2, PhysicalKey.Digit4, PhysicalKey.Comma, PhysicalKey.Tab })
+            {
+                window.KeyPressQwerty(key, primaryMod);
+                window.KeyReleaseQwerty(key, primaryMod);
+            }
+
+            Dispatcher.UIThread.RunJobs();
+            var focused = window.FocusManager?.GetFocusedElement() as Control;
+            Check(ReferenceEquals(wideTabs.SelectedItem, initialTab),
+                "section shortcuts did not switch tabs behind FullscreenVideoOverlay");
+            Check(focused is null || ReferenceEquals(focused, overlay) || overlay.IsVisualAncestorOf(focused),
+                $"focus stayed inside FullscreenVideoOverlay (focused={focused?.Name ?? focused?.GetType().Name})");
+
+            // video shortcuts (Space, M) still work, and Delete does not remove track from hidden QueueListBox
+            var playingBefore = vm.Player.IsPlaying;
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyPressQwerty(PhysicalKey.Delete, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Delete, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.Player.IsPlaying != playingBefore && vm.Queue.Count == 1,
+                "Space still toggles playback and Delete does not remove tracks while video overlay is active");
+
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

@@ -398,7 +398,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         lock (_stateLock)
         {
-            if (_currentMedia is null)
+            if (_disposed || _currentMedia is null || _mediaPlayer is null)
             {
                 return;
             }
@@ -413,7 +413,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 _pendingSeekMs = null;
                 _mediaPlayer.Time = targetMs;
             }
-            else if (state == VLCState.Opening)
+            else if (state is VLCState.Opening or VLCState.Stopped or VLCState.Ended or VLCState.NothingSpecial)
             {
                 _pendingSeekMs = targetMs;
             }

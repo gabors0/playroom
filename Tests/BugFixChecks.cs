@@ -46,6 +46,7 @@ internal static class BugFixChecks
         await CheckVideoOverlayBlocksBehindShortcutsAsync(directory);
         CheckSubtitleFourCcMapping();
         await CheckClockProbeHighRttDoesNotStarveAsync();
+        await CheckLibVlcSeekWhenEndedPreservesTargetAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1283,6 +1284,33 @@ internal static class BugFixChecks
             _incoming.Writer.TryComplete();
             _closed.Dispose();
         }
+    }
+
+    // bug 21: LibVlcMediaPlayer.Seek() in Ended state preserves the seek target when resumed
+    private static async Task CheckLibVlcSeekWhenEndedPreservesTargetAsync(DirectoryInfo directory)
+    {
+        using var vlc = new LibVlcMediaPlayer();
+        Check(vlc.IsAvailable, "LibVLC available for Bug 21 check");
+
+        var wavPath = CreateSilence(directory, name: "bug21-ended-seek.wav", seconds: 6);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vlc.MediaEnded += () => ended.TrySetResult();
+
+        // start near the end so the clip finishes quickly and enters VLCState.Ended
+        Check(vlc.Play(MediaSource.FromFile(wavPath), TimeSpan.FromSeconds(5.4)),
+            "Bug 21 started short playback near end");
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(100);
+
+        // seek while in VLCState.Ended and then resume; playback must honor 2.5s instead of restarting at 0:00
+        vlc.Seek(TimeSpan.FromSeconds(2.5));
+        vlc.Resume();
+
+        await Until(() => vlc.IsPlaying && vlc.Position.TotalSeconds >= 2.2,
+            $"LibVLC resumed near sought position after Ended state (pos={vlc.Position.TotalSeconds:0.##}s)");
+        Check(vlc.Position.TotalSeconds is >= 2.2 and <= 4.5,
+            $"LibVLC honored seek target after Ended state ({vlc.Position.TotalSeconds:0.##}s)");
+        vlc.Stop();
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

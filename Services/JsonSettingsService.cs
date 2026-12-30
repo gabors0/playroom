@@ -135,15 +135,10 @@ public sealed class JsonSettingsService
         var temporary = Path.Combine(directory, $".settings-{Guid.NewGuid():N}.tmp");
         try
         {
-            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var file = new FileStream(temporary, CreateTempFileOptions()))
             {
                 JsonSerializer.Serialize(file, settings, SerializerOptions);
                 file.Flush(flushToDisk: true);
-            }
-            if (!OperatingSystem.IsWindows())
-            {
-                // settings may hold local Jellyfin access tokens; keep the file user-readable only
-                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             }
             WithProfileAccess(() =>
             {
@@ -155,6 +150,23 @@ public sealed class JsonSettingsService
         {
             File.Delete(temporary);
         }
+    }
+
+    internal static FileStreamOptions CreateTempFileOptions()
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+        };
+        if (!OperatingSystem.IsWindows())
+        {
+            // settings may hold local Jellyfin access tokens; create the file user-readable only from the start
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        return options;
     }
 
     private static JellyfinServerProfile[]? NormalizeJellyfinServers(JellyfinServerProfile[]? servers)

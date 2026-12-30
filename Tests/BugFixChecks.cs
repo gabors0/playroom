@@ -58,6 +58,7 @@ internal static class BugFixChecks
         await CheckSearchControlsDisabledDuringDownloadAsync(directory);
         await CheckStickyPauseActivityUpdatesOnSeekAndClearsOnSkipAsync(directory);
         CheckLinkDiscoveryIgnoresBlankAndNonJsonStdout();
+        CheckSettingsTempFileCreatedWith0600Mode(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1744,6 +1745,28 @@ internal static class BugFixChecks
             "first valid JSON line parsed despite preceding blank/warning/malformed lines");
         Check(matches[1].Url == "https://www.youtube.com/watch?v=abcdefghijk" && matches[1].Title == "Second Track",
             "second valid JSON line parsed with CRLF endings");
+    }
+
+    // bug 33: settings temp file is created directly with 0600 permissions on Unix (no post-write chmod TOCTOU window)
+    private static void CheckSettingsTempFileCreatedWith0600Mode(DirectoryInfo directory)
+    {
+        var options = JsonSettingsService.CreateTempFileOptions();
+        Check(options.Mode == FileMode.CreateNew && options.Access == FileAccess.Write && options.Share == FileShare.None,
+            "settings temp file options use CreateNew/Write/None");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            const UnixFileMode expected = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            Check(options.UnixCreateMode == expected,
+                $"UnixCreateMode is set to 0600 at open time (got {options.UnixCreateMode})");
+
+            var path = Path.Combine(directory.FullName, "bug33-settings.json");
+            var service = new JsonSettingsService(path);
+            service.Save(new AppSettings { UserName = "SecretUser" });
+
+            var mode = File.GetUnixFileMode(path);
+            Check(mode == expected, $"saved settings file has 0600 mode (got {mode})");
+        }
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

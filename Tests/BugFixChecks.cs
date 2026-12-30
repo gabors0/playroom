@@ -45,6 +45,7 @@ internal static class BugFixChecks
         await CheckQueuedLinkDrainsAfterSingleImportAsync(directory);
         await CheckVideoOverlayBlocksBehindShortcutsAsync(directory);
         CheckSubtitleFourCcMapping();
+        await CheckClockProbeHighRttDoesNotStarveAsync();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1205,6 +1206,82 @@ internal static class BugFixChecks
         {
             var actual = MediaTracksSnapshot.ParseSubtitleFourCc(FourCc(code));
             Check(actual == expected, $"FourCC '{code}' maps to '{expected}' (got '{actual}')");
+        }
+    }
+
+    // bug 20: clock probes wait for replies so links with RTT > 350 ms still collect clock samples
+    private static async Task CheckClockProbeHighRttDoesNotStarveAsync()
+    {
+        using var transport = new DelayedProbeTransport(rttMs: 450);
+        using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var session = await RoomSession.AdmitAsync(
+            transport,
+            new JoinRequest("Guest", "", null, RoomSession.Protocol),
+            RoomConnectionKind.JoinedOverWebRtc,
+            cts.Token);
+        Check(session.Clock.SampleCount == 1, "initial join records 1 clock sample");
+        session.Start();
+
+        // with 450 ms RTT + 350 ms delay between probes, 2 additional probes should complete well within ~2.5s
+        await Until(() => session.Clock.SampleCount >= 3,
+            $"high-RTT (450 ms) clock probes collect samples without starving (samples={session.Clock.SampleCount})");
+        Check(session.Clock.LastRoundTripMs is >= 400 and <= 1500,
+            $"high-RTT clock probe recorded realistic RTT ({session.Clock.LastRoundTripMs} ms)");
+    }
+
+    private sealed class DelayedProbeTransport(int rttMs) : IRoomTransport
+    {
+        private readonly System.Threading.Channels.Channel<object> _incoming =
+            System.Threading.Channels.Channel.CreateUnbounded<object>();
+        private readonly System.Threading.CancellationTokenSource _closed = new();
+        private readonly Guid _memberId = Guid.NewGuid();
+
+        public Task SendAsync<T>(T message)
+        {
+            if (message is JoinRequest)
+            {
+                var now = Environment.TickCount64;
+                var welcome = new Welcome(_memberId, "High RTT Room", "ABCD-123", HasPassword: false,
+                    Protocol: RoomSession.Protocol, ReconnectToken: Guid.NewGuid(), Stamp: new ClockStamp(now, now));
+                var snapshot = new RoomUpdate(
+                    Welcome: welcome,
+                    Members: [new RoomMember(_memberId, "Guest", RoomRole.Guest)],
+                    Queue: [],
+                    Playback: Playback.Stopped,
+                    Buffering: new RoomBuffering(true, false, []));
+                _incoming.Writer.TryWrite(snapshot);
+            }
+            else if (message is RoomPacket { ProbeMs: { } probe })
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(rttMs, _closed.Token);
+                        var now = Environment.TickCount64;
+                        _incoming.Writer.TryWrite(new RoomPacket(ProbeMs: probe, Stamp: new ClockStamp(now, now)));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                });
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public async Task<T> ReceiveAsync<T>(System.Threading.CancellationToken cancellation = default) where T : class
+        {
+            using var linked = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellation, _closed.Token);
+            var item = await _incoming.Reader.ReadAsync(linked.Token).ConfigureAwait(false);
+            return (T)item;
+        }
+
+        public void Dispose()
+        {
+            _closed.Cancel();
+            _incoming.Writer.TryComplete();
+            _closed.Dispose();
         }
     }
 

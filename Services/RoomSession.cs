@@ -20,6 +20,7 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
     public const int Protocol = 11;
     private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _joining = new();
@@ -31,6 +32,7 @@ internal sealed class RoomSession : IDisposable
     private readonly InternetInvite? _invite;
     private readonly CancellationTokenSource _stopProbes = new();
     private long? _probeSent;
+    private TaskCompletionSource? _probeReply;
     private bool _disposed;
 
     public event Action<RoomUpdate>? Updated;
@@ -113,7 +115,7 @@ internal sealed class RoomSession : IDisposable
     }
 
     /// <summary>In-memory return route for a dropped internet connection.</summary>
-    private sealed record InternetInvite(string Service, string Code);
+    internal sealed record InternetInvite(string Service, string Code);
 
     public static async Task<RoomSession> JoinInternetAsync(string name, string password, string service,
         string code, CancellationToken cancellation, Guid? reconnectToken = null)
@@ -126,7 +128,7 @@ internal sealed class RoomSession : IDisposable
             RoomConnectionKind.JoinedOverWebRtc, timeout.Token, invite: new InternetInvite(service, signal.Code));
     }
 
-    private static async Task<RoomSession> AdmitAsync(IRoomTransport server, JoinRequest request,
+    internal static async Task<RoomSession> AdmitAsync(IRoomTransport server, JoinRequest request,
         RoomConnectionKind kind, CancellationToken cancellation, IPEndPoint? endpoint = null,
         string? fingerprint = null, InternetInvite? invite = null)
     {
@@ -216,8 +218,25 @@ internal sealed class RoomSession : IDisposable
         {
             while (!cancellation.IsCancellationRequested)
             {
-                _probeSent = Environment.TickCount64;
-                await SendAsync(_server!, new(ProbeMs: _probeSent));
+                var sent = Environment.TickCount64;
+                var reply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _probeSent = sent;
+                _probeReply = reply;
+                await SendAsync(_server!, new(ProbeMs: sent));
+                try
+                {
+                    // wait for the reply before sending another probe so links with RTT > 350 ms do not starve
+                    await reply.Task.WaitAsync(ProbeTimeout, cancellation);
+                }
+                catch (TimeoutException)
+                {
+                    if (_probeSent == sent)
+                    {
+                        _probeSent = null;
+                        _probeReply = null;
+                    }
+                }
+
                 await Task.Delay(Clock.SampleCount < 4 ? 350 : 2500, cancellation);
             }
         }
@@ -427,7 +446,10 @@ internal sealed class RoomSession : IDisposable
                     if (probe == _probeSent)
                     {
                         _probeSent = null;
+                        var reply = _probeReply;
+                        _probeReply = null;
                         Clock.Observe(probe, stamp, Environment.TickCount64);
+                        reply?.TrySetResult();
                     }
 
                     continue;

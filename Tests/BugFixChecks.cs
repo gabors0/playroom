@@ -6,6 +6,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -38,6 +40,7 @@ internal static class BugFixChecks
         CheckSystemAccentRefreshNotifiesProperties(directory);
         await CheckJellyfinCardUsesCardBackgroundAsync(directory);
         await CheckWebRtcConcurrentControlAndFileFlowControlAsync();
+        await CheckNonLeftClickOnSeekSliderIgnoredAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -971,6 +974,73 @@ internal static class BugFixChecks
         await Task.WhenAll(relay1, relay2);
     }
 
+    // bug 16: right-click and middle-click on SeekSlider must not stick _isSeeking or fire a seek
+    private static async Task CheckNonLeftClickOnSeekSliderIgnoredAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug16-seek-click.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            vm.SetLocalMode(true);
+            var sample = CreateSilence(directory, name: "bug16.wav", seconds: 30);
+            await vm.AddLocalFilesAsync([sample]);
+            vm.Player.PlayPauseCommand.Execute(null);
+            player.RaisePosition(TimeSpan.FromSeconds(5));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var seekSlider = window.FindControl<BufferedSlider>("SeekSlider")!;
+            var seekCount = 0;
+            vm.Player.Seeked += _ => seekCount++;
+
+            var sliderMid = seekSlider.TranslatePoint(new Point(seekSlider.Bounds.Width * 0.5, seekSlider.Bounds.Height * 0.5), window)!.Value;
+            var outside = new Point(10, 10);
+
+            // right-click on slider, drag off, and release
+            window.MouseMove(sliderMid);
+            window.MouseDown(sliderMid, MouseButton.Right);
+            window.MouseMove(outside);
+            window.MouseUp(outside, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            // right-click and release directly on slider
+            window.MouseMove(sliderMid);
+            window.MouseDown(sliderMid, MouseButton.Right);
+            window.MouseUp(sliderMid, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            // middle-click on slider, drag off, and release
+            window.MouseMove(sliderMid);
+            window.MouseDown(sliderMid, MouseButton.Middle);
+            window.MouseMove(outside);
+            window.MouseUp(outside, MouseButton.Middle);
+            Dispatcher.UIThread.RunJobs();
+
+            Check(seekCount == 0, $"right/middle clicks on SeekSlider fired 0 seeks (got {seekCount})");
+
+            // verify engine position updates are NOT frozen (_isSeeking must still be false)
+            player.RaisePosition(TimeSpan.FromSeconds(12));
+            Dispatcher.UIThread.RunJobs();
+            Check(Math.Abs(vm.Player.Position - 12) < 0.01,
+                $"Player.Position still updates after non-left seek clicks (pos={vm.Player.Position:0.##})");
+
+            // verify normal left-click seek still works
+            var leftPoint = seekSlider.TranslatePoint(new Point(seekSlider.Bounds.Width * 0.75, seekSlider.Bounds.Height * 0.5), window)!.Value;
+            window.MouseMove(leftPoint);
+            window.MouseDown(leftPoint, MouseButton.Left);
+            window.MouseUp(leftPoint, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Check(seekCount >= 1, $"left-click on SeekSlider still commits seek (seeks={seekCount})");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private sealed class TestMediaPlayer : IMediaPlayer
     {
         public bool IsAvailable => true;
@@ -1033,6 +1103,12 @@ internal static class BugFixChecks
         {
             Duration = duration;
             DurationChanged?.Invoke(duration);
+        }
+
+        public void RaisePosition(TimeSpan position)
+        {
+            Position = position;
+            PositionChanged?.Invoke(position);
         }
 
         public void RaiseError(string message) => PlaybackError?.Invoke(message);

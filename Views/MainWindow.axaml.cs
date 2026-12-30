@@ -489,11 +489,27 @@ public partial class MainWindow : Window
 
     private void OnSeekPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        _viewModel?.Player.BeginSeek();
+        if (_viewModel is null || !_viewModel.CanSeek)
+        {
+            return;
+        }
+
+        if (e.Pointer.Type == PointerType.Mouse &&
+            e.GetCurrentPoint(sender as Visual).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+        {
+            return;
+        }
+
+        _viewModel.Player.BeginSeek();
     }
 
     private void OnSeekPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (e.Pointer.Type == PointerType.Mouse && e.InitialPressMouseButton != MouseButton.Left)
+        {
+            return;
+        }
+
         _viewModel?.Player.EndSeek();
     }
 

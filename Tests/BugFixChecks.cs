@@ -34,6 +34,7 @@ internal static class BugFixChecks
         CheckLightThemeSelectedPillBackground(directory);
         CheckQueueSearchPlaceholderFits(directory);
         await CheckAccessibilityAndTruncationTooltipsAsync(directory);
+        await CheckHiddenVideoScreenStopsTimerAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -758,6 +759,61 @@ internal static class BugFixChecks
             Check(ToolTip.GetTip(fsTitleTb) is not null, "Fullscreen top bar NowPlayingText binds ToolTip.Tip");
 
             vm.ClearCustomBackgroundCommand.Execute(null);
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 12: hidden VideoScreen stops its 33ms timer and releases its bitmap across wide<->compact switches
+    private static async Task CheckHiddenVideoScreenStopsTimerAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug12-videoscreen.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var sampleVideo = Path.Combine(directory.FullName, "bug12-video.mp4");
+            File.WriteAllBytes(sampleVideo, [0x00, 0x00, 0x00, 0x18]);
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([sampleVideo]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            void AssertOnlyVisibleVideoScreenActive(string state)
+            {
+                var screens = window.GetVisualDescendants().OfType<VideoScreen>().ToArray();
+                var visible = screens.Where(s => s.IsEffectivelyVisible).ToArray();
+                var hidden = screens.Where(s => !s.IsEffectivelyVisible).ToArray();
+                Check(visible.Length == 1 && visible[0].IsTimerRunning,
+                    $"{state}: exactly 1 visible VideoScreen runs its timer (visible={visible.Length})");
+                Check(hidden.All(s => !s.IsTimerRunning && !s.HasAllocatedBitmap && s.Source is null),
+                    $"{state}: all {hidden.Length} hidden VideoScreen instances stopped timer and released bitmaps");
+            }
+
+            AssertOnlyVisibleVideoScreenActive("Wide inline");
+
+            // switch to compact layout (< 800px)
+            window.Width = 640;
+            await Until(() => window.FindControl<TabControl>("CompactTabControl")!.IsEffectivelyVisible,
+                "Bug 12 switched to compact layout");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            AssertOnlyVisibleVideoScreenActive("Compact inline");
+
+            // switch back to wide layout (>= 800px)
+            window.Width = 960;
+            await Until(() => window.FindControl<Grid>("WideMainContent")!.IsEffectivelyVisible,
+                "Bug 12 switched back to wide layout");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            AssertOnlyVisibleVideoScreenActive("Restored wide inline");
+
             vm.LeaveRoomCommand.Execute(null);
         }
         finally

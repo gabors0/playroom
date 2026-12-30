@@ -57,6 +57,7 @@ internal static class BugFixChecks
         await CheckDemotionToGuestClosesSearchAndCancelsImportAsync(directory);
         await CheckSearchControlsDisabledDuringDownloadAsync(directory);
         await CheckStickyPauseActivityUpdatesOnSeekAndClearsOnSkipAsync(directory);
+        CheckLinkDiscoveryIgnoresBlankAndNonJsonStdout();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1721,6 +1722,28 @@ internal static class BugFixChecks
         Check(vm.PlaybackActivity is { IsNext: true }, "Bug 31 transient next-track pill shown");
         await Until(() => vm.PlaybackActivity is null,
             "skipping to another track while paused clears the previous track's sticky pause pill");
+    }
+
+    // bug 32: LinkDiscovery search parsing skips blank \r\n lines, yt-dlp warnings, and malformed JSON
+    private static void CheckLinkDiscoveryIgnoresBlankAndNonJsonStdout()
+    {
+        var stdout = string.Join("\r\n",
+            "",
+            "   ",
+            "WARNING: [youtube] Falling back to generic extractor",
+            "{broken json line",
+            "[1, 2, 3]",
+            "{\"id\":\"dQw4w9WgXcQ\",\"title\":\"First Track\",\"channel\":\"Chan\",\"duration\":212,\"view_count\":1500}",
+            "{\"id\":\"live1234567\",\"title\":\"Live Stream\",\"live_status\":\"is_live\"}",
+            "{\"id\":\"abcdefghijk\",\"title\":\"Second Track\",\"uploader\":\"Uploader\",\"duration\":65,\"view_count\":42}",
+            "");
+
+        var matches = LinkImport.ParseSearchOutput(stdout);
+        Check(matches.Length == 2, $"expected 2 parsed matches (got {matches.Length})");
+        Check(matches[0].Url == "https://www.youtube.com/watch?v=dQw4w9WgXcQ" && matches[0].Title == "First Track",
+            "first valid JSON line parsed despite preceding blank/warning/malformed lines");
+        Check(matches[1].Url == "https://www.youtube.com/watch?v=abcdefghijk" && matches[1].Title == "Second Track",
+            "second valid JSON line parsed with CRLF endings");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

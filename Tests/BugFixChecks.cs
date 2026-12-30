@@ -56,6 +56,7 @@ internal static class BugFixChecks
         await CheckDokiArtworkStatusClearsAfterThemeSwitchAsync(directory);
         await CheckDemotionToGuestClosesSearchAndCancelsImportAsync(directory);
         await CheckSearchControlsDisabledDuringDownloadAsync(directory);
+        await CheckStickyPauseActivityUpdatesOnSeekAndClearsOnSkipAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1685,6 +1686,41 @@ internal static class BugFixChecks
         {
             window.Close();
         }
+    }
+
+    // bug 31: sticky pause pill updates timestamp on paused seek and clears when skipping to another track while paused
+    private static async Task CheckStickyPauseActivityUpdatesOnSeekAndClearsOnSkipAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug31-activity.json"));
+        using var vm = new MainWindowViewModel(() => { }, new TestMediaPlayer(), settings);
+        var alice = Guid.NewGuid();
+        var track1 = Guid.NewGuid();
+        var track2 = Guid.NewGuid();
+
+        // pause track 1 at 0:05
+        vm.ApplyPlaybackActivity(new RoomUpdate(
+            Playback: new Playback(track1, false, 5_000, 0),
+            Activity: new PlaybackActivity(alice, "Alice", PlaybackActivityKind.Pause, 5_000)));
+        Check(vm.PlaybackActivity is { IsPause: true } && vm.PlaybackActivity.Detail == "paused at 0:05",
+            "Bug 31 initial pause pill shows 0:05");
+
+        // seek forward to 0:42 on the same track while paused -> returning pause pill must show 0:42 (not stale 0:05)
+        vm.ApplyPlaybackActivity(new RoomUpdate(
+            Playback: new Playback(track1, false, 42_000, 0),
+            Activity: new PlaybackActivity(alice, "Alice", PlaybackActivityKind.SeekForward, 42_000)));
+        Check(vm.PlaybackActivity is { IsSeekForward: true }, "Bug 31 transient seek pill shown");
+        await Until(() => vm.PlaybackActivity is { IsPause: true },
+            "Bug 31 pause pill returned after paused seek");
+        Check(vm.PlaybackActivity!.Detail == "paused at 0:42",
+            $"returning pause pill updated to new seek timestamp ('{vm.PlaybackActivity.Detail}')");
+
+        // skip to track 2 while paused -> transient skip pill fades to null instead of reverting to track 1's pause pill
+        vm.ApplyPlaybackActivity(new RoomUpdate(
+            Playback: new Playback(track2, false, 0, 0),
+            Activity: new PlaybackActivity(alice, "Alice", PlaybackActivityKind.Next, 0)));
+        Check(vm.PlaybackActivity is { IsNext: true }, "Bug 31 transient next-track pill shown");
+        await Until(() => vm.PlaybackActivity is null,
+            "skipping to another track while paused clears the previous track's sticky pause pill");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

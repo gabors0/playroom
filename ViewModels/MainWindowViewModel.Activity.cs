@@ -14,6 +14,7 @@ public partial class MainWindowViewModel
     private readonly DispatcherTimer _playbackActivityTimer = new() { Interval = PlaybackActivityDuration };
     private PlaybackActivityViewModel? _playbackActivity;
     private PlaybackActivityViewModel? _stickyPauseActivity;
+    private Guid _stickyPauseTrackId;
     private bool _playbackActivityTimerHooked;
 
     /// <summary>Raised when another member's playback action appears, so the view can reveal video controls.</summary>
@@ -51,14 +52,17 @@ public partial class MainWindowViewModel
         if (update.Activity is { } activity)
         {
             var own = _session is { } session && activity.MemberId == session.Welcome.MemberId;
+            var trackId = update.Playback?.TrackId ?? Guid.Empty;
             var title = update.Playback is { } p ? Queue.FirstOrDefault(t => t.Id == p.TrackId)?.Title : null;
             ShowPlaybackActivity(own ? "You" : activity.Name, activity.Kind, activity.PositionMs, title,
-                paused: update.Playback is { Playing: false }, own);
+                paused: update.Playback is { Playing: false }, own, trackId);
             return;
         }
 
-        // host-driven changes (buffer recovery, track end, removal) can also end a pause
-        if (update.Playback is { } playback && (playback.Playing || playback.TrackId == Guid.Empty))
+        // host-driven changes (buffer recovery, track end, removal, or track switch) can also end a pause
+        if (update.Playback is { } playback &&
+            (playback.Playing || playback.TrackId == Guid.Empty ||
+             (_stickyPauseActivity is not null && playback.TrackId != _stickyPauseTrackId)))
         {
             EndStickyPause(clearAll: playback.TrackId == Guid.Empty);
         }
@@ -66,16 +70,19 @@ public partial class MainWindowViewModel
 
     // solo playback has no room, so the player reports the local member's actions directly
     internal void OnSoloActivity(PlaybackActivityKind kind, long positionMs) =>
-        ShowPlaybackActivity("You", kind, positionMs, Player.CurrentTrack?.Title, paused: !Player.IsPlaying, own: true);
+        ShowPlaybackActivity("You", kind, positionMs, Player.CurrentTrack?.Title, paused: !Player.IsPlaying,
+            own: true, trackId: Player.CurrentTrack?.Id ?? Guid.Empty);
 
-    // keeps labels in step with the player when playback resumes or stops without an announced action
+    // keeps labels in step with the player when playback resumes, switches tracks, or stops without an announced action
     private void SyncPlaybackActivityWithPlayer()
     {
         if (Player.CurrentTrack is null)
         {
             ClearPlaybackActivity();
         }
-        else if (Player.IsPlaying)
+        else if (Player.IsPlaying ||
+                 (_stickyPauseActivity is not null && _stickyPauseTrackId != Guid.Empty &&
+                  Player.CurrentTrack.Id != _stickyPauseTrackId))
         {
             EndStickyPause(clearAll: false);
         }
@@ -85,6 +92,7 @@ public partial class MainWindowViewModel
     {
         var showingPause = _playbackActivity is not null && _playbackActivity == _stickyPauseActivity;
         _stickyPauseActivity = null;
+        _stickyPauseTrackId = Guid.Empty;
         if (showingPause || clearAll)
         {
             ClearPlaybackActivity();
@@ -92,13 +100,14 @@ public partial class MainWindowViewModel
     }
 
     private void ShowPlaybackActivity(string name, PlaybackActivityKind kind, long positionMs, string? title,
-        bool paused, bool own)
+        bool paused, bool own, Guid trackId)
     {
         var item = CreatePlaybackActivity(name, kind, positionMs, title);
         if (kind == PlaybackActivityKind.Pause)
         {
-            // a pause label stays until playback resumes
+            // a pause label stays until playback resumes or moves to another track
             _stickyPauseActivity = item;
+            _stickyPauseTrackId = trackId;
             ShowPlaybackActivity(item, transient: false);
         }
         else
@@ -106,6 +115,22 @@ public partial class MainWindowViewModel
             if (!paused)
             {
                 _stickyPauseActivity = null;
+                _stickyPauseTrackId = Guid.Empty;
+            }
+            else if (_stickyPauseActivity is not null)
+            {
+                if (trackId != _stickyPauseTrackId)
+                {
+                    // skipped to a different track while paused; do not revert to the old track's pause timestamp
+                    _stickyPauseActivity = null;
+                    _stickyPauseTrackId = Guid.Empty;
+                }
+                else if (kind is PlaybackActivityKind.SeekForward or PlaybackActivityKind.SeekBackward or PlaybackActivityKind.Previous)
+                {
+                    // keep the returning pause pill's timestamp in sync with the new paused position
+                    _stickyPauseActivity = CreatePlaybackActivity(
+                        _stickyPauseActivity.Name, PlaybackActivityKind.Pause, positionMs, title);
+                }
             }
 
             ShowPlaybackActivity(item, transient: true);
@@ -146,6 +171,7 @@ public partial class MainWindowViewModel
     {
         _playbackActivityTimer.Stop();
         _stickyPauseActivity = null;
+        _stickyPauseTrackId = Guid.Empty;
         PlaybackActivity = null;
     }
 

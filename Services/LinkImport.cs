@@ -236,11 +236,13 @@ internal static partial class LinkImport
 
     internal static string BuildYouTubeSubtitleLanguages(CultureInfo? culture = null)
     {
-        var langs = new List<string>(6);
+        var langs = new List<string>(12);
+        var requested = new List<string>(6);
         void AddUnique(string code)
         {
-            if (!langs.Any(c => c.Equals(code, StringComparison.OrdinalIgnoreCase)))
+            if (!requested.Any(c => c.Equals(code, StringComparison.OrdinalIgnoreCase)))
             {
+                requested.Add(code);
                 langs.Add(code);
             }
         }
@@ -263,6 +265,12 @@ internal static partial class LinkImport
         AddUnique("en");
         AddUnique("en-US");
         AddUnique("en-GB");
+        // include the video's original spoken-language auto captions when different from the requested languages
+        langs.Add(".*-orig");
+        foreach (var code in requested)
+        {
+            langs.Add($"-{code}-orig");
+        }
         langs.Add("-live_chat");
         return string.Join(',', langs);
     }
@@ -310,8 +318,14 @@ internal static partial class LinkImport
             args.Add($"res:{quality},proto:https,vcodec:h264,acodec:aac,fps");
             if (link.Provider == "YouTube")
             {
-                // embed manual creator captions for English + the local UI language without triggering 429 wildcards
+                // embed manual and auto-generated captions for English, the local UI language and the video's
+                // original spoken language; --ignore-errors keeps subtitle 429s from failing the video download,
+                // and skip=translated_subs avoids matching translated-from-manual codes like de-de against de-DE
+                args.Add("--ignore-errors");
+                args.Add("--extractor-args");
+                args.Add("youtube:skip=translated_subs");
                 args.Add("--write-subs");
+                args.Add("--write-auto-subs");
                 args.Add("--embed-subs");
                 args.Add("--sub-format");
                 args.Add("srt/vtt/best");
@@ -586,6 +600,7 @@ internal static partial class LinkImport
             {
                 throw new InvalidDataException($"{link.Provider} did not supply a playable video with audio.");
             }
+            CleanupSidecarFiles(temp, file);
             var tags = await Task.Run(() => AudioMetadataReader.Read(file.FullName), deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
             var duration = tags.Duration;
@@ -602,6 +617,22 @@ internal static partial class LinkImport
         {
             Discard(temp);
             throw;
+        }
+    }
+
+    // remove sidecar subtitle files left beside the muxed video so LibVLC does not auto-load duplicate tracks
+    internal static void CleanupSidecarFiles(DirectoryInfo directory, FileInfo mediaFile)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var candidate in directory.EnumerateFiles())
+        {
+            if (string.Equals(candidate.Name, mediaFile.Name, comparison))
+            {
+                continue;
+            }
+
+            try { candidate.Delete(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 

@@ -12,6 +12,7 @@ internal static class MediaImportChecks
     {
         CheckLinks();
         CheckDownloadArguments();
+        CheckSidecarCleanup();
         CheckDownloadProgress();
         CheckDiscoveryFormatting();
         CheckMusicSearch();
@@ -29,8 +30,11 @@ internal static class MediaImportChecks
         var youtube = MediaLink.Parse("https://youtu.be/aqz-KE_bpKQ");
         var enCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
         var huCulture = System.Globalization.CultureInfo.GetCultureInfo("hu-HU");
+        var huNeutral = System.Globalization.CultureInfo.GetCultureInfo("hu");
         var videoArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", enCulture);
         var huVideoArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", huCulture);
+        var huNeutralArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", huNeutral);
+        var invariantArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", System.Globalization.CultureInfo.InvariantCulture);
         var audioArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: true, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", enCulture);
         var soundcloud = MediaLink.Parse("https://soundcloud.com/artist/song-1");
         var scArgs = LinkImport.BuildDownloadArguments(soundcloud, 1080, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", enCulture);
@@ -43,26 +47,61 @@ internal static class MediaImportChecks
               videoArgs.Contains("--newline") && videoArgs.Contains("--progress-template") &&
               videoArgs.Any(a => a.StartsWith("res:720,", StringComparison.Ordinal)),
             "video mode includes merge-output-format, concurrent fragments, structured progress, and resolution sort");
-        Check(videoArgs.Contains("--write-subs") &&
+        Check(videoArgs.Contains("--ignore-errors") &&
+              videoArgs.Contains("--extractor-args") &&
+              videoArgs.Contains("youtube:skip=translated_subs") &&
+              videoArgs.Contains("--write-subs") &&
+              videoArgs.Contains("--write-auto-subs") &&
               videoArgs.Contains("--embed-subs") &&
-              !videoArgs.Contains("--write-auto-subs") &&
-              videoArgs.Contains("en,en-US,en-GB,-live_chat"),
-            "YouTube video mode embeds manual English captions without auto-sub wildcards");
-        Check(huVideoArgs.Contains("hu,hu-HU,en,en-US,en-GB,-live_chat"),
-            "YouTube video mode includes the local UI language alongside English captions");
+              videoArgs.Contains("en,en-US,en-GB,.*-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat"),
+            "YouTube video mode embeds manual and auto-generated captions including original-language fallback without duplicating English");
+        Check(huVideoArgs.Contains("hu,hu-HU,en,en-US,en-GB,.*-orig,-hu-orig,-hu-HU-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat"),
+            "YouTube video mode includes the local UI language alongside English and original-language auto captions");
+        Check(huNeutralArgs.Contains("hu,en,en-US,en-GB,.*-orig,-hu-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat") &&
+              invariantArgs.Contains("en,en-US,en-GB,.*-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat"),
+            "neutral and invariant cultures build deduplicated YouTube subtitle language filters");
         Check(!audioArgs.Contains("--merge-output-format") &&
+              !audioArgs.Contains("--ignore-errors") &&
               !audioArgs.Contains("--write-subs") &&
+              !audioArgs.Contains("--write-auto-subs") &&
               !audioArgs.Contains("--embed-subs") &&
               audioArgs.Contains("ba") &&
               audioArgs.Contains("proto:https,acodec:aac,ext:m4a:opus:webm,abr") &&
               !audioArgs.Any(a => a.StartsWith("res:", StringComparison.Ordinal)),
             "audio-only mode omits video merge and subtitles and selects audio-only stream");
         Check(!scArgs.Contains("--merge-output-format") &&
+              !scArgs.Contains("--ignore-errors") &&
               !scArgs.Contains("--write-subs") &&
+              !scArgs.Contains("--write-auto-subs") &&
               scArgs.Contains("ba/b"),
             "SoundCloud always uses audio-only arguments without subtitles");
-        Check(!vimeoArgs.Contains("--write-subs"),
+        Check(!vimeoArgs.Contains("--ignore-errors") &&
+              !vimeoArgs.Contains("--write-subs") &&
+              !vimeoArgs.Contains("--write-auto-subs"),
             "non-YouTube video links do not add YouTube-specific subtitle flags");
+    }
+
+    private static void CheckSidecarCleanup()
+    {
+        var temp = Directory.CreateTempSubdirectory("playroom-sidecar-");
+        try
+        {
+            var media = new FileInfo(Path.Combine(temp.FullName, "media.mp4"));
+            var enSub = Path.Combine(temp.FullName, "media.en.srt");
+            var origSub = Path.Combine(temp.FullName, "media.ko-orig.vtt");
+            File.WriteAllBytes(media.FullName, [1, 2, 3, 4]);
+            File.WriteAllText(enSub, "1\n00:00:00,000 --> 00:00:01,000\nhello\n");
+            File.WriteAllText(origSub, "WEBVTT\n");
+
+            LinkImport.CleanupSidecarFiles(temp, media);
+
+            Check(File.Exists(media.FullName) && !File.Exists(enSub) && !File.Exists(origSub),
+                "sidecar cleanup removes leftover subtitle files while keeping the muxed media file");
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
     }
 
     private static void CheckDownloadProgress()

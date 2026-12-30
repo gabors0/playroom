@@ -29,6 +29,7 @@ internal static class BugFixChecks
         CheckRoomViewMinHeightScrollable(directory);
         await CheckSettingsViewNoHorizontalClippingAsync(directory);
         await CheckEmptyQueueTransportDisabledAsync(directory);
+        await CheckNarrowVideoHeaderAndSearchModalAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -509,6 +510,90 @@ internal static class BugFixChecks
             window.UpdateLayout();
             Check(vm.CanControlPlayback && TransportButtons().All(b => !b.IsEffectivelyEnabled),
                 "local mode with empty queue disables transport buttons");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 8: inline video header does not overlap at 300px queue pane, and YouTube Search titles stay readable at 520px
+    private static async Task CheckNarrowVideoHeaderAndSearchModalAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug8-crowding.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 800, Height = 560 };
+        window.Show();
+        try
+        {
+            var wideMain = window.FindControl<Grid>("WideMainContent")!;
+            var sampleVideo = Path.Combine(directory.FullName, "bug8-video.mp4");
+            File.WriteAllBytes(sampleVideo, [0x00, 0x00, 0x00, 0x18]);
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([sampleVideo]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            player.RaiseTracks(new MediaTracksSnapshot(
+                AudioTracks: [new(1, "English"), new(2, "Japanese")],
+                ActiveAudioTrackId: 1,
+                SubtitleTracks: [new(-1, "Off", IsOff: true), new(1, "English (SRT)")],
+                ActiveSubtitleTrackId: 1));
+
+            // narrow queue pane to MinWidth=300
+            wideMain.ColumnDefinitions[0].Width = new GridLength(300, GridUnitType.Pixel);
+            wideMain.ColumnDefinitions[2].Width = new GridLength(495, GridUnitType.Pixel);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var videoSurface = window.GetVisualDescendants().OfType<Border>()
+                .Single(b => b.Classes.Contains("videoSurface") && b.IsEffectivelyVisible);
+            var qualityBar = videoSurface.GetVisualDescendants().OfType<Border>()
+                .Single(b => b.Name == "InlineQualityBar");
+            var actionsPanel = videoSurface.GetVisualDescendants().OfType<StackPanel>()
+                .Single(s => s.Name == "InlineVideoActions");
+
+            // force quality bar visible as it is for yt-dlp videos
+            qualityBar.IsVisible = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var qualityRight = qualityBar.TranslatePoint(new Point(qualityBar.Bounds.Width, 0), videoSurface)!.Value.X;
+            var actionsLeft = actionsPanel.TranslatePoint(new Point(0, 0), videoSurface)!.Value.X;
+            var actionsRight = actionsPanel.TranslatePoint(new Point(actionsPanel.Bounds.Width, 0), videoSurface)!.Value.X;
+
+            Check(qualityRight <= actionsLeft + 0.5,
+                $"inline video quality bar does not overlap action buttons at 300px ({qualityRight:0.#} <= {actionsLeft:0.#})");
+            Check(actionsRight <= videoSurface.Bounds.Width + 0.5,
+                $"inline video action buttons fit inside 300px pane ({actionsRight:0.#} <= {videoSurface.Bounds.Width:0.#})");
+
+            // check YouTube Search modal row layout at MinWidth=520
+            window.Width = 520;
+            vm.SetMatchesForTest([
+                new VideoMatch(
+                    "https://www.youtube.com/watch?v=aqz-KE_bpKQ",
+                    "Big Buck Bunny 60fps 4K Official Blender Foundation Short Film",
+                    "Blender", "Blender", "10:34", "12M views")
+            ]);
+            vm.DiscoverOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var titleBlock = window.GetVisualDescendants().OfType<TextBlock>()
+                .Single(t => t.Name == "MatchTitleText" && t.IsEffectivelyVisible);
+            var videoButton = window.GetVisualDescendants().OfType<DropDownButton>()
+                .Single(b => b.IsEffectivelyVisible && Equals(b.Content, "+ Video"));
+            var audioButton = window.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.IsEffectivelyVisible && Equals(b.Content, "+ Audio"));
+
+            Check(titleBlock.Bounds.Width >= 220,
+                $"YouTube Search result title keeps generous width at 520px (width={titleBlock.Bounds.Width:0.#}px)");
+            var videoRight = videoButton.TranslatePoint(new Point(videoButton.Bounds.Width, 0), window)!.Value.X;
+            var audioRight = audioButton.TranslatePoint(new Point(audioButton.Bounds.Width, 0), window)!.Value.X;
+            Check(videoRight <= window.ClientSize.Width - 20 && audioRight <= window.ClientSize.Width - 20,
+                $"YouTube Search action buttons fit cleanly inside 520px modal (videoRight={videoRight:0.#}, audioRight={audioRight:0.#})");
+
+            vm.DiscoverOpen = false;
+            vm.LeaveRoomCommand.Execute(null);
         }
         finally
         {

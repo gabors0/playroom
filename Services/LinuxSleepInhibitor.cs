@@ -30,6 +30,7 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
     private const uint PortalFlagIdle = 8;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly TimeSpan _disposeWaitTimeout;
     private DBusConnection? _connection;
     private SleepInhibitMode _desiredMode = SleepInhibitMode.None;
     private SleepInhibitMode _appliedMode = SleepInhibitMode.None;
@@ -39,6 +40,18 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
     private uint? _activeCookie;
     private string? _activePortalHandle;
     private bool _disposed;
+
+    public LinuxSleepInhibitor()
+        : this(TimeSpan.FromSeconds(1))
+    {
+    }
+
+    internal LinuxSleepInhibitor(TimeSpan disposeWaitTimeout)
+    {
+        _disposeWaitTimeout = disposeWaitTimeout;
+    }
+
+    internal SemaphoreSlim GateForTest => _gate;
 
     public void SetMode(SleepInhibitMode mode)
     {
@@ -59,18 +72,26 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
         }
 
         _desiredMode = SleepInhibitMode.None;
+        var acquired = false;
         try
         {
-            _gate.Wait(TimeSpan.FromSeconds(1));
-            try
+            acquired = _gate.Wait(_disposeWaitTimeout);
+            if (acquired)
             {
-                ReleaseActiveAsync().GetAwaiter().GetResult();
-                _connection?.Dispose();
-                _connection = null;
+                try
+                {
+                    ReleaseActiveAsync().GetAwaiter().GetResult();
+                    Interlocked.Exchange(ref _connection, null)?.Dispose();
+                }
+                finally
+                {
+                    _gate.Release();
+                }
             }
-            finally
+            else
             {
-                _gate.Release();
+                // SyncAsync still holds _gate (e.g. slow D-Bus call); close the connection without releasing a semaphore we do not own
+                Interlocked.Exchange(ref _connection, null)?.Dispose();
             }
         }
         catch (Exception)
@@ -78,8 +99,7 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
             // closing the D-Bus connection also releases all active inhibitions
             try
             {
-                _connection?.Dispose();
-                _connection = null;
+                Interlocked.Exchange(ref _connection, null)?.Dispose();
             }
             catch (Exception)
             {
@@ -87,7 +107,10 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
         }
         finally
         {
-            _gate.Dispose();
+            if (acquired)
+            {
+                _gate.Dispose();
+            }
         }
     }
 
@@ -144,6 +167,12 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
 
                 _appliedMode = target;
             }
+
+            if (Volatile.Read(ref _disposed))
+            {
+                await ReleaseActiveAsync().ConfigureAwait(false);
+                Interlocked.Exchange(ref _connection, null)?.Dispose();
+            }
         }
         catch (Exception)
         {
@@ -163,9 +192,14 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
 
     private async Task<DBusConnection?> EnsureConnectionAsync()
     {
-        if (_connection is not null)
+        if (Volatile.Read(ref _disposed))
         {
-            return _connection;
+            return null;
+        }
+
+        if (_connection is { } existing)
+        {
+            return existing;
         }
 
         var address = DBusAddress.Session;
@@ -178,7 +212,13 @@ internal sealed class LinuxSleepInhibitor : ISleepInhibitor
         {
             var connection = new DBusConnection(address);
             await connection.ConnectAsync().ConfigureAwait(false);
-            _connection = connection;
+            if (Volatile.Read(ref _disposed))
+            {
+                connection.Dispose();
+                return null;
+            }
+
+            Interlocked.Exchange(ref _connection, connection)?.Dispose();
             return connection;
         }
         catch (Exception)

@@ -49,6 +49,7 @@ internal static class BugFixChecks
         await CheckLibVlcSeekWhenEndedPreservesTargetAsync(directory);
         CheckLibVlcLogAfterDisposeSafe();
         CheckLibVlcStaleLengthCallbackIgnored();
+        CheckLinuxSleepInhibitorDisposeTimeoutSafe();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1350,6 +1351,27 @@ internal static class BugFixChecks
         vlc.ApplyLengthChanged(gen: 2, TimeSpan.FromSeconds(55));
         Check(emitted == 0 && vlc.Duration == TimeSpan.Zero,
             "post-dispose length update is ignored");
+    }
+
+    // bug 24: LinuxSleepInhibitor.Dispose() handles _gate.Wait timeout without SemaphoreFullException or premature semaphore disposal
+    private static void CheckLinuxSleepInhibitorDisposeTimeoutSafe()
+    {
+        var inhibitor = new LinuxSleepInhibitor(TimeSpan.FromMilliseconds(40));
+        // hold _gate as if SyncAsync is blocked on a slow D-Bus Inhibit call
+        Check(inhibitor.GateForTest.Wait(0), "acquired LinuxSleepInhibitor gate for timeout test");
+        try
+        {
+            inhibitor.Dispose();
+            Check(inhibitor.GateForTest.CurrentCount == 0,
+                "Dispose() on timeout did not spuriously release or dispose held semaphore");
+        }
+        finally
+        {
+            inhibitor.GateForTest.Release();
+        }
+
+        Check(inhibitor.GateForTest.CurrentCount == 1,
+            "in-flight holder released gate cleanly after timed-out Dispose()");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

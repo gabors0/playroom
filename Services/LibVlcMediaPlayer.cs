@@ -20,6 +20,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private static bool _linuxResolverRegistered;
 
     private readonly object _stateLock = new();
+    private readonly Lock _logLock = new();
     private readonly LibVLC? _libVlc;
     private readonly MediaPlayer? _mediaPlayer;
     internal VideoFrames Frames { get; } = new();
@@ -588,8 +589,12 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         Frames.Reset();
         if (libVlcToDispose is not null)
         {
-            libVlcToDispose.Log -= OnLibVlcLog;
-            libVlcToDispose.Dispose();
+            Interlocked.Exchange(ref _textRendererProbed, 1);
+            lock (_logLock)
+            {
+                libVlcToDispose.Log -= OnLibVlcLog;
+                libVlcToDispose.Dispose();
+            }
         }
     }
 
@@ -1164,21 +1169,31 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         }
     }
 
-    private void OnLibVlcLog(object? sender, LogEventArgs e)
+    private void OnLibVlcLog(object? sender, LogEventArgs e) =>
+        HandleTextRendererLog(e.Module, e.Message);
+
+    internal void HandleTextRendererLog(string? module, string message)
     {
-        if (e.Module != "main" ||
-            !e.Message.StartsWith("using text renderer module \"", StringComparison.Ordinal))
+        if (Volatile.Read(ref _disposed) ||
+            module != "main" ||
+            !message.StartsWith("using text renderer module \"", StringComparison.Ordinal))
         {
             return;
         }
 
-        var isDummy = string.Equals(e.Message, "using text renderer module \"tdummy\"", StringComparison.Ordinal);
-        if (Interlocked.Exchange(ref _textRendererProbed, 1) == 0 && _libVlc is not null)
+        var isDummy = string.Equals(message, "using text renderer module \"tdummy\"", StringComparison.Ordinal);
+        if (Interlocked.Exchange(ref _textRendererProbed, 1) == 0)
         {
-            _libVlc.Log -= OnLibVlcLog;
+            lock (_logLock)
+            {
+                if (!Volatile.Read(ref _disposed) && _libVlc is { } libVlc)
+                {
+                    libVlc.Log -= OnLibVlcLog;
+                }
+            }
         }
 
-        if (!isDummy)
+        if (!isDummy || Volatile.Read(ref _disposed))
         {
             return;
         }

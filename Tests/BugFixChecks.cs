@@ -47,6 +47,7 @@ internal static class BugFixChecks
         CheckSubtitleFourCcMapping();
         await CheckClockProbeHighRttDoesNotStarveAsync();
         await CheckLibVlcSeekWhenEndedPreservesTargetAsync(directory);
+        CheckLibVlcLogAfterDisposeSafe();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1311,6 +1312,18 @@ internal static class BugFixChecks
         Check(vlc.Position.TotalSeconds is >= 2.2 and <= 4.5,
             $"LibVLC honored seek target after Ended state ({vlc.Position.TotalSeconds:0.##}s)");
         vlc.Stop();
+    }
+
+    // bug 22: late OnLibVlcLog callback arriving after Dispose() never touches the disposed native LibVLC instance
+    private static void CheckLibVlcLogAfterDisposeSafe()
+    {
+        var vlc = new LibVlcMediaPlayer();
+        Check(vlc.IsAvailable, "LibVLC available for Bug 22 check");
+        vlc.Dispose();
+        // before the fix this unsubscribed _libVlc.Log after native disposal (libvlc_log_unset(NULL))
+        vlc.HandleTextRendererLog("main", "using text renderer module \"tdummy\"");
+        vlc.HandleTextRendererLog("main", "using text renderer module \"freetype\"");
+        Check(true, "late LibVLC log callbacks after Dispose() are safely ignored");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

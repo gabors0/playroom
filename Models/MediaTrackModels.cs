@@ -89,12 +89,12 @@ public sealed record MediaTracksSnapshot(
     private static string? MapSubtitleFourCc(string code) =>
         code.ToLowerInvariant() switch
         {
-            "subt" or "srt " or "utf8" => "SRT",
-            "ssa " or "ass " => "ASS",
-            "wvtt" or "vtt " => "WebVTT",
+            "subt" or "srt" or "utf8" => "SRT",
+            "ssa" or "ass" => "ASS",
+            "wvtt" or "vtt" => "WebVTT",
             "tx3g" => "Timed Text",
             "pgss" or "bdpg" => "PGS",
-            "spu " or "dvds" => "VobSub",
+            "spu" or "dvds" => "VobSub",
             "dvbs" => "DVB",
             "ttml" => "TTML",
             _ => null,

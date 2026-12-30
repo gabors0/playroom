@@ -44,6 +44,7 @@ internal static class BugFixChecks
         await CheckNonLeftClickOnSeekSliderIgnoredAsync(directory);
         await CheckQueuedLinkDrainsAfterSingleImportAsync(directory);
         await CheckVideoOverlayBlocksBehindShortcutsAsync(directory);
+        CheckSubtitleFourCcMapping();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1175,6 +1176,35 @@ internal static class BugFixChecks
         finally
         {
             window.Close();
+        }
+    }
+
+    // bug 19: trimmed subtitle FourCC codes for SRT, SSA/ASS, WebVTT, and VobSub resolve cleanly
+    private static void CheckSubtitleFourCcMapping()
+    {
+        static uint FourCc(string s) =>
+            (uint)s[0] | ((uint)s[1] << 8) | ((uint)s[2] << 16) | ((uint)s[3] << 24);
+
+        var cases = new (string Code, string Expected)[]
+        {
+            ("srt ", "SRT"),
+            ("subt", "SRT"),
+            ("utf8", "SRT"),
+            ("ssa ", "ASS"),
+            ("ass ", "ASS"),
+            ("vtt ", "WebVTT"),
+            ("wvtt", "WebVTT"),
+            ("spu ", "VobSub"),
+            ("dvds", "VobSub"),
+            ("pgss", "PGS"),
+            ("tx3g", "Timed Text"),
+            ("ttml", "TTML"),
+        };
+
+        foreach (var (code, expected) in cases)
+        {
+            var actual = MediaTracksSnapshot.ParseSubtitleFourCc(FourCc(code));
+            Check(actual == expected, $"FourCC '{code}' maps to '{expected}' (got '{actual}')");
         }
     }
 

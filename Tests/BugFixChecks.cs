@@ -36,6 +36,7 @@ internal static class BugFixChecks
         await CheckAccessibilityAndTruncationTooltipsAsync(directory);
         await CheckHiddenVideoScreenStopsTimerAsync(directory);
         CheckSystemAccentRefreshNotifiesProperties(directory);
+        await CheckJellyfinCardUsesCardBackgroundAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -842,6 +843,46 @@ internal static class BugFixChecks
         ];
         Check(expected.All(changed.Contains),
             $"RefreshSystemAccent raised PropertyChanged for all system accent properties ({string.Join(", ", changed)})");
+    }
+
+    // bug 14: Jellyfin server cards use PlayroomCardBackground so they do not double-stack PlayroomSurfaceBackground
+    private static async Task CheckJellyfinCardUsesCardBackgroundAsync(DirectoryInfo directory)
+    {
+        var settingsPath = Path.Combine(directory.FullName, "bug14-jellyfin-card.json");
+        var settings = new JsonSettingsService(settingsPath);
+        settings.Save(new AppSettings
+        {
+            JellyfinServers =
+            [
+                new JellyfinServerProfile("srv1", "Home Jellyfin", "http://192.168.1.50:8096", "u1", "Alice", "tok123"),
+            ],
+        });
+
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+            var bgPath = CreateTinyPng(directory, "bug14-bg.png");
+            vm.SetCustomBackground(bgPath);
+            await Until(() => vm.HasWindowBackgroundImage, "Bug 14 background loaded");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var card = window.GetVisualDescendants().OfType<Border>()
+                .Single(b => b.Name == "JellyfinServerCard" && b.IsEffectivelyVisible);
+            var cardBrush = (ISolidColorBrush)window.FindResource("PlayroomCardBackground")!;
+            var surfaceBrush = (ISolidColorBrush)window.FindResource("PlayroomSurfaceBackground")!;
+            Check(card.Background is ISolidColorBrush actual && actual.Color == cardBrush.Color && actual.Color != surfaceBrush.Color,
+                $"Jellyfin server card uses PlayroomCardBackground ({(card.Background as ISolidColorBrush)?.Color}) instead of stacking PlayroomSurfaceBackground ({surfaceBrush.Color})");
+
+            vm.ClearCustomBackgroundCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

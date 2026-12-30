@@ -1721,7 +1721,8 @@
                                       IsVisible="{Binding HasJellyfinServers}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:JellyfinServerItemViewModel">
-                                    <Border Background="{DynamicResource PlayroomSurfaceBackground}"
+                                    <Border x:Name="JellyfinServerCard"
+                                            Background="{DynamicResource PlayroomCardBackground}"
                                             BorderBrush="{DynamicResource SemiColorBorder}"
                                             BorderThickness="1"
                                             CornerRadius="6"

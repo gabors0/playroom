@@ -52,6 +52,7 @@ internal static class BugFixChecks
         CheckLinuxSleepInhibitorDisposeTimeoutSafe();
         CheckOfferDurationBoundsAndSeekClamping();
         await CheckPublicOnlyProxyBlocksSsrfAsync();
+        await CheckUnknownDurationDoesNotClampPositionAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1491,6 +1492,46 @@ internal static class BugFixChecks
             secretStop.Cancel();
             secretListener.Stop();
             await acceptTask;
+        }
+    }
+
+    // bug 27: unknown-duration tracks (Duration == 0) must not have Position clamped back to 1.0s by SeekSlider
+    private static async Task CheckUnknownDurationDoesNotClampPositionAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug27-unknown-dur.json"));
+        var player = new TestMediaPlayer();
+        player.SetDuration(TimeSpan.Zero);
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            vm.SetLocalMode(true);
+            var unknownFile = Path.Combine(directory.FullName, "bug27-stream.mp4");
+            File.WriteAllBytes(unknownFile, [0x00, 0x00, 0x00, 0x18]);
+            await vm.AddLocalFilesAsync([unknownFile]);
+            Check(vm.Queue[0].Duration == TimeSpan.Zero, "Bug 27 test track starts with unknown duration (0)");
+
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            player.RaisePosition(TimeSpan.FromSeconds(12.5));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var seekSlider = window.FindControl<BufferedSlider>("SeekSlider")!;
+            Check(!vm.CanSeek && !seekSlider.IsEnabled, "SeekSlider stays disabled while duration is unknown");
+            Check(Math.Abs(vm.Player.Position - 12.5) < 0.01 && vm.Player.TimeText == "0:12 / --:--",
+                $"unknown-duration Position and TimeText are not clamped to 1s (pos={vm.Player.Position:0.##}, text='{vm.Player.TimeText}')");
+
+            // once the engine discovers the actual duration, SeekSlider adopts the full range and current position
+            player.SetDuration(TimeSpan.FromSeconds(60));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Check(vm.CanSeek && Math.Abs(seekSlider.Maximum - 60) < 0.01 && Math.Abs(seekSlider.Value - 12.5) < 0.01,
+                $"SeekSlider syncs to real duration once discovered (max={seekSlider.Maximum:0.#}, val={seekSlider.Value:0.##})");
+        }
+        finally
+        {
+            window.Close();
         }
     }
 

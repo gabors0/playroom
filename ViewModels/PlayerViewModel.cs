@@ -263,6 +263,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(HasVideo));
                 // reset the thumb before a shorter range can write a clamped position back
                 OnPropertyChanged(nameof(Position));
+                OnPropertyChanged(nameof(SeekPosition));
                 OnPropertyChanged(nameof(DurationSeconds));
                 OnPropertyChanged(nameof(SeekMaximum));
                 OnPropertyChanged(nameof(TimeText));
@@ -361,11 +362,25 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 return;
             }
 
+            OnPropertyChanged(nameof(SeekPosition));
             OnPropertyChanged(nameof(TimeText));
 
             if (!_isUpdatingPositionFromPlayer && !_isSeeking && CanCommitSeek)
             {
                 CommitSeek(clamped);
+            }
+        }
+    }
+
+    // slider-bound position; stays at 0 when track duration is unknown so RangeBase cannot coerce Position back to 1s
+    public double SeekPosition
+    {
+        get => DurationSeconds > 0 ? Position : 0;
+        set
+        {
+            if (DurationSeconds > 0)
+            {
+                Position = value;
             }
         }
     }
@@ -1560,6 +1575,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                     CurrentTrack.Duration = duration;
                     OnPropertyChanged(nameof(DurationSeconds));
                     OnPropertyChanged(nameof(SeekMaximum));
+                    OnPropertyChanged(nameof(SeekPosition));
                     OnPropertyChanged(nameof(TimeText));
                 }
                 finally

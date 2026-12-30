@@ -19,6 +19,9 @@ namespace playroom.ViewModels;
 /// </summary>
 public partial class MainWindowViewModel
 {
+    // optional test seam replacing remote Doki artwork HTTP downloads
+    internal Func<DokiTheme, CancellationToken, Task>? DokiArtworkDownloader { get; set; }
+
     public IReadOnlyList<DokiTheme> DokiThemes { get; private set; } = [];
 
     private DokiTheme[] _filteredDokiThemes = [];
@@ -351,7 +354,15 @@ public partial class MainWindowViewModel
 
         try
         {
-            await DokiThemeService.DownloadArtworkAsync(theme, download.Token);
+            if (DokiArtworkDownloader is not null)
+            {
+                await DokiArtworkDownloader(theme, download.Token);
+            }
+            else
+            {
+                await DokiThemeService.DownloadArtworkAsync(theme, download.Token);
+            }
+
             if (download.IsCancellationRequested)
             {
                 return;
@@ -362,20 +373,25 @@ public partial class MainWindowViewModel
                 Background = BackgroundSource.DokiArtwork;
                 ArtworkStatus = $"{theme.Name} artwork saved.";
             }
+            else
+            {
+                // user switched to another Doki theme while this download ran; clear stale downloading status
+                ArtworkStatus = "";
+            }
 
             OnPropertyChanged(nameof(IsDokiArtworkCached));
             await RefreshBackgroundImageAsync();
         }
         catch (OperationCanceledException)
         {
-            ArtworkStatus = "Artwork download canceled.";
+            ArtworkStatus = ReferenceEquals(SelectedDokiTheme, theme) ? "Artwork download canceled." : "";
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             var message = ex is InvalidDataException
                 ? ex.Message
                 : "Could not download theme artwork. Check your connection and disk space.";
-            ArtworkStatus = message;
+            ArtworkStatus = ReferenceEquals(SelectedDokiTheme, theme) ? message : "";
             ShowStatusError(message);
         }
         finally
@@ -383,6 +399,10 @@ public partial class MainWindowViewModel
             if (ReferenceEquals(_artworkDownload, download))
             {
                 _artworkDownload = null;
+                if (download.IsCancellationRequested && !ReferenceEquals(SelectedDokiTheme, theme))
+                {
+                    ArtworkStatus = "";
+                }
             }
 
             OnPropertyChanged(nameof(IsDownloadingArtwork));

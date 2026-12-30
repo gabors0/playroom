@@ -53,6 +53,7 @@ internal static class BugFixChecks
         CheckOfferDurationBoundsAndSeekClamping();
         await CheckPublicOnlyProxyBlocksSsrfAsync();
         await CheckUnknownDurationDoesNotClampPositionAsync(directory);
+        await CheckDokiArtworkStatusClearsAfterThemeSwitchAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1533,6 +1534,32 @@ internal static class BugFixChecks
         {
             window.Close();
         }
+    }
+
+    // bug 28: switching SelectedDokiTheme while artwork is downloading clears ArtworkStatus once download completes
+    private static async Task CheckDokiArtworkStatusClearsAfterThemeSwitchAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug28-doki-status.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        vm.ThemePreference = ThemePreference.Doki;
+        var first = vm.DokiThemes[0];
+        var second = vm.DokiThemes[1];
+        vm.SelectedDokiTheme = first;
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.DokiArtworkDownloader = (_, token) => gate.Task.WaitAsync(token);
+
+        var downloadTask = ((IAsyncRelayCommand)vm.DownloadDokiArtworkCommand).ExecuteAsync(null);
+        await Until(() => vm.IsDownloadingArtwork && vm.ArtworkStatus.Contains(first.Name, StringComparison.Ordinal),
+            "Bug 28 artwork download started for first theme");
+
+        // switch to second theme while first theme's artwork is still downloading
+        vm.SelectedDokiTheme = second;
+        gate.SetResult();
+        await downloadTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Check(!vm.IsDownloadingArtwork && !vm.HasArtworkStatus && vm.ArtworkStatus == "",
+            $"ArtworkStatus cleared after switching Doki themes mid-download (status='{vm.ArtworkStatus}')");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

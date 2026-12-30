@@ -472,6 +472,7 @@ public partial class MainWindowViewModel
             OnPropertyChanged(nameof(IsSearchQueryDraft));
             OnPropertyChanged(nameof(ShowImportFormat));
             OnPropertyChanged(nameof(ShowImportAction));
+            OnPropertyChanged(nameof(CanRunImportAction));
             OnPropertyChanged(nameof(ImportLabel));
         }
     }
@@ -504,6 +505,10 @@ public partial class MainWindowViewModel
 
     // hide the action button when the bar is empty unless link tools still need setup
     public bool ShowImportAction => !string.IsNullOrWhiteSpace(LinkDraft) || NeedsTool;
+
+    // direct web/YouTube links can still queue while downloading, whereas search, Jellyfin, and setup wait until idle
+    public bool CanRunImportAction => !IsSearching &&
+        (!IsImporting || (!string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft && !IsJellyfinDraft));
 
     public string LinkStatus
     {
@@ -669,6 +674,7 @@ public partial class MainWindowViewModel
         _import = import;
         SetLinkProgress(null);
         OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(CanRunImportAction));
         OnPropertyChanged(nameof(IsDownloading));
         OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         PendingLinkImport? lastPending = null;
@@ -702,6 +708,7 @@ public partial class MainWindowViewModel
             SetLinkProgress(null);
             LinkStatus = "";
             OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(CanRunImportAction));
             OnPropertyChanged(nameof(IsDownloading));
             OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
             OnPropertyChanged(nameof(CacheDetails));
@@ -717,6 +724,7 @@ public partial class MainWindowViewModel
         _import = import;
         SetLinkProgress(null);
         OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(CanRunImportAction));
         OnPropertyChanged(nameof(IsDownloading));
         OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         ClearStatusError();
@@ -766,6 +774,7 @@ public partial class MainWindowViewModel
             {
                 ClearPendingImports();
                 OnPropertyChanged(nameof(IsImporting));
+                OnPropertyChanged(nameof(CanRunImportAction));
                 OnPropertyChanged(nameof(IsDownloading));
                 OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
                 OnPropertyChanged(nameof(CacheDetails));

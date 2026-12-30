@@ -55,6 +55,7 @@ internal static class BugFixChecks
         await CheckUnknownDurationDoesNotClampPositionAsync(directory);
         await CheckDokiArtworkStatusClearsAfterThemeSwitchAsync(directory);
         await CheckDemotionToGuestClosesSearchAndCancelsImportAsync(directory);
+        await CheckSearchControlsDisabledDuringDownloadAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1614,6 +1615,76 @@ internal static class BugFixChecks
 
         client.LeaveRoomCommand.Execute(null);
         host.LeaveRoomCommand.Execute(null);
+    }
+
+    // bug 30: Search inputs and Search button are disabled while downloading (while queuing direct links stays enabled)
+    private static async Task CheckSearchControlsDisabledDuringDownloadAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug30-search-gate.json"));
+        using var vm = new MainWindowViewModel(() => { }, new TestMediaPlayer(), settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            vm.CreateRoomCommand.Execute(null);
+            var wav = CreateSilence(directory, name: "bug30.wav", seconds: 4);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            vm.LinkPreparer = async (link, _, _, token, _) =>
+            {
+                await gate.Task.WaitAsync(token);
+                var offer = new MediaOffer(Guid.NewGuid(), new FileInfo(wav).Length, ".wav",
+                    new TrackMetadata("Song", "Artist", null, TimeSpan.FromSeconds(4), Path.GetFileName(wav)));
+                return new LocalTrack(wav, offer, File.GetLastWriteTimeUtc(wav), Import: null, Link: link);
+            };
+
+            vm.LinkDraft = "https://www.youtube.com/watch?v=aqz-KE_bpKQ";
+            var importTask = ((IAsyncRelayCommand)vm.ImportCommand).ExecuteAsync(null);
+            await Until(() => vm.IsImporting, "Bug 30 download started");
+
+            // open YouTube Search modal during active download
+            vm.DiscoverOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var modalSearchBox = window.FindControl<TextBox>("DiscoverySearchBox")!;
+            var modalSearchButton = window.FindControl<Button>("DiscoverySearchButton")!;
+            Check(!modalSearchBox.IsEffectivelyEnabled && !modalSearchButton.IsEffectivelyEnabled,
+                "YouTube Search modal input and Search button are disabled during active download");
+
+            vm.DiscoverOpen = false;
+            vm.LinkDraft = "daft punk";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var queueActionBtn = window.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Name == "ImportActionButton" && b.IsEffectivelyVisible);
+            Check(!queueActionBtn.IsEffectivelyEnabled && Equals(queueActionBtn.Content, "Search"),
+                "queue Search button is disabled for search queries while a download is running");
+
+            // direct YouTube URL stays enabled so additional links can still be queued
+            vm.LinkDraft = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Check(queueActionBtn.IsEffectivelyEnabled,
+                "queue Add button stays enabled for direct URLs while downloading");
+
+            // finish download and confirm search controls re-enable
+            vm.LinkDraft = "daft punk";
+            gate.SetResult();
+            await importTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Until(() => !vm.IsImporting, "Bug 30 download finished");
+            vm.DiscoverOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Check(modalSearchBox.IsEffectivelyEnabled && modalSearchButton.IsEffectivelyEnabled && queueActionBtn.IsEffectivelyEnabled,
+                "search inputs and buttons re-enable once download finishes");
+
+            vm.DiscoverOpen = false;
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

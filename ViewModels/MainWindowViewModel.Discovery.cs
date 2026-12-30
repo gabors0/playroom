@@ -286,6 +286,7 @@ public partial class MainWindowViewModel
         _needsTool = null;
         OnPropertyChanged(nameof(NeedsTool));
         OnPropertyChanged(nameof(ShowImportAction));
+        OnPropertyChanged(nameof(CanRunImportAction));
         OnPropertyChanged(nameof(ImportLabel));
         OnPropertyChanged(nameof(SearchLabel));
     }
@@ -323,6 +324,7 @@ public partial class MainWindowViewModel
         IsSearching = true;
         SearchError = false;
         OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(CanRunImportAction));
         OnPropertyChanged(nameof(IsDownloading));
         OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         Matches = [];
@@ -376,6 +378,7 @@ public partial class MainWindowViewModel
             LinkStatus = "";
             IsSearching = false;
             OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(CanRunImportAction));
             OnPropertyChanged(nameof(IsDownloading));
             OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         }

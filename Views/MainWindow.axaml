@@ -532,6 +532,7 @@
                                             Classes="Primary"
                                             Content="{Binding ImportLabel}"
                                             Command="{Binding ImportCommand}"
+                                            IsEnabled="{Binding CanRunImportAction}"
                                             MinHeight="28"
                                             Padding="10 4"
                                             FontSize="12" />
@@ -3323,7 +3324,7 @@
                             <StackPanel Grid.Row="0" Spacing="6">
                                 <Grid ColumnDefinitions="*,Auto"
                                       ColumnSpacing="6"
-                                      IsEnabled="{Binding !IsSearching}">
+                                      IsEnabled="{Binding !IsImporting}">
                                     <Panel Grid.Column="0">
                                         <TextBox x:Name="DiscoverySearchBox"
                                                  Text="{Binding SearchText, Mode=TwoWay}"
@@ -3349,7 +3350,8 @@
                                                       Width="11" Height="11" />
                                         </Button>
                                     </Panel>
-                                    <Button Grid.Column="1"
+                                    <Button x:Name="DiscoverySearchButton"
+                                            Grid.Column="1"
                                             Classes="Primary"
                                             Command="{Binding SearchCommand}"
                                             Content="{Binding SearchLabel}" />

@@ -206,6 +206,7 @@
                             ClipToBounds="True"
                             DoubleTapped="OnVideoDoubleTapped"
                             IsVisible="{Binding ShowInlineVideo}">
+                        <ThemeVariantScope RequestedThemeVariant="Dark">
                         <Panel>
                             <TextBlock Text="Video paused"
                                        Foreground="#A8FFFFFF"
@@ -293,6 +294,7 @@
                                         <Flyout Placement="BottomEdgeAlignedRight"
                                                 Opened="OnVideoTrackFlyoutOpened"
                                                 Closed="OnVideoTrackFlyoutClosed">
+                                            <ThemeVariantScope RequestedThemeVariant="Dark">
                                             <StackPanel MinWidth="190" MaxWidth="320" Spacing="4">
                                                 <TextBlock Text="Audio track"
                                                            FontSize="11"
@@ -328,6 +330,7 @@
                                                     </ItemsControl>
                                                 </ScrollViewer>
                                             </StackPanel>
+                                            </ThemeVariantScope>
                                         </Flyout>
                                     </Button.Flyout>
                                 </Button>
@@ -353,6 +356,7 @@
                                         <Flyout Placement="BottomEdgeAlignedRight"
                                                 Opened="OnVideoTrackFlyoutOpened"
                                                 Closed="OnVideoTrackFlyoutClosed">
+                                            <ThemeVariantScope RequestedThemeVariant="Dark">
                                             <StackPanel MinWidth="190" MaxWidth="320" Spacing="4">
                                                 <TextBlock Text="Captions"
                                                            FontSize="11"
@@ -394,6 +398,7 @@
                                                            TextWrapping="Wrap"
                                                            Margin="8 2 8 4" />
                                             </StackPanel>
+                                            </ThemeVariantScope>
                                         </Flyout>
                                     </Button.Flyout>
                                 </Button>
@@ -417,6 +422,7 @@
                                 </Button>
                             </StackPanel>
                         </Panel>
+                        </ThemeVariantScope>
                     </Border>
 
                     <!-- queue toolbar -->

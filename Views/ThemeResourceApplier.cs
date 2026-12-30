@@ -2,6 +2,7 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Styling;
 using playroom.Services;
 
 namespace playroom.Views;
@@ -37,6 +38,9 @@ internal static class ThemeResourceApplier
     private static readonly Color StockSemiLightBlue = Color.Parse("#0064FA");
     private static readonly Color StockSemiDarkBlue = Color.Parse("#54A9FF");
     private static readonly Color DarkOnAccent = Color.Parse("#121522");
+    // dark translucent backdrops used by inline and fullscreen video overlay controls
+    private static readonly Color VideoOverlaySurface = Color.Parse("#121212");
+    private static readonly Color VideoOverlayButtonSurface = Color.Parse("#0D1020");
 
     // active off-tree-built dictionary swapped atomically into Application.Resources.MergedDictionaries
     private static ResourceDictionary? _managedResources;
@@ -58,10 +62,14 @@ internal static class ThemeResourceApplier
         }
 
         // build the full dictionary off-tree so Avalonia broadcasts one resource change instead of ~60
+        // theme-scoped Semi overrides live in ThemeDictionaries so dark video overlay scopes stay dark in Light/Doki modes
         var resources = new ResourceDictionary();
-        void SetBrush(string key, Color color) => resources[key] = new SolidColorBrush(color);
-
         var effectiveIsDark = input.IsBlack || (input.DokiPalette?.IsDark ?? input.IsDark);
+        var activeVariant = effectiveIsDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var activeThemeResources = new ResourceDictionary();
+        resources.ThemeDictionaries[activeVariant] = activeThemeResources;
+        ResourceDictionary? darkOverlayResources = null;
+
         var rawAccent = input.DokiPalette is { } dokiAccentPalette
             ? dokiAccentPalette.Accent
             : input.UseAccentOverride
@@ -79,63 +87,34 @@ internal static class ThemeResourceApplier
         if (rawAccent is { } requestedAccent)
         {
             // enforce at least 4.5:1 WCAG contrast on the window, toolbar and card backgrounds while preserving hue
-            var accent = ThemeAccentResolver.EnsureContrast(
-                requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor);
-            var hover = Mix(accent, effectiveIsDark ? Colors.White : Colors.Black, 0.12);
-            var active = Mix(accent, effectiveIsDark ? Colors.White : Colors.Black, 0.22);
-            var disabled = WithAlpha(accent, 0x66);
-            var lightTint = WithAlpha(accent, effectiveIsDark ? (byte)0x33 : (byte)0x1F);
-            var lightHover = WithAlpha(accent, effectiveIsDark ? (byte)0x44 : (byte)0x2E);
-            var lightActive = WithAlpha(accent, effectiveIsDark ? (byte)0x55 : (byte)0x3D);
+            var accent = effectiveIsDark
+                ? ThemeAccentResolver.EnsureContrast(
+                    requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor, VideoOverlaySurface)
+                : ThemeAccentResolver.EnsureContrast(
+                    requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor);
             var onAccent = ThemeAccentResolver.ContrastingForeground(accent);
+            var lightTint = WithAlpha(accent, effectiveIsDark ? (byte)0x33 : (byte)0x1F);
 
             playroomAccent = accent;
             playroomOnAccent = onAccent;
             playroomAccentTint = lightTint;
 
-            // Semi primary and link tokens
-            SetBrush("SemiColorPrimary", accent);
-            SetBrush("SemiColorPrimaryPointerover", hover);
-            SetBrush("SemiColorPrimaryActive", active);
-            SetBrush("SemiColorPrimaryDisabled", disabled);
-            SetBrush("SemiColorPrimaryLight", lightTint);
-            SetBrush("SemiColorPrimaryLightPointerover", lightHover);
-            SetBrush("SemiColorPrimaryLightActive", lightActive);
-            SetBrush("SemiColorFocusBorder", accent);
-            SetBrush("SemiColorLink", accent);
-            SetBrush("SemiColorLinkPointerover", hover);
-            SetBrush("SemiColorLinkActive", active);
+            ApplyAccentResources(activeThemeResources, accent, effectiveIsDark);
 
-            // Semi.Avalonia 12 control-specific accent tokens
-            SetBrush("SliderTrackForeground", accent);
-            SetBrush("SliderTrackDisabledForeground", disabled);
-            SetBrush("SliderThumbBorderBrush", accent);
-            SetBrush("SliderThumbDisabledBorderBrush", disabled);
-            SetBrush("SliderThumbPointeroverBorderBrush", hover);
-            SetBrush("SliderThumbPressedBorderBrush", active);
-
-            SetBrush("TabItemLinePipeSelectedBackground", accent);
-            SetBrush("TabItemLineHeaderSelectedForeground", accent);
-            SetBrush("TabItemIconSelectedForeground", accent);
-
-            SetBrush("CheckBoxCheckedDefaultBackground", accent);
-            SetBrush("CheckBoxCheckedDefaultBorderBrush", accent);
-            SetBrush("CheckBoxCheckedPointeroverBackground", hover);
-            SetBrush("CheckBoxCheckedPointeroverBorderBrush", hover);
-            SetBrush("CheckBoxCheckedPressedBackground", active);
-            SetBrush("CheckBoxCheckedPressedBorderBrush", active);
-            SetBrush("CheckBoxGlyphFill", onAccent);
-
-            SetBrush("ToggleSwitchContainerCheckedDefaultBackground", accent);
-            SetBrush("ToggleSwitchContainerCheckedPointeroverBackground", hover);
-            SetBrush("ToggleSwitchContainerCheckedPressedBackground", active);
-
-            SetBrush("ProgressBarPrimaryForeground", accent);
-            SetBrush("ProgressBarIndicatorBrush", accent);
-
-            SetBrush("ButtonDefaultPrimaryForeground", accent);
-            SetBrush("ButtonOutlineColorfulPrimaryBorderBrush", accent);
-            SetBrush("ButtonOutlineColorfulPrimaryForeground", accent);
+            // keep accents readable on dark video overlays when the app window uses a Light or Light Doki palette
+            if (!effectiveIsDark)
+            {
+                var darkSeed = input.DokiPalette is { } dokiPaletteForOverlay
+                    ? dokiPaletteForOverlay.Accent
+                    : input.UseAccentOverride
+                        ? requestedAccent
+                        : input.PresetBright;
+                var darkOverlayAccent = ThemeAccentResolver.EnsureContrast(
+                    darkSeed, 4.5, VideoOverlaySurface, VideoOverlayButtonSurface);
+                darkOverlayResources = new ResourceDictionary();
+                ApplyAccentResources(darkOverlayResources, darkOverlayAccent, isDark: true);
+                resources.ThemeDictionaries[ThemeVariant.Dark] = darkOverlayResources;
+            }
         }
         else
         {
@@ -145,21 +124,22 @@ internal static class ThemeResourceApplier
             playroomAccentTint = WithAlpha(playroomAccent, effectiveIsDark ? (byte)0x33 : (byte)0x1F);
         }
 
-        SetBrush("PlayroomAccent", playroomAccent);
-        SetBrush("PlayroomOnAccent", playroomOnAccent);
-        SetBrush("PlayroomAccentTint", playroomAccentTint);
+        SetBrush(resources, "PlayroomAccent", playroomAccent);
+        SetBrush(resources, "PlayroomOnAccent", playroomOnAccent);
+        SetBrush(resources, "PlayroomAccentTint", playroomAccentTint);
 
         if (input.IsBlack)
         {
             // AMOLED black keeps true black surfaces even when paired with a Doki character accent
-            ApplyBlackSurfaces(resources);
+            ApplyBlackSurfaces(activeThemeResources);
         }
         else if (input.DokiPalette is { } doki)
         {
-            ApplyDokiSurfaces(resources, doki);
+            ApplyDokiSurfaces(activeThemeResources, doki);
         }
 
-        ApplyPlayroomSurfaces(resources, input, effectiveIsDark, baseWindowColor, toolbarBaseColor, cardBaseColor);
+        ApplyPlayroomSurfaces(resources, activeThemeResources, input, effectiveIsDark,
+            baseWindowColor, toolbarBaseColor, cardBaseColor);
 
         if (app is not null)
         {
@@ -251,7 +231,63 @@ internal static class ThemeResourceApplier
         SetBrush(resources, "SemiColorText3", text3);
     }
 
-    private static void ApplyPlayroomSurfaces(ResourceDictionary resources, ThemePaletteInput input, bool effectiveIsDark,
+    private static void ApplyAccentResources(ResourceDictionary target, Color accent, bool isDark)
+    {
+        var hover = Mix(accent, isDark ? Colors.White : Colors.Black, 0.12);
+        var active = Mix(accent, isDark ? Colors.White : Colors.Black, 0.22);
+        var disabled = WithAlpha(accent, 0x66);
+        var lightTint = WithAlpha(accent, isDark ? (byte)0x33 : (byte)0x1F);
+        var lightHover = WithAlpha(accent, isDark ? (byte)0x44 : (byte)0x2E);
+        var lightActive = WithAlpha(accent, isDark ? (byte)0x55 : (byte)0x3D);
+        var onAccent = ThemeAccentResolver.ContrastingForeground(accent);
+
+        // Semi primary and link tokens
+        SetBrush(target, "SemiColorPrimary", accent);
+        SetBrush(target, "SemiColorPrimaryPointerover", hover);
+        SetBrush(target, "SemiColorPrimaryActive", active);
+        SetBrush(target, "SemiColorPrimaryDisabled", disabled);
+        SetBrush(target, "SemiColorPrimaryLight", lightTint);
+        SetBrush(target, "SemiColorPrimaryLightPointerover", lightHover);
+        SetBrush(target, "SemiColorPrimaryLightActive", lightActive);
+        SetBrush(target, "SemiColorFocusBorder", accent);
+        SetBrush(target, "SemiColorLink", accent);
+        SetBrush(target, "SemiColorLinkPointerover", hover);
+        SetBrush(target, "SemiColorLinkActive", active);
+
+        // Semi.Avalonia 12 control-specific accent tokens
+        SetBrush(target, "SliderTrackForeground", accent);
+        SetBrush(target, "SliderTrackDisabledForeground", disabled);
+        SetBrush(target, "SliderThumbBorderBrush", accent);
+        SetBrush(target, "SliderThumbDisabledBorderBrush", disabled);
+        SetBrush(target, "SliderThumbPointeroverBorderBrush", hover);
+        SetBrush(target, "SliderThumbPressedBorderBrush", active);
+
+        SetBrush(target, "TabItemLinePipeSelectedBackground", accent);
+        SetBrush(target, "TabItemLineHeaderSelectedForeground", accent);
+        SetBrush(target, "TabItemIconSelectedForeground", accent);
+
+        SetBrush(target, "CheckBoxCheckedDefaultBackground", accent);
+        SetBrush(target, "CheckBoxCheckedDefaultBorderBrush", accent);
+        SetBrush(target, "CheckBoxCheckedPointeroverBackground", hover);
+        SetBrush(target, "CheckBoxCheckedPointeroverBorderBrush", hover);
+        SetBrush(target, "CheckBoxCheckedPressedBackground", active);
+        SetBrush(target, "CheckBoxCheckedPressedBorderBrush", active);
+        SetBrush(target, "CheckBoxGlyphFill", onAccent);
+
+        SetBrush(target, "ToggleSwitchContainerCheckedDefaultBackground", accent);
+        SetBrush(target, "ToggleSwitchContainerCheckedPointeroverBackground", hover);
+        SetBrush(target, "ToggleSwitchContainerCheckedPressedBackground", active);
+
+        SetBrush(target, "ProgressBarPrimaryForeground", accent);
+        SetBrush(target, "ProgressBarIndicatorBrush", accent);
+
+        SetBrush(target, "ButtonDefaultPrimaryForeground", accent);
+        SetBrush(target, "ButtonOutlineColorfulPrimaryBorderBrush", accent);
+        SetBrush(target, "ButtonOutlineColorfulPrimaryForeground", accent);
+    }
+
+    private static void ApplyPlayroomSurfaces(ResourceDictionary resources, ResourceDictionary activeThemeResources,
+        ThemePaletteInput input, bool effectiveIsDark,
         Color baseWindowColor, Color toolbarBaseColor, Color cardBaseColor)
     {
         SetBrush(resources, "PlayroomWindowBackground", baseWindowColor);
@@ -276,9 +312,9 @@ internal static class ThemeResourceApplier
             SetBrush(resources, "PlayroomModalBackground", WithAlpha(cardBaseColor, 0xF5));
 
             // keep Semi control fills consistently translucent across Light, Dark, Black AMOLED and Doki themes
-            SetBrush(resources, "SemiColorFill0", WithAlpha(tint, effectiveIsDark ? (byte)0x1E : (byte)0x10));
-            SetBrush(resources, "SemiColorFill1", WithAlpha(tint, effectiveIsDark ? (byte)0x2B : (byte)0x1A));
-            SetBrush(resources, "SemiColorFill2", WithAlpha(tint, effectiveIsDark ? (byte)0x38 : (byte)0x24));
+            SetBrush(activeThemeResources, "SemiColorFill0", WithAlpha(tint, effectiveIsDark ? (byte)0x1E : (byte)0x10));
+            SetBrush(activeThemeResources, "SemiColorFill1", WithAlpha(tint, effectiveIsDark ? (byte)0x2B : (byte)0x1A));
+            SetBrush(activeThemeResources, "SemiColorFill2", WithAlpha(tint, effectiveIsDark ? (byte)0x38 : (byte)0x24));
 
             resources["PlayroomBgArtOpacity"] = 1.0;
         }

@@ -35,7 +35,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private volatile bool _textSubtitlesUnavailable;
     private long _playbackId;
     private volatile bool _suppressStopped;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     private bool _isPlaying;
     private bool _wantPlaying;
@@ -299,6 +299,11 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         lock (_stateLock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _wantPlaying = false;
             if (_mediaPlayer.State is VLCState.Playing or VLCState.Buffering or VLCState.Opening)
             {
@@ -316,7 +321,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         lock (_stateLock)
         {
-            if (_currentMedia is null)
+            if (_disposed || _currentMedia is null)
             {
                 return;
             }
@@ -346,6 +351,11 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         lock (_stateLock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             Interlocked.Increment(ref _playbackId);
             _wantPlaying = false;
             _appliedBufferingSeq = Interlocked.Increment(ref _bufferingSeq);
@@ -724,7 +734,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
     internal void ApplyLengthChanged(long gen, TimeSpan dur)
     {
-        if (Volatile.Read(ref _disposed) || gen != Volatile.Read(ref _playbackId))
+        if (_disposed || gen != Volatile.Read(ref _playbackId))
         {
             return;
         }
@@ -1181,7 +1191,7 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
     internal void HandleTextRendererLog(string? module, string message)
     {
-        if (Volatile.Read(ref _disposed) ||
+        if (_disposed ||
             module != "main" ||
             !message.StartsWith("using text renderer module \"", StringComparison.Ordinal))
         {
@@ -1193,14 +1203,14 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         {
             lock (_logLock)
             {
-                if (!Volatile.Read(ref _disposed) && _libVlc is { } libVlc)
+                if (!_disposed && _libVlc is { } libVlc)
                 {
                     libVlc.Log -= OnLibVlcLog;
                 }
             }
         }
 
-        if (!isDummy || Volatile.Read(ref _disposed))
+        if (!isDummy || _disposed)
         {
             return;
         }

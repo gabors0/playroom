@@ -59,6 +59,7 @@ internal static class BugFixChecks
         await CheckStickyPauseActivityUpdatesOnSeekAndClearsOnSkipAsync(directory);
         CheckLinkDiscoveryIgnoresBlankAndNonJsonStdout();
         CheckSettingsTempFileCreatedWith0600Mode(directory);
+        await CheckLibVlcPauseResumeStopSafeDuringDisposeAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1767,6 +1768,44 @@ internal static class BugFixChecks
             var mode = File.GetUnixFileMode(path);
             Check(mode == expected, $"saved settings file has 0600 mode (got {mode})");
         }
+    }
+
+    // bug 34: volatile _disposed and in-lock re-checks make Pause/Resume/Stop safe under concurrent Dispose
+    private static async Task CheckLibVlcPauseResumeStopSafeDuringDisposeAsync(DirectoryInfo directory)
+    {
+        var wavPath = CreateSilence(directory, name: "bug34-tone.wav", seconds: 2);
+        var source = MediaSource.FromFile(wavPath);
+
+        for (var i = 0; i < 4; i++)
+        {
+            var player = new LibVlcMediaPlayer();
+            if (!player.IsAvailable)
+            {
+                player.Dispose();
+                return;
+            }
+
+            player.SetMute(true);
+            player.Play(source);
+            using var startGate = new ManualResetEventSlim(false);
+            var tasks = new[]
+            {
+                Task.Run(() => { startGate.Wait(); for (var k = 0; k < 20; k++) player.Pause(); }),
+                Task.Run(() => { startGate.Wait(); for (var k = 0; k < 20; k++) player.Resume(); }),
+                Task.Run(() => { startGate.Wait(); for (var k = 0; k < 20; k++) player.Stop(); }),
+                Task.Run(() => { startGate.Wait(); player.Dispose(); }),
+            };
+            startGate.Set();
+            await Task.WhenAll(tasks);
+
+            // post-dispose calls remain safe no-ops
+            player.Pause();
+            player.Resume();
+            player.Stop();
+            player.Seek(TimeSpan.FromSeconds(1));
+        }
+
+        Check(true, "LibVlcMediaPlayer Pause/Resume/Stop completed cleanly during and after concurrent Dispose");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

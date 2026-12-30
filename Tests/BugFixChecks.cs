@@ -25,6 +25,7 @@ internal static class BugFixChecks
         await CheckSettingsRadioGroupsAcrossLayoutSwitchesAsync(directory);
         await CheckVideoOverlayContrastInLightThemesAsync(directory);
         CheckDisabledSeekTrackVisibility(directory);
+        await CheckStatusBarNarrowBoundsAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -275,6 +276,149 @@ internal static class BugFixChecks
         {
             window.Close();
         }
+    }
+
+    // bug 4: narrow windows keep StatusText visible and keep the error dismiss (x) button inside window bounds
+    private static async Task CheckStatusBarNarrowBoundsAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug4-statusbar.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 520, Height = 440 };
+        window.Show();
+        try
+        {
+            var statusText = window.FindControl<TextBlock>("StatusBarText")!;
+            var dismissButton = window.FindControl<Button>("DismissStatusErrorButton")!;
+            var updateBadge = window.FindControl<Border>("UpdateStatusBadge")!;
+            var qualityBadge = window.FindControl<Border>("StatusMediaQualityBadge")!;
+
+            // trigger a long error alongside an update notice on the narrowest supported window (520px)
+            vm.UpdateFetcher = (_, _) => Task.FromResult<UpdateInfo?>(
+                new UpdateInfo("v9.9.9", "https://github.com/gabors0/playroom/releases/tag/v9.9.9", IsPrerelease: true));
+            await vm.CheckForUpdatesAsync(userInitiated: false);
+            player.RaiseError(new string('E', 240));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var dismissRight = dismissButton.TranslatePoint(new Point(dismissButton.Bounds.Width, 0), window)!.Value.X;
+            var statusLeft = statusText.TranslatePoint(new Point(0, 0), window)!.Value.X;
+            var statusRight = statusText.TranslatePoint(new Point(statusText.Bounds.Width, 0), window)!.Value.X;
+
+            Check(updateBadge.IsEffectivelyVisible, "update badge visible during narrow status bar check");
+            Check(statusText.Bounds.Width >= 70 && statusLeft >= 0 && statusRight <= window.ClientSize.Width,
+                $"StatusText stays visible on 520px window (width={statusText.Bounds.Width:0.#}px)");
+            Check(dismissButton.IsEffectivelyVisible && dismissButton.Bounds.Width >= 10 &&
+                  dismissRight <= window.ClientSize.Width + 0.5,
+                $"error dismiss button stays inside 520px window (right={dismissRight:0.#} <= {window.ClientSize.Width:0.#})");
+
+            // clear error and verify long NowPlayingText + MediaQuality badge + UpdateStatusBadge stay in bounds
+            vm.ClearStatusError();
+            vm.ShowMediaQuality = true;
+            vm.SetLocalMode(true);
+            var longFile = CreateSilence(directory, name: new string('A', 90) + ".wav", seconds: 4);
+            await vm.AddLocalFilesAsync([longFile]);
+            vm.Player.PlayPauseCommand.Execute(null);
+            player.RaiseQuality(new MediaQualityInfo(
+                IsVideo: true, VideoCodec: "H.264", VideoWidth: 3840, VideoHeight: 2160,
+                FrameRate: 60, AudioCodec: "FLAC", IsLossless: true,
+                SampleRateHz: 48000, BitsPerSample: 24, AudioBitrateKbps: 1411));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var qualityRight = qualityBadge.TranslatePoint(new Point(qualityBadge.Bounds.Width, 0), window)!.Value.X;
+            Check(qualityBadge.IsEffectivelyVisible && qualityRight <= window.ClientSize.Width + 0.5,
+                $"MediaQuality badge stays inside 520px window (right={qualityRight:0.#} <= {window.ClientSize.Width:0.#})");
+            Check(statusText.Bounds.Width >= 70,
+                $"StatusText stays visible alongside NowPlaying + MediaQuality + UpdateBadge ({statusText.Bounds.Width:0.#}px)");
+
+            // clear update notice and check again with long error
+            vm.DismissUpdateCommand.Execute(null);
+            player.RaiseError(new string('E', 240));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var dismissRightNoUpdate = dismissButton.TranslatePoint(new Point(dismissButton.Bounds.Width, 0), window)!.Value.X;
+            Check(statusText.Bounds.Width >= 100 && dismissRightNoUpdate <= window.ClientSize.Width + 0.5,
+                $"StatusText ({statusText.Bounds.Width:0.#}px) and dismiss button ({dismissRightNoUpdate:0.#}px) fit at 520px");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private sealed class TestMediaPlayer : IMediaPlayer
+    {
+        public bool IsAvailable => true;
+        public string? UnavailableReason => null;
+        public bool IsPlaying { get; private set; }
+        public TimeSpan Position { get; private set; }
+        public TimeSpan Duration { get; private set; } = TimeSpan.FromSeconds(30);
+        public MediaTracksSnapshot Tracks { get; private set; } = MediaTracksSnapshot.Empty;
+
+        public event Action<TimeSpan>? PositionChanged;
+        public event Action<TimeSpan>? DurationChanged;
+        public event Action<bool>? PlaybackStateChanged;
+        public event Action<bool>? BufferingChanged { add { } remove { } }
+        public event Action? MediaEnded;
+        public event Action<string>? PlaybackError;
+        public event Action<int, bool>? ExternalAudioChanged { add { } remove { } }
+        public event Action<MediaQualityInfo?>? MediaQualityChanged;
+        public event Action<MediaTracksSnapshot>? TracksChanged;
+
+        public bool Play(MediaSource source, TimeSpan? startPosition = null)
+        {
+            Position = startPosition ?? TimeSpan.Zero;
+            IsPlaying = true;
+            PlaybackStateChanged?.Invoke(true);
+            PositionChanged?.Invoke(Position);
+            DurationChanged?.Invoke(Duration);
+            return true;
+        }
+
+        public void Pause()
+        {
+            IsPlaying = false;
+            PlaybackStateChanged?.Invoke(false);
+        }
+
+        public void Resume()
+        {
+            IsPlaying = true;
+            PlaybackStateChanged?.Invoke(true);
+        }
+
+        public void Stop()
+        {
+            IsPlaying = false;
+            Position = TimeSpan.Zero;
+            PlaybackStateChanged?.Invoke(false);
+        }
+
+        public void Seek(TimeSpan position)
+        {
+            Position = position;
+            PositionChanged?.Invoke(position);
+        }
+
+        public void SetVolume(int volume) { }
+        public void SetMute(bool isMuted) { }
+        public void Dispose() { }
+
+        public void SetDuration(TimeSpan duration)
+        {
+            Duration = duration;
+            DurationChanged?.Invoke(duration);
+        }
+
+        public void RaiseError(string message) => PlaybackError?.Invoke(message);
+        public void RaiseQuality(MediaQualityInfo? quality) => MediaQualityChanged?.Invoke(quality);
+        public void RaiseTracks(MediaTracksSnapshot tracks)
+        {
+            Tracks = tracks;
+            TracksChanged?.Invoke(tracks);
+        }
+        public void RaiseEnded() => MediaEnded?.Invoke();
     }
 
     private static string CreateTinyPng(DirectoryInfo directory, string fileName)

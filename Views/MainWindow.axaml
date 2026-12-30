@@ -2348,8 +2348,12 @@
             <Border Grid.Row="2"
                     Padding="10 0"
                     Background="{DynamicResource PlayroomToolbarBackground}">
-                <Grid ColumnDefinitions="*,Auto,Auto"
-                      ColumnSpacing="12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="72" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="2*" MaxWidth="560" />
+                    </Grid.ColumnDefinitions>
                     <Grid Grid.Column="0"
                           ColumnDefinitions="Auto,*"
                           ColumnSpacing="7"
@@ -2367,7 +2371,8 @@
                             <Ellipse Fill="{DynamicResource SemiColorText3}"
                                      IsVisible="{Binding !IsUserInRoom}" />
                         </Panel>
-                        <TextBlock Grid.Column="1"
+                        <TextBlock x:Name="StatusBarText"
+                                   Grid.Column="1"
                                    Text="{Binding StatusText}"
                                    FontSize="12"
                                    TextTrimming="CharacterEllipsis"
@@ -2377,6 +2382,8 @@
 
                     <Border x:Name="UpdateStatusBadge"
                             Grid.Column="1"
+                            Margin="10 0 0 0"
+                            MaxWidth="170"
                             IsVisible="{Binding ShowStatusBarUpdate}"
                             Background="{DynamicResource SemiColorFill0}"
                             BorderBrush="{DynamicResource SemiColorBorder}"
@@ -2384,10 +2391,11 @@
                             CornerRadius="4"
                             Padding="6 1"
                             VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal"
-                                    Spacing="4"
-                                    VerticalAlignment="Center">
+                        <Grid ColumnDefinitions="*,Auto"
+                              ColumnSpacing="4"
+                              VerticalAlignment="Center">
                             <Button x:Name="UpdateStatusButton"
+                                    Grid.Column="0"
                                     Theme="{DynamicResource BorderlessButton}"
                                     Click="OnOpenUpdateClick"
                                     Padding="0"
@@ -2396,21 +2404,27 @@
                                     FontSize="11"
                                     Cursor="Hand"
                                     VerticalAlignment="Center"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
                                     ToolTip.Tip="{Binding UpdateTooltip}">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="4"
-                                            VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding UpdateLabel}"
+                                <Grid ColumnDefinitions="*,Auto"
+                                      ColumnSpacing="4"
+                                      VerticalAlignment="Center">
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding UpdateLabel}"
                                                Foreground="{DynamicResource SemiColorLink}"
                                                FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" />
-                                    <PathIcon Data="{StaticResource OpenRegular}"
+                                    <PathIcon Grid.Column="1"
+                                              Data="{StaticResource OpenRegular}"
                                               Width="10" Height="10"
                                               Foreground="{DynamicResource SemiColorLink}"
                                               VerticalAlignment="Center" />
-                                </StackPanel>
+                                </Grid>
                             </Button>
-                            <Button Theme="{DynamicResource BorderlessButton}"
+                            <Button Grid.Column="1"
+                                    Theme="{DynamicResource BorderlessButton}"
                                     Content="×"
                                     Command="{Binding DismissUpdateCommand}"
                                     Padding="2 0"
@@ -2419,14 +2433,15 @@
                                     FontSize="11"
                                     VerticalAlignment="Center"
                                     ToolTip.Tip="Dismiss update notice" />
-                        </StackPanel>
+                        </Grid>
                     </Border>
 
                     <Panel Grid.Column="2"
-                           MaxWidth="560"
+                           Margin="10 0 0 0"
                            VerticalAlignment="Center">
                         <TextBlock Text="{Binding Player.EngineWarning}"
                                    IsVisible="{Binding !Player.IsEngineAvailable}"
+                                   HorizontalAlignment="Right"
                                    FontSize="12"
                                    Foreground="{DynamicResource SemiColorDanger}"
                                    TextTrimming="CharacterEllipsis"
@@ -2435,24 +2450,25 @@
                         <Panel IsVisible="{Binding Player.IsEngineAvailable}">
                             <Grid ColumnDefinitions="*,Auto"
                                   ColumnSpacing="8"
+                                  HorizontalAlignment="Right"
                                   IsVisible="{Binding !HasStatusError}"
                                   VerticalAlignment="Center">
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding Player.NowPlayingText}"
                                            FontSize="12"
                                            Classes="muted"
-                                           MaxWidth="360"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip.Tip="{Binding Player.NowPlayingText}"
                                            VerticalAlignment="Center" />
-                                <Border Grid.Column="1"
+                                <Border x:Name="StatusMediaQualityBadge"
+                                        Grid.Column="1"
                                         IsVisible="{Binding ShowStatusMediaQuality}"
                                         Background="{DynamicResource SemiColorFill0}"
                                         BorderBrush="{DynamicResource SemiColorBorder}"
                                         BorderThickness="1"
                                         CornerRadius="4"
                                         Padding="6 1"
-                                        MaxWidth="240"
+                                        MaxWidth="150"
                                         VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Player.MediaQualityText}"
                                                FontSize="11"
@@ -2463,18 +2479,21 @@
                                                VerticalAlignment="Center" />
                                 </Border>
                             </Grid>
-                            <StackPanel Orientation="Horizontal"
-                                        Spacing="4"
-                                        IsVisible="{Binding HasStatusError}"
-                                        VerticalAlignment="Center">
-                                <TextBlock Text="{Binding StatusError}"
+                            <Grid ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="4"
+                                  HorizontalAlignment="Right"
+                                  IsVisible="{Binding HasStatusError}"
+                                  VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding StatusError}"
                                            FontSize="12"
-                                           MaxWidth="530"
                                            Foreground="{DynamicResource SemiColorDanger}"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip.Tip="{Binding StatusError}"
                                            VerticalAlignment="Center" />
-                                <Button Theme="{DynamicResource BorderlessButton}"
+                                <Button x:Name="DismissStatusErrorButton"
+                                        Grid.Column="1"
+                                        Theme="{DynamicResource BorderlessButton}"
                                         Content="×"
                                         Click="OnDismissError"
                                         Padding="4 0"
@@ -2483,7 +2502,7 @@
                                         FontSize="12"
                                         VerticalAlignment="Center"
                                         ToolTip.Tip="Dismiss error (Esc)" />
-                            </StackPanel>
+                            </Grid>
                         </Panel>
                     </Panel>
                 </Grid>

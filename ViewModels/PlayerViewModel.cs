@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -138,6 +139,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private readonly RelayCommand _playPauseCommand;
+    private readonly RelayCommand _nextCommand;
+    private readonly RelayCommand _previousCommand;
+
     public PlayerViewModel(
         ObservableCollection<QueueTrackViewModel> queue,
         IMediaPlayer mediaPlayer,
@@ -146,6 +151,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _queue = queue;
         _mediaPlayer = mediaPlayer;
         _dispatchToUi = dispatchToUi ?? (action => Dispatcher.UIThread.Post(action));
+        _queue.CollectionChanged += OnQueueCollectionChanged;
 
         _mediaPlayer.PositionChanged += OnMediaPositionChanged;
         _mediaPlayer.DurationChanged += OnMediaDurationChanged;
@@ -162,9 +168,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.SetVolume((int)Math.Round(_volume));
         _mediaPlayer.SetMute(IsVolumeOff);
 
-        PlayPauseCommand = new RelayCommand(PlayPause);
-        NextCommand = new RelayCommand(Next);
-        PreviousCommand = new RelayCommand(Previous);
+        _playPauseCommand = new RelayCommand(PlayPause, CanUseTransport);
+        _nextCommand = new RelayCommand(Next, CanUseTransport);
+        _previousCommand = new RelayCommand(Previous, CanUseTransport);
+        PlayPauseCommand = _playPauseCommand;
+        NextCommand = _nextCommand;
+        PreviousCommand = _previousCommand;
         ToggleMuteCommand = new RelayCommand(ToggleMute);
         ToggleSubtitlesCommand = new RelayCommand(ToggleSubtitles);
     }
@@ -269,7 +278,20 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             RefreshBufferedPosition(force: true);
             RefreshTrackQuality(value);
             ClearTracks();
+            NotifyTransportCommandsChanged();
         }
+    }
+
+    private bool CanUseTransport() => _queue.Count > 0 || CurrentTrack is not null;
+
+    private void OnQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        NotifyTransportCommandsChanged();
+
+    private void NotifyTransportCommandsChanged()
+    {
+        _playPauseCommand.NotifyCanExecuteChanged();
+        _nextCommand.NotifyCanExecuteChanged();
+        _previousCommand.NotifyCanExecuteChanged();
     }
 
     public bool HasCurrentTrack => CurrentTrack is not null;
@@ -1099,6 +1121,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _disposed = true;
         _bufferingTimer.Stop();
         CancelStart();
+        _queue.CollectionChanged -= OnQueueCollectionChanged;
 
         _mediaPlayer.PositionChanged -= OnMediaPositionChanged;
         _mediaPlayer.DurationChanged -= OnMediaDurationChanged;

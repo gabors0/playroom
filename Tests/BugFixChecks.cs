@@ -28,6 +28,7 @@ internal static class BugFixChecks
         await CheckStatusBarNarrowBoundsAsync(directory);
         CheckRoomViewMinHeightScrollable(directory);
         await CheckSettingsViewNoHorizontalClippingAsync(directory);
+        await CheckEmptyQueueTransportDisabledAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -455,6 +456,59 @@ internal static class BugFixChecks
 
             vm.ClearCustomBackgroundCommand.Execute(null);
             vm.ThemePreference = ThemePreference.System;
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 7: empty-queue transport buttons are disabled in both hosted rooms and Local mode until a track is queued
+    private static async Task CheckEmptyQueueTransportDisabledAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug7-transport.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            Button[] TransportButtons() => window.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.IsEffectivelyVisible &&
+                            (ReferenceEquals(b.Command, vm.Player.PreviousCommand) ||
+                             ReferenceEquals(b.Command, vm.Player.PlayPauseCommand) ||
+                             ReferenceEquals(b.Command, vm.Player.NextCommand)))
+                .ToArray();
+
+            vm.CreateRoomCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var buttons = TransportButtons();
+            Check(buttons.Length == 3, $"found 3 visible transport buttons (got {buttons.Length})");
+            Check(vm.CanControlPlayback && buttons.All(b => !b.IsEffectivelyEnabled),
+                "hosted room with empty queue disables Previous, Play/Pause, and Next");
+
+            var sample = CreateSilence(directory, name: "bug7-track.wav", seconds: 4);
+            await vm.AddLocalFilesAsync([sample]);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Check(buttons.All(b => b.IsEffectivelyEnabled),
+                "adding a track enables Previous, Play/Pause, and Next");
+
+            vm.ClearQueueCommand.Execute(null);
+            vm.ConfirmClearQueueCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Check(buttons.All(b => !b.IsEffectivelyEnabled),
+                "clearing the room queue disables transport buttons again");
+
+            vm.LeaveRoomCommand.Execute(null);
+            vm.SetLocalMode(true);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Check(vm.CanControlPlayback && TransportButtons().All(b => !b.IsEffectivelyEnabled),
+                "local mode with empty queue disables transport buttons");
         }
         finally
         {

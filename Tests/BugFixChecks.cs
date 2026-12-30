@@ -37,6 +37,7 @@ internal static class BugFixChecks
         await CheckHiddenVideoScreenStopsTimerAsync(directory);
         CheckSystemAccentRefreshNotifiesProperties(directory);
         await CheckJellyfinCardUsesCardBackgroundAsync(directory);
+        await CheckWebRtcConcurrentControlAndFileFlowControlAsync();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -883,6 +884,91 @@ internal static class BugFixChecks
         {
             window.Close();
         }
+    }
+
+    // bug 15: concurrent control + file bursts up to each pipe's budget must not drop the WebRTC connection
+    private static async Task CheckWebRtcConcurrentControlAndFileFlowControlAsync()
+    {
+        var hostSetup = new WebRtcSetup();
+        var guestSetup = new WebRtcSetup();
+        using var host = new WebRtcRoomTransport(hostSetup, useStun: false);
+        using var guest = new WebRtcRoomTransport(guestSetup, useStun: false);
+        using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        static async Task RelayAsync(WebRtcSetup source, WebRtcRoomTransport target, bool targetIsHost,
+            TaskCompletionSource opened, System.Threading.CancellationToken ct)
+        {
+            var described = false;
+            var early = new System.Collections.Generic.List<(string Candidate, string Mid)>();
+            await foreach (var (local, frame) in source.Events.ReadAllAsync(ct))
+            {
+                if (frame is null)
+                {
+                    opened.TrySetResult();
+                    return;
+                }
+
+                if (!local) continue;
+                if (frame.Type is "offer" or "answer" && frame.Sdp is { } sdp)
+                {
+                    target.ApplyDescription(sdp, targetIsHost);
+                    described = true;
+                    foreach (var item in early) target.AddCandidate(item.Candidate, item.Mid);
+                    early.Clear();
+                }
+                else if (frame.Type == "ice" && frame.Candidate is { Length: > 0 } candidate)
+                {
+                    var mid = frame.SdpMid ?? "0";
+                    if (described) target.AddCandidate(candidate, mid);
+                    else early.Add((candidate, mid));
+                }
+            }
+        }
+
+        var hostOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guestOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var relay1 = RelayAsync(hostSetup, guest, targetIsHost: false, hostOpened, cts.Token);
+        var relay2 = RelayAsync(guestSetup, host, targetIsHost: true, guestOpened, cts.Token);
+        host.Offer();
+        await Task.WhenAll(hostOpened.Task, guestOpened.Task).WaitAsync(cts.Token);
+
+        // blast 32 file chunks (full _files window, ~7.6 MiB base64 JSON) + 12 control packets (~2.4 MiB) concurrently
+        // BEFORE the receiver reads a single packet: 44 frames > old shared cap of 32, and ~10 MiB > old shared 8 MiB cap
+        var filePayload = new byte[175 * 1024];
+        var controlPayload = new string('c', 200 * 1024);
+        var sends = new System.Collections.Generic.List<Task>(44);
+        for (var i = 0; i < 32; i++)
+        {
+            sends.Add(host.SendAsync(new RoomPacket(Data: new ChunkData(Guid.NewGuid(), filePayload))));
+        }
+
+        for (var i = 0; i < 12; i++)
+        {
+            sends.Add(host.SendAsync(new RoomPacket(
+                Update: new RoomUpdate(Message: new RoomMessage("Host", controlPayload, DateTimeOffset.UtcNow)))));
+        }
+
+        // let the sender fill both pipes while the receiver is briefly lagged
+        await Task.Delay(350, cts.Token);
+        Check(!guest.Closed.IsCancellationRequested && !host.Closed.IsCancellationRequested,
+            "WebRTC peers stay connected with 44 frames and >8 MiB queued across control + files pipes");
+
+        var receivedFiles = 0;
+        var receivedControl = 0;
+        for (var i = 0; i < 44; i++)
+        {
+            var packet = await guest.ReceiveAsync<RoomPacket>(cts.Token);
+            if (packet.Data is not null) receivedFiles++;
+            else if (packet.Update?.Message is not null) receivedControl++;
+        }
+
+        await Task.WhenAll(sends).WaitAsync(cts.Token);
+        Check(receivedFiles == 32 && receivedControl == 12 && !guest.Closed.IsCancellationRequested,
+            $"WebRTC delivered all concurrent traffic cleanly (files={receivedFiles}, control={receivedControl})");
+
+        hostSetup.Stop();
+        guestSetup.Stop();
+        await Task.WhenAll(relay1, relay2);
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

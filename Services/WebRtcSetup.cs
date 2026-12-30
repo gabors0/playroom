@@ -17,6 +17,7 @@ internal sealed class WebRtcSetup
     public void Remote(SignalFrame frame) => Post(false, frame);
     public void Opened() => Post(true, null);
     public void Stop() => _events.Writer.TryComplete();
+    internal ChannelReader<(bool Local, SignalFrame? Frame)> Events => _events.Reader;
 
     private void Post(bool local, SignalFrame? frame)
     {

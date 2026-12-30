@@ -1178,13 +1178,17 @@
 
         <!-- settings view -->
         <DataTemplate x:Key="SettingsView" x:DataType="vm:MainWindowViewModel">
-            <ScrollViewer Background="{DynamicResource PlayroomSurfaceBackground}"
+            <ScrollViewer x:Name="SettingsScrollViewer"
+                          Background="{DynamicResource PlayroomSurfaceBackground}"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="20"
-                            Spacing="12"
-                            MaxWidth="520"
-                            HorizontalAlignment="Left">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MaxWidth="560" />
+                    </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0"
+                            Margin="20"
+                            Spacing="12">
                     <!-- general -->
                     <TextBlock Text="General"
                                FontSize="16"
@@ -1267,32 +1271,37 @@
                                    VerticalAlignment="Top" />
                             <StackPanel Grid.Column="1"
                                         Spacing="4">
-                                <Grid ColumnDefinitions="*,Auto,Auto"
-                                      ColumnSpacing="8"
-                                      Width="320"
-                                      HorizontalAlignment="Left">
-                                    <Slider Grid.Column="0"
-                                            Minimum="50"
-                                            Maximum="200"
-                                            SmallChange="10"
-                                            LargeChange="25"
-                                            Value="{Binding SubtitleScale, Mode=TwoWay}"
-                                            VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="{Binding SubtitleScaleText}"
-                                               FontFeatures="tnum"
-                                               FontSize="12"
-                                               MinWidth="40"
-                                               TextAlignment="Right"
-                                               VerticalAlignment="Center" />
-                                    <Button Grid.Column="2"
-                                            Content="Reset"
-                                            Command="{Binding ResetSubtitleScaleCommand}"
-                                            IsVisible="{Binding CanResetSubtitleScale}"
-                                            Padding="8 3"
-                                            MinHeight="0"
-                                            FontSize="11"
-                                            VerticalAlignment="Center" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MaxWidth="320" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0"
+                                          ColumnDefinitions="*,Auto,Auto"
+                                          ColumnSpacing="8">
+                                        <Slider Grid.Column="0"
+                                                Minimum="50"
+                                                Maximum="200"
+                                                SmallChange="10"
+                                                LargeChange="25"
+                                                Value="{Binding SubtitleScale, Mode=TwoWay}"
+                                                VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding SubtitleScaleText}"
+                                                   FontFeatures="tnum"
+                                                   FontSize="12"
+                                                   MinWidth="40"
+                                                   TextAlignment="Right"
+                                                   VerticalAlignment="Center" />
+                                        <Button x:Name="SubtitleResetButton"
+                                                Grid.Column="2"
+                                                Content="Reset"
+                                                Command="{Binding ResetSubtitleScaleCommand}"
+                                                IsVisible="{Binding CanResetSubtitleScale}"
+                                                Padding="8 3"
+                                                MinHeight="0"
+                                                FontSize="11"
+                                                VerticalAlignment="Center" />
+                                    </Grid>
                                 </Grid>
                                 <TextBlock Text="Scales text captions (SRT, WebVTT) from the next video start. Styled ASS tracks keep their own size."
                                            Classes="muted"
@@ -1302,7 +1311,7 @@
                         </Grid>
 
                         <!-- general -> username (hidden in local mode) -->
-                        <Grid ColumnDefinitions="100,Auto"
+                        <Grid ColumnDefinitions="100,*"
                               ColumnSpacing="16"
                               IsVisible="{Binding !IsLocalMode}">
                             <Label Grid.Column="0"
@@ -1310,31 +1319,38 @@
                                    Classes="muted"
                                    Padding="0"
                                    VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1"
-                                        Orientation="Horizontal"
-                                        Spacing="8">
-                                <TextBox Text="{Binding UserNameDraft, Mode=TwoWay}"
+                            <Grid Grid.Column="1"
+                                  ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MaxWidth="200" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Text="{Binding UserNameDraft, Mode=TwoWay}"
                                          MaxLength="48"
-                                         PlaceholderText="{Binding UserName}"
-                                         Width="200">
+                                         PlaceholderText="{Binding UserName}">
                                     <TextBox.KeyBindings>
                                         <KeyBinding Gesture="Enter"
                                                     Command="{Binding SaveUserNameCommand}" />
                                     </TextBox.KeyBindings>
                                 </TextBox>
-                                <Button Command="{Binding SaveUserNameCommand}"
+                                <Button x:Name="SaveUserNameButton"
+                                        Grid.Column="1"
+                                        Command="{Binding SaveUserNameCommand}"
                                         Classes="Primary"
                                         ToolTip.Tip="Save username (Enter)">
                                     <PathIcon Width="16"
                                               Height="16"
                                               Data="{StaticResource CheckmarkRegular}" />
                                 </Button>
-                                <TextBlock Text="Saved"
+                                <TextBlock Grid.Column="2"
+                                           Text="Saved"
                                            IsVisible="{Binding IsUserNameSaved}"
                                            Foreground="{DynamicResource SemiColorSuccess}"
                                            FontSize="12"
                                            VerticalAlignment="Center" />
-                            </StackPanel>
+                            </Grid>
                         </Grid>
                     </StackPanel>
 
@@ -1356,7 +1372,7 @@
                                    VerticalAlignment="Top"
                                    Margin="0 6 0 0" />
                             <StackPanel Grid.Column="1" Spacing="8">
-                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
                                                  Content="System"
                                                  IsChecked="{Binding IsThemeSystem, Mode=OneWay}"
@@ -1384,42 +1400,46 @@
                                                  IsChecked="{Binding IsDokiTheme, Mode=OneWay}"
                                                  Command="{Binding SetThemeCommand}"
                                                  CommandParameter="{x:Static models:ThemePreference.Doki}" />
-                                </StackPanel>
+                                </WrapPanel>
 
-                                <StackPanel Spacing="8" Width="320" HorizontalAlignment="Left"
-                                            IsVisible="{Binding IsDokiTheme}">
-                                    <TextBox Text="{Binding DokiFilter, Mode=TwoWay}"
-                                             MaxLength="64"
-                                             PlaceholderText="Filter Doki themes…" />
-                                    <ComboBox Width="320"
-                                              MaxWidth="320"
-                                              MaxDropDownHeight="300"
-                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                              PlaceholderText="Pick a Doki theme"
-                                              ItemsSource="{Binding FilteredDokiThemes}"
-                                              SelectedItem="{Binding SelectedDokiTheme, Mode=TwoWay}">
-                                        <ComboBox.Styles>
-                                            <Style Selector="ComboBoxItem">
-                                                <Setter Property="MaxWidth" Value="316" />
-                                            </Style>
-                                        </ComboBox.Styles>
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="models:DokiTheme">
-                                                <Grid Width="280" ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                                    <Ellipse Grid.Column="0"
-                                                             Width="10"
-                                                             Height="10"
-                                                             Fill="{Binding AccentBrush}"
-                                                             VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="1"
-                                                               Text="{Binding Label}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                </StackPanel>
+                                <Grid IsVisible="{Binding IsDokiTheme}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MaxWidth="320" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="8">
+                                        <TextBox Text="{Binding DokiFilter, Mode=TwoWay}"
+                                                 MaxLength="64"
+                                                 PlaceholderText="Filter Doki themes…" />
+                                        <ComboBox x:Name="DokiThemeComboBox"
+                                                  HorizontalAlignment="Stretch"
+                                                  MaxDropDownHeight="300"
+                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                  PlaceholderText="Pick a Doki theme"
+                                                  ItemsSource="{Binding FilteredDokiThemes}"
+                                                  SelectedItem="{Binding SelectedDokiTheme, Mode=TwoWay}">
+                                            <ComboBox.Styles>
+                                                <Style Selector="ComboBoxItem">
+                                                    <Setter Property="MaxWidth" Value="316" />
+                                                </Style>
+                                            </ComboBox.Styles>
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="models:DokiTheme">
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <Ellipse Grid.Column="0"
+                                                                 Width="10"
+                                                                 Height="10"
+                                                                 Fill="{Binding AccentBrush}"
+                                                                 VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding Label}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
                         </Grid>
 
@@ -1551,7 +1571,7 @@
                                    VerticalAlignment="Top"
                                    Margin="0 6 0 0" />
                             <StackPanel Grid.Column="1" Spacing="8">
-                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
                                                  Content="None"
                                                  IsChecked="{Binding IsBackgroundNone, Mode=OneWay}"
@@ -1567,7 +1587,7 @@
                                                  Content="Image"
                                                  IsChecked="{Binding IsBackgroundImage, Mode=OneWay}"
                                                  Click="OnBackgroundImageClick" />
-                                </StackPanel>
+                                </WrapPanel>
 
                                 <!-- doki artwork: opt-in download, never bundled -->
                                 <StackPanel Spacing="6" IsVisible="{Binding IsBackgroundDokiArtwork}">
@@ -1601,42 +1621,51 @@
                                 </StackPanel>
 
                                 <!-- local image -->
-                                <StackPanel Orientation="Horizontal" Spacing="8"
-                                            IsVisible="{Binding IsBackgroundImage}">
-                                    <TextBlock Text="{Binding CustomBackgroundName}"
+                                <Grid ColumnSpacing="8"
+                                      IsVisible="{Binding IsBackgroundImage}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MaxWidth="220" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding CustomBackgroundName}"
                                                Classes="muted"
                                                FontSize="12"
-                                               MaxWidth="220"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" />
-                                    <Button Content="Change…"
+                                    <Button Grid.Column="1"
+                                            Content="Change…"
                                             Click="OnChooseBackgroundImageClick" />
-                                </StackPanel>
+                                </Grid>
 
-                                <Grid ColumnDefinitions="Auto,*,Auto"
-                                      ColumnSpacing="8"
-                                      Width="320"
-                                      HorizontalAlignment="Left"
-                                      IsVisible="{Binding HasWindowBackgroundImage}">
-                                    <TextBlock Grid.Column="0"
-                                               Text="Opacity"
-                                               Classes="muted"
-                                               FontSize="12"
-                                               VerticalAlignment="Center" />
-                                    <Slider Grid.Column="1"
-                                            Minimum="5"
-                                            Maximum="100"
-                                            SmallChange="5"
-                                            LargeChange="10"
-                                            Value="{Binding BackgroundOpacityPercent, Mode=TwoWay}"
-                                            VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="2"
-                                               Text="{Binding BackgroundOpacityText}"
-                                               FontFeatures="tnum"
-                                               FontSize="12"
-                                               MinWidth="34"
-                                               TextAlignment="Right"
-                                               VerticalAlignment="Center" />
+                                <Grid IsVisible="{Binding HasWindowBackgroundImage}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MaxWidth="320" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0"
+                                          ColumnDefinitions="Auto,*,Auto"
+                                          ColumnSpacing="8">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="Opacity"
+                                                   Classes="muted"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center" />
+                                        <Slider Grid.Column="1"
+                                                Minimum="5"
+                                                Maximum="100"
+                                                SmallChange="5"
+                                                LargeChange="10"
+                                                Value="{Binding BackgroundOpacityPercent, Mode=TwoWay}"
+                                                VerticalAlignment="Center" />
+                                        <TextBlock x:Name="BackgroundOpacityValueText"
+                                                   Grid.Column="2"
+                                                   Text="{Binding BackgroundOpacityText}"
+                                                   FontFeatures="tnum"
+                                                   FontSize="12"
+                                                   MinWidth="34"
+                                                   TextAlignment="Right"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
                                 </Grid>
                             </StackPanel>
                         </Grid>
@@ -1954,6 +1983,7 @@
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
+                </Grid>
             </ScrollViewer>
         </DataTemplate>
 

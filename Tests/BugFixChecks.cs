@@ -27,6 +27,7 @@ internal static class BugFixChecks
         CheckDisabledSeekTrackVisibility(directory);
         await CheckStatusBarNarrowBoundsAsync(directory);
         CheckRoomViewMinHeightScrollable(directory);
+        await CheckSettingsViewNoHorizontalClippingAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -383,6 +384,77 @@ internal static class BugFixChecks
                 $"Leave room button fits inside RoomView scroll extent ({leaveBottom:0.#} <= {scrollViewer.Extent.Height:0.#})");
 
             vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 6: SettingsView controls stay inside viewport at 800px wide breakpoint and MinWidth=320 right pane
+    private static async Task CheckSettingsViewNoHorizontalClippingAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug6-settings-clip.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        var window = new MainWindow { DataContext = vm, Width = 800, Height = 560 };
+        window.Show();
+        try
+        {
+            var wideMain = window.FindControl<Grid>("WideMainContent")!;
+            var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+            var wideSettings = window.FindControl<TabItem>("WideSettingsTab")!;
+            wideTabs.SelectedItem = wideSettings;
+
+            vm.SubtitleScale = 120;
+            vm.ThemePreference = ThemePreference.Doki;
+            var bgPath = CreateTinyPng(directory, "bug6-bg.png");
+            vm.SetCustomBackground(bgPath);
+            await Until(() => vm.HasWindowBackgroundImage, "Bug 6 background loaded");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            void AssertFitsInsideSettings(string scenario)
+            {
+                var sv = window.GetVisualDescendants().OfType<ScrollViewer>()
+                    .Single(s => s.Name == "SettingsScrollViewer" && s.IsEffectivelyVisible);
+                var maxRight = sv.Viewport.Width + 0.5;
+
+                void CheckControlFits(Control? control, string label)
+                {
+                    Check(control is not null && control.IsEffectivelyVisible, $"{scenario}: {label} is visible");
+                    var right = control!.TranslatePoint(new Point(control!.Bounds.Width, 0), sv)!.Value.X;
+                    Check(control.Bounds.Width > 0 && right <= maxRight,
+                        $"{scenario}: {label} stays inside Settings viewport ({right:0.#} <= {sv.Viewport.Width:0.#})");
+                }
+
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<RadioButton>().Single(r => Equals(r.Content, "Doki")),
+                    "Doki radio button");
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SubtitleResetButton"),
+                    "Subtitle Reset button");
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "DokiThemeComboBox"),
+                    "Doki ComboBox");
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "BackgroundOpacityValueText"),
+                    "Background Opacity value");
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SaveUserNameButton"),
+                    "Username Save button");
+            }
+
+            AssertFitsInsideSettings("Wide 800px");
+
+            // simulate dragging the GridSplitter so the right Settings pane narrows to its 320px MinWidth
+            wideMain.ColumnDefinitions[0].Width = new GridLength(475, GridUnitType.Pixel);
+            wideMain.ColumnDefinitions[2].Width = new GridLength(320, GridUnitType.Pixel);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            AssertFitsInsideSettings("Narrow splitter 320px");
+
+            vm.ClearCustomBackgroundCommand.Execute(null);
+            vm.ThemePreference = ThemePreference.System;
         }
         finally
         {

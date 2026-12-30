@@ -245,12 +245,21 @@ public partial class MainWindow
             return;
         }
 
-        if (e.DataTransfer.TryGetText()?.Trim() is not { Length: > 0 and <= 2048 } text) return;
-        if (vm.CanAddMedia && (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            text.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase)))
-        {
-            vm.LinkDraft = text;
-            FocusQueue();
-        }
+        TryAcceptDroppedText(e.DataTransfer.TryGetText());
     }
+
+    internal bool TryAcceptDroppedText(string? rawText)
+    {
+        if (_viewModel is not { HasPendingConfirmation: false, CanAddMedia: true } vm) return false;
+        if (rawText?.Trim() is not { Length: > 0 and <= 2048 } text) return false;
+        if (!IsDroppableLink(text)) return false;
+        vm.LinkDraft = text;
+        FocusQueue();
+        return true;
+    }
+
+    internal static bool IsDroppableLink(string text) =>
+        text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+        text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+        text.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase);
 }

@@ -60,6 +60,7 @@ internal static class BugFixChecks
         CheckLinkDiscoveryIgnoresBlankAndNonJsonStdout();
         CheckSettingsTempFileCreatedWith0600Mode(directory);
         await CheckLibVlcPauseResumeStopSafeDuringDisposeAsync(directory);
+        await CheckArrowKeyPassthroughAndHttpDropAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1806,6 +1807,113 @@ internal static class BugFixChecks
         }
 
         Check(true, "LibVlcMediaPlayer Pause/Resume/Stop completed cleanly during and after concurrent Dispose");
+    }
+
+    // bug 35: RadioButton/SelectableTextBlock and !CanSeek do not swallow Left/Right arrows, and OnStudioDrop accepts http:// URLs
+    private static async Task CheckArrowKeyPassthroughAndHttpDropAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug35-input.json"));
+        var player = new TestMediaPlayer();
+        player.SetDuration(TimeSpan.FromSeconds(60));
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 1120, Height = 760 };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            // 1. When !CanSeek (empty queue), Left/Right arrows must NOT be swallowed by MainWindow
+            Check(!vm.CanSeek, "Bug 35 starts with !CanSeek");
+            var anyButton = window.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible && b.Focusable);
+            anyButton.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            var noSeekRight = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, KeyModifiers = KeyModifiers.None };
+            anyButton.RaiseEvent(noSeekRight);
+            Check(!noSeekRight.Handled, "Right arrow is not marked Handled when !CanSeek");
+
+            var noSeekLeft = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Left, KeyModifiers = KeyModifiers.None };
+            anyButton.RaiseEvent(noSeekLeft);
+            Check(!noSeekLeft.Handled, "Left arrow is not marked Handled when !CanSeek");
+
+            // Load a seekable track in solo mode so CanSeek == true
+            vm.SetLocalMode(true);
+            var wavPath = CreateSilence(directory, name: "bug35-track.wav", seconds: 15);
+            await vm.AddLocalFilesAsync([wavPath]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.CanSeek, "Bug 35 track is seekable in solo mode");
+            vm.SeekBy(5);
+            Dispatcher.UIThread.RunJobs();
+
+            // 2. Positive control: focused normal button with CanSeek == true DOES seek on Right arrow
+            anyButton.Focus();
+            Dispatcher.UIThread.RunJobs();
+            var posBefore = player.Position;
+            var seekRight = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, KeyModifiers = KeyModifiers.None };
+            anyButton.RaiseEvent(seekRight);
+            Check(seekRight.Handled && player.Position > posBefore,
+                "Right arrow still seeks when a regular Button is focused and CanSeek is true");
+
+            // 3. Focused RadioButton in Settings must NOT have Left/Right intercepted even while CanSeek is true
+            // (local mode uses CompactTabControl)
+            var compactTabs = window.FindControl<TabControl>("CompactTabControl")!;
+            compactTabs.SelectedItem = window.FindControl<TabItem>("CompactSettingsTab")!;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var radio = window.GetVisualDescendants().OfType<RadioButton>().First(r => r.IsEffectivelyVisible);
+            radio.Focus();
+            Dispatcher.UIThread.RunJobs();
+            var radioPosBefore = player.Position;
+            var radioRight = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, KeyModifiers = KeyModifiers.None };
+            radio.RaiseEvent(radioRight);
+            Check(!radioRight.Handled && player.Position == radioPosBefore,
+                "focused RadioButton receives Right arrow without triggering seek");
+
+            // 4. Focused SelectableTextBlock must NOT have Left/Right intercepted even while CanSeek is true
+            vm.SetLocalMode(false);
+            var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
+            wideTabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab")!;
+            vm.CreateRoomCommand.Execute(null);
+            await Until(() => vm.IsUserInRoom, "Bug 35 room created for SelectableTextBlock check");
+            await vm.AddLocalFilesAsync([wavPath]);
+            await Until(() => vm.Queue.Count > 0, "Bug 35 room track queued");
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.CanSeek, "Bug 35 room track is seekable");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var selectable = window.GetVisualDescendants().OfType<SelectableTextBlock>().First(t => t.IsEffectivelyVisible);
+            selectable.Focus();
+            Dispatcher.UIThread.RunJobs();
+            var textPosBefore = player.Position;
+            var textLeft = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Left, KeyModifiers = KeyModifiers.None };
+            selectable.RaiseEvent(textLeft);
+            Check(!textLeft.Handled && player.Position == textPosBefore,
+                "focused SelectableTextBlock receives Left arrow without triggering seek");
+
+            // 5. Dropping an http:// LAN Jellyfin URL onto MainWindow populates LinkDraft
+            const string lanJellyfinUrl = "http://192.168.1.50:8096/web/#/details?id=abc123";
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.CreateText(lanJellyfinUrl));
+            var dropArgs = new DragEventArgs(DragDrop.DropEvent, data, window, new Point(20, 20), KeyModifiers.None);
+            window.RaiseEvent(dropArgs);
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.LinkDraft == lanJellyfinUrl,
+                $"OnStudioDrop accepts http:// LAN Jellyfin URL (got '{vm.LinkDraft}')");
+
+            Check(!MainWindow.IsDroppableLink("not a link") &&
+                  MainWindow.IsDroppableLink("https://example.com/v") &&
+                  MainWindow.IsDroppableLink("http://10.0.0.5:8096/x") &&
+                  MainWindow.IsDroppableLink("spotify:track:123"),
+                "IsDroppableLink accepts https://, http://, and spotify: while rejecting plain text");
+
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

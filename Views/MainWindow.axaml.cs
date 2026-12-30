@@ -1112,7 +1112,6 @@ public partial class MainWindow : Window
                 return;
 
             case Key.J:
-            case Key.Left when !IsArrowConsumedByFocusedControl():
                 if (_viewModel.CanSeek)
                 {
                     _viewModel.SeekBy(-SeekStepSeconds);
@@ -1121,14 +1120,31 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
+            case Key.Left when !IsArrowConsumedByFocusedControl():
+                if (_viewModel.CanSeek)
+                {
+                    _viewModel.SeekBy(-SeekStepSeconds);
+                    e.Handled = true;
+                }
+
+                return;
+
             case Key.L:
-            case Key.Right when !IsArrowConsumedByFocusedControl():
                 if (_viewModel.CanSeek)
                 {
                     _viewModel.SeekBy(SeekStepSeconds);
                 }
 
                 e.Handled = true;
+                return;
+
+            case Key.Right when !IsArrowConsumedByFocusedControl():
+                if (_viewModel.CanSeek)
+                {
+                    _viewModel.SeekBy(SeekStepSeconds);
+                    e.Handled = true;
+                }
+
                 return;
 
             case Key.P:
@@ -1353,6 +1369,14 @@ public partial class MainWindow : Window
     {
         var focused = FocusManager?.GetFocusedElement();
 
-        return focused is Slider or Thumb or ComboBox or ComboBoxItem or TabItem or TabStrip;
+        if (focused is Slider or Thumb or ComboBox or ComboBoxItem or TabItem or TabStrip
+            or RadioButton or SelectableTextBlock)
+        {
+            return true;
+        }
+
+        return focused is Visual visual &&
+               (visual.FindAncestorOfType<RadioButton>() is not null ||
+                visual.FindAncestorOfType<SelectableTextBlock>() is not null);
     }
 }

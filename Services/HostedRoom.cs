@@ -498,8 +498,10 @@ internal sealed class HostedRoom
         }
 
         var track = _queue[index];
+        var maxMs = (long)AudioMetadataReader.MaxTrackDuration.TotalMilliseconds;
         var duration = (long)track.File.Metadata.Duration.TotalMilliseconds;
-        position = Math.Clamp(position, 0, duration > 0 ? duration : (long)TimeSpan.FromDays(7).TotalMilliseconds);
+        var limit = duration > 0 ? Math.Min(duration, maxMs) : maxMs;
+        position = Math.Clamp(position, 0, limit);
         var start = _clock() + (playing ? PlaybackSync.StartLeadMs : 0);
         _playback = new Playback(track.Id, playing, position, start);
         return new(Playback: _playback);

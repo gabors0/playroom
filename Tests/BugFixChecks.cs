@@ -50,6 +50,7 @@ internal static class BugFixChecks
         CheckLibVlcLogAfterDisposeSafe();
         CheckLibVlcStaleLengthCallbackIgnored();
         CheckLinuxSleepInhibitorDisposeTimeoutSafe();
+        CheckOfferDurationBoundsAndSeekClamping();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1372,6 +1373,34 @@ internal static class BugFixChecks
 
         Check(inhibitor.GateForTest.CurrentCount == 1,
             "in-flight holder released gate cleanly after timed-out Dispose()");
+    }
+
+    // bug 25: IsValidOffer bounds Metadata.Duration and HostedRoom.Select clamps seeks safely below ValidateUpdate limit
+    private static void CheckOfferDurationBoundsAndSeekClamping()
+    {
+        static MediaOffer OfferWithDuration(TimeSpan duration) =>
+            new(Guid.NewGuid(), 1024, ".mp3", new TrackMetadata("Clip", null, null, duration, "clip.mp3"));
+
+        Check(!AudioMetadataReader.IsValidOffer(OfferWithDuration(TimeSpan.MaxValue)),
+            "IsValidOffer rejects TimeSpan.MaxValue duration");
+        Check(!AudioMetadataReader.IsValidOffer(OfferWithDuration(TimeSpan.FromDays(8))),
+            "IsValidOffer rejects duration exceeding MaxTrackDuration");
+        Check(AudioMetadataReader.IsValidOffer(OfferWithDuration(TimeSpan.Zero)) &&
+              AudioMetadataReader.IsValidOffer(OfferWithDuration(AudioMetadataReader.MaxTrackDuration)),
+            "IsValidOffer accepts durations within [0, MaxTrackDuration]");
+
+        var room = new HostedRoom("Owner", "Bounds Room", "");
+        var badAdd = room.Apply(room.OwnerId, new(RoomAction.Add, Tracks: [OfferWithDuration(TimeSpan.MaxValue)]), _ => false);
+        Check(badAdd.Error is not null && badAdd.Queue is null,
+            "HostedRoom rejects MediaOffer with out-of-range duration");
+
+        var validAdd = room.Apply(room.OwnerId, new(RoomAction.Add, Tracks: [OfferWithDuration(TimeSpan.FromMinutes(3))]), _ => false);
+        var trackId = validAdd.Queue![0].Id;
+        room.Apply(room.OwnerId, new(RoomAction.Play, trackId), _ => false);
+        var seek = room.Apply(room.OwnerId, new(RoomAction.Seek, trackId, PositionMs: long.MaxValue), _ => false);
+        Check(seek.Playback is { PositionMs: <= 180_000 } &&
+              seek.Playback.PositionMs <= (long)TimeSpan.MaxValue.TotalMilliseconds / 2,
+            $"HostedRoom clamps huge seek to track duration ({seek.Playback?.PositionMs} ms)");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

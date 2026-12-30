@@ -59,13 +59,17 @@ public static class AudioMetadataReader
         (!OperatingSystem.IsWindows() || (path[1] == ':' && !path.AsSpan(2).Contains(':'))) &&
         IsSupportedAudioFile(path);
 
+    // upper bound shared with HostedRoom seek clamping so no offer can trigger guest validation disconnects
+    internal static readonly TimeSpan MaxTrackDuration = TimeSpan.FromDays(7);
+
     internal static bool IsValidOffer(MediaOffer? track) =>
         track is { Metadata.Title.Length: <= 256, Metadata.FileName.Length: <= 256 } &&
         track.FileId != Guid.Empty && track.ChunkSize == MediaOffer.BlockSize &&
         track.Size is > 0 and <= 1L << 40 && SupportedExtensionSet.Contains(track.Extension) &&
         track.Metadata.FileName.IndexOfAny(['/', '\\', '\0']) < 0 &&
         track.Metadata.Artist?.Length is not > 256 &&
-        track.Metadata.Album?.Length is not > 256 && track.Metadata.Duration >= TimeSpan.Zero &&
+        track.Metadata.Album?.Length is not > 256 &&
+        track.Metadata.Duration >= TimeSpan.Zero && track.Metadata.Duration <= MaxTrackDuration &&
         (track.Jellyfin is null || IsValidJellyfinRef(track.Jellyfin));
 
     internal static bool IsValidJellyfinRef(JellyfinRef item) =>

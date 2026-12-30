@@ -81,6 +81,39 @@ internal sealed record MediaLink(string Provider, string Url)
 /// <summary>Live status text and optional download percentage reported while preparing a link.</summary>
 internal readonly record struct ImportProgress(string Message, double? Percent = null);
 
+/// <summary>Averages download speed over the last few seconds of one link import.</summary>
+internal sealed class DownloadRate
+{
+    private static readonly TimeSpan Window = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Minimum = TimeSpan.FromSeconds(1);
+    private readonly Queue<(TimeSpan Time, double Bytes)> _samples = new();
+    private double _lastBytes;
+    private double? _speed;
+
+    // bytes per second, or the last known value while there is too little data for a new one
+    internal double? Update(TimeSpan now, double downloaded)
+    {
+        // a retry can repeat some bytes
+        if (downloaded < _lastBytes) _samples.Clear();
+        _lastBytes = downloaded;
+        _samples.Enqueue((now, downloaded));
+        // keep one sample from before the window so waiting for data still counts
+        while (_samples.Count > 2 && _samples.ElementAt(1).Time <= now - Window) _samples.Dequeue();
+
+        var (time, bytes) = _samples.Peek();
+        if (now - time >= Minimum) _speed = (downloaded - bytes) / (now - time).TotalSeconds;
+        return _speed;
+    }
+
+    // video and audio download one after the other at their own speeds
+    internal void Reset()
+    {
+        _samples.Clear();
+        _lastBytes = 0;
+        _speed = null;
+    }
+}
+
 /// <summary>Prepares one temporary original for the existing uploader and room cache.</summary>
 internal static partial class LinkImport
 {
@@ -88,7 +121,7 @@ internal static partial class LinkImport
     private const string PostprocessPrefix = "PLAYROOM_POST|";
     private const string DownloadProgressTemplate =
         "download:" + ProgressPrefix +
-        "%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s";
+        "%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s";
     private const string PostprocessProgressTemplate =
         "postprocess:" + PostprocessPrefix + "%(progress.status)s|%(progress.postprocessor)s";
     internal static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160];
@@ -297,17 +330,19 @@ internal static partial class LinkImport
     }
 
     // parses structured yt-dlp progress and postprocessor lines for the UI status bar
-    internal static bool TryParseProgressLine(string line, string provider, bool isAudioOnly, out ImportProgress progress)
+    internal static bool TryParseProgressLine(string line, string provider, bool isAudioOnly,
+        DownloadRate rate, TimeSpan now, out ImportProgress progress)
     {
         progress = default;
         if (line.StartsWith(ProgressPrefix, StringComparison.Ordinal))
         {
             var parts = line[ProgressPrefix.Length..].Split('|');
-            if (parts.Length < 6) return false;
+            if (parts.Length < 4) return false;
             var status = parts[0];
             var label = isAudioOnly ? $"{provider} audio" : provider;
             if (status == "finished")
             {
+                rate.Reset();
                 progress = new ImportProgress($"{label}  ·  100%", 100);
                 return true;
             }
@@ -315,8 +350,6 @@ internal static partial class LinkImport
             if (status != "downloading") return false;
             var downloaded = TryParseDouble(parts[1]);
             var total = TryParseDouble(parts[2]) ?? TryParseDouble(parts[3]);
-            var speed = TryParseDouble(parts[4]);
-            var eta = TryParseDouble(parts[5]);
 
             var segments = new List<string>(4) { label };
             double? percent = null;
@@ -334,17 +367,14 @@ internal static partial class LinkImport
                 return false;
             }
 
-            if (speed is > 0)
+            // yt-dlp restarts its own speed for every chunk, so it jumps around and is sometimes missing
+            if (rate.Update(now, downloaded.Value) is > 0 and var speed)
             {
-                segments.Add(speed.Value >= 1048576d
-                    ? $"{speed.Value / 1048576d:0.0} MiB/s"
-                    : $"{speed.Value / 1024d:0} KiB/s");
-            }
-
-            if (eta is > 0 and < 86400)
-            {
-                var etaText = FormatDuration((int)Math.Round(eta.Value));
-                if (etaText.Length > 0) segments.Add($"{etaText} left");
+                segments.Add(speed >= 1048576d
+                    ? $"{speed / 1048576d:0.0} MiB/s"
+                    : $"{speed / 1024d:0} KiB/s");
+                if ((total - downloaded) / speed is > 0 and < 86400 and var eta)
+                    segments.Add($"{FormatDuration((int)Math.Ceiling(eta))} left");
             }
 
             progress = new ImportProgress(string.Join("  ·  ", segments), percent);
@@ -472,11 +502,13 @@ internal static partial class LinkImport
             process.StandardInput.Close();
             string? metadataLine = null;
             var diagnostics = new StringBuilder();
+            var rate = new DownloadRate();
+            var clock = Stopwatch.StartNew();
             var outputTask = Task.Run(async () =>
             {
                 while (await process.StandardOutput.ReadLineAsync() is { } line)
                 {
-                    if (TryParseProgressLine(line, link.Provider, isAudioOnly, out var update))
+                    if (TryParseProgressLine(line, link.Provider, isAudioOnly, rate, clock.Elapsed, out var update))
                         progress.Report(update);
                     else if (!string.IsNullOrWhiteSpace(line))
                         metadataLine = line.Trim();
@@ -486,7 +518,7 @@ internal static partial class LinkImport
             {
                 while (await process.StandardError.ReadLineAsync() is { } line)
                 {
-                    if (TryParseProgressLine(line, link.Provider, isAudioOnly, out var update))
+                    if (TryParseProgressLine(line, link.Provider, isAudioOnly, rate, clock.Elapsed, out var update))
                         progress.Report(update);
                     else if (diagnostics.Length < 65536)
                         diagnostics.AppendLine(line);

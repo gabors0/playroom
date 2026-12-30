@@ -35,6 +35,7 @@ internal static class BugFixChecks
         CheckQueueSearchPlaceholderFits(directory);
         await CheckAccessibilityAndTruncationTooltipsAsync(directory);
         await CheckHiddenVideoScreenStopsTimerAsync(directory);
+        CheckSystemAccentRefreshNotifiesProperties(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -820,6 +821,27 @@ internal static class BugFixChecks
         {
             window.Close();
         }
+    }
+
+    // bug 13: OS accent color change refreshes swatch, check brush, tooltip, availability and EffectiveAccentHex
+    private static void CheckSystemAccentRefreshNotifiesProperties(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug13-system-accent.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        var changed = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName is not null) changed.Add(e.PropertyName); };
+
+        vm.RefreshSystemAccent();
+        string[] expected =
+        [
+            nameof(MainWindowViewModel.IsSystemAccentAvailable),
+            nameof(MainWindowViewModel.SystemAccentBrush),
+            nameof(MainWindowViewModel.SystemAccentCheckBrush),
+            nameof(MainWindowViewModel.SystemAccentTip),
+            nameof(MainWindowViewModel.EffectiveAccentHex),
+        ];
+        Check(expected.All(changed.Contains),
+            $"RefreshSystemAccent raised PropertyChanged for all system accent properties ({string.Join(", ", changed)})");
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

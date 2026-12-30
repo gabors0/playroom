@@ -202,6 +202,16 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(EffectiveAccentHex));
     }
 
+    // refreshes system-accent swatch, checkmark, tooltip, availability and hex when OS color values change
+    internal void RefreshSystemAccent()
+    {
+        OnPropertyChanged(nameof(IsSystemAccentAvailable));
+        OnPropertyChanged(nameof(SystemAccentBrush));
+        OnPropertyChanged(nameof(SystemAccentCheckBrush));
+        OnPropertyChanged(nameof(SystemAccentTip));
+        OnPropertyChanged(nameof(EffectiveAccentHex));
+    }
+
     // keeps the active ring and checkmark on exactly one accent circle
     internal void UpdateSwatchSelections()
     {

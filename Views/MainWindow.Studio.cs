@@ -56,12 +56,18 @@ public partial class MainWindow
     {
         if (Dispatcher.UIThread.CheckAccess())
         {
-            ApplyPalette();
+            ApplySystemColorValuesChanged();
         }
         else
         {
-            Dispatcher.UIThread.Post(ApplyPalette);
+            Dispatcher.UIThread.Post(ApplySystemColorValuesChanged);
         }
+    }
+
+    private void ApplySystemColorValuesChanged()
+    {
+        _viewModel?.RefreshSystemAccent();
+        ApplyPalette();
     }
 
     private void ApplyPalette()

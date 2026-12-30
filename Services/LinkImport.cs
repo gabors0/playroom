@@ -235,7 +235,7 @@ internal static partial class LinkImport
     }
 
     internal static string[] BuildDownloadArguments(MediaLink link, int quality, bool audioOnly,
-        string ffmpeg, string runtime, CultureInfo? uiCulture = null)
+        string ffmpeg, string runtime, CultureInfo? uiCulture = null, string? proxyUri = null)
     {
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
         var args = new List<string>
@@ -251,6 +251,12 @@ internal static partial class LinkImport
             "--playlist-end", "1", "--no-overwrites",
             "--ffmpeg-location", ffmpeg
         };
+
+        if (!string.IsNullOrEmpty(proxyUri))
+        {
+            args.Add("--proxy");
+            args.Add(proxyUri);
+        }
 
         if (isAudioOnly)
         {
@@ -436,6 +442,9 @@ internal static partial class LinkImport
         var runtime = Runtime ?? throw new InvalidDataException("Set up Deno to add links.");
         var isAudioOnly = link.Provider == "SoundCloud" || audioOnly;
         if (link.IsWebPage) await EnsurePublicHostAsync(link, cancellation);
+        // route generic web page downloads (including redirects, embedded manifests, and ffmpeg fetches)
+        // through a loopback proxy that re-validates every resolved destination IP against IsPublicAddress
+        using var proxy = link.IsWebPage ? new PublicOnlyHttpProxy() : null;
         Directory.CreateDirectory(AppPaths.Downloads);
         var temp = Directory.CreateDirectory(Path.Combine(AppPaths.Downloads, $"playroom-link-{Guid.NewGuid():N}"));
         try
@@ -446,7 +455,17 @@ internal static partial class LinkImport
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
-            foreach (var arg in BuildDownloadArguments(link, quality, audioOnly, ffmpeg, runtime))
+            if (proxy is not null)
+            {
+                start.Environment["HTTP_PROXY"] = proxy.ProxyUri;
+                start.Environment["HTTPS_PROXY"] = proxy.ProxyUri;
+                start.Environment["http_proxy"] = proxy.ProxyUri;
+                start.Environment["https_proxy"] = proxy.ProxyUri;
+                start.Environment["NO_PROXY"] = "";
+                start.Environment["no_proxy"] = "";
+            }
+
+            foreach (var arg in BuildDownloadArguments(link, quality, audioOnly, ffmpeg, runtime, proxyUri: proxy?.ProxyUri))
                 start.ArgumentList.Add(arg);
 
             using var process = Process.Start(start) ?? throw new IOException("Cannot start yt-dlp.");
@@ -503,6 +522,8 @@ internal static partial class LinkImport
 
             var text = metadataLine ?? "";
             var diagnostic = diagnostics.ToString();
+            if (process.ExitCode != 0 && proxy?.BlockedRequests > 0)
+                throw new InvalidDataException("Links to this machine or the local network are not supported.");
             if (process.ExitCode != 0 || text.Length == 0)
                 throw new InvalidDataException(FailureMessage(link, diagnostic));
 

@@ -51,6 +51,7 @@ internal static class BugFixChecks
         CheckLibVlcStaleLengthCallbackIgnored();
         CheckLinuxSleepInhibitorDisposeTimeoutSafe();
         CheckOfferDurationBoundsAndSeekClamping();
+        await CheckPublicOnlyProxyBlocksSsrfAsync();
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1401,6 +1402,96 @@ internal static class BugFixChecks
         Check(seek.Playback is { PositionMs: <= 180_000 } &&
               seek.Playback.PositionMs <= (long)TimeSpan.MaxValue.TotalMilliseconds / 2,
             $"HostedRoom clamps huge seek to track duration ({seek.Playback?.PositionMs} ms)");
+    }
+
+    // bug 26: PublicOnlyHttpProxy blocks loopback, LAN, link-local, and dual-homed DNS targets for both HTTP and CONNECT
+    private static async Task CheckPublicOnlyProxyBlocksSsrfAsync()
+    {
+        // start a local secret listener simulating localhost Jellyfin / LocalMediaProxy
+        var secretListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        secretListener.Start();
+        var secretPort = ((System.Net.IPEndPoint)secretListener.LocalEndpoint).Port;
+        var secretHits = 0;
+        using var secretStop = new System.Threading.CancellationTokenSource();
+        var acceptTask = Task.Run(async () =>
+        {
+            try
+            {
+                while (!secretStop.IsCancellationRequested)
+                {
+                    using var c = await secretListener.AcceptTcpClientAsync(secretStop.Token);
+                    System.Threading.Interlocked.Increment(ref secretHits);
+                }
+            }
+            catch { }
+        });
+
+        try
+        {
+            static Task<System.Net.IPAddress[]> FakeDns(string host, System.Threading.CancellationToken _) => host switch
+            {
+                "evil-redirect.test" => Task.FromResult(new[] { System.Net.IPAddress.Loopback }),
+                "lan-server.test" => Task.FromResult(new[] { System.Net.IPAddress.Parse("192.168.1.10") }),
+                "metadata.test" => Task.FromResult(new[] { System.Net.IPAddress.Parse("169.254.169.254") }),
+                "dual-homed.test" => Task.FromResult(new[]
+                {
+                    System.Net.IPAddress.Parse("93.184.215.14"),
+                    System.Net.IPAddress.Loopback,
+                }),
+                _ => Task.FromResult(Array.Empty<System.Net.IPAddress>()),
+            };
+
+            using var proxy = new PublicOnlyHttpProxy(FakeDns);
+
+            static async Task<string> SendRawProxyRequestAsync(int port, string rawRequest)
+            {
+                using var tcp = new System.Net.Sockets.TcpClient();
+                await tcp.ConnectAsync(System.Net.IPAddress.Loopback, port);
+                var stream = tcp.GetStream();
+                var reqBytes = System.Text.Encoding.ASCII.GetBytes(rawRequest);
+                await stream.WriteAsync(reqBytes);
+                await stream.FlushAsync();
+                var buf = new byte[256];
+                var n = await stream.ReadAsync(buf);
+                return System.Text.Encoding.ASCII.GetString(buf, 0, n);
+            }
+
+            var blockedRequests = new (string Label, string Raw)[]
+            {
+                ("HTTP loopback IP", $"GET http://127.0.0.1:{secretPort}/secret HTTP/1.1\r\nHost: 127.0.0.1:{secretPort}\r\n\r\n"),
+                ("CONNECT loopback IP", $"CONNECT 127.0.0.1:{secretPort} HTTP/1.1\r\nHost: 127.0.0.1:{secretPort}\r\n\r\n"),
+                ("CONNECT IPv6 loopback", "CONNECT [::1]:8096 HTTP/1.1\r\nHost: [::1]:8096\r\n\r\n"),
+                ("HTTP DNS->loopback redirect", $"GET http://evil-redirect.test:{secretPort}/clip.mp4 HTTP/1.1\r\nHost: evil-redirect.test\r\n\r\n"),
+                ("HTTP DNS->LAN Jellyfin", "GET http://lan-server.test:8096/Items/1 HTTP/1.1\r\nHost: lan-server.test:8096\r\n\r\n"),
+                ("HTTP DNS->link-local metadata", "GET http://metadata.test/latest/meta-data/ HTTP/1.1\r\nHost: metadata.test\r\n\r\n"),
+                ("CONNECT dual-homed public+loopback DNS", "CONNECT dual-homed.test:443 HTTP/1.1\r\nHost: dual-homed.test:443\r\n\r\n"),
+            };
+
+            foreach (var (label, raw) in blockedRequests)
+            {
+                var reply = await SendRawProxyRequestAsync(proxy.Port, raw);
+                Check(reply.StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                    $"PublicOnlyHttpProxy blocked {label} ({reply.Split("\r\n")[0]})");
+            }
+
+            Check(secretHits == 0 && proxy.BlockedRequests == blockedRequests.Length,
+                $"local secret listener received 0 hits and proxy recorded {proxy.BlockedRequests} blocks");
+
+            // verify BuildDownloadArguments passes --proxy before -- when given a proxy URI
+            var webLink = MediaLink.Parse("https://example.com/watch/clip");
+            var args = LinkImport.BuildDownloadArguments(webLink, 720, audioOnly: false,
+                "/usr/bin/ffmpeg", "deno:/usr/bin/deno", proxyUri: proxy.ProxyUri);
+            var proxyIdx = Array.IndexOf(args, "--proxy");
+            var sepIdx = Array.IndexOf(args, "--");
+            Check(proxyIdx >= 0 && proxyIdx + 1 < sepIdx && args[proxyIdx + 1] == proxy.ProxyUri,
+                "LinkImport.BuildDownloadArguments wires --proxy before -- for generic web pages");
+        }
+        finally
+        {
+            secretStop.Cancel();
+            secretListener.Stop();
+            await acceptTask;
+        }
     }
 
     private sealed class TestMediaPlayer : IMediaPlayer

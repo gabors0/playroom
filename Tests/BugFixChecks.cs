@@ -32,6 +32,7 @@ internal static class BugFixChecks
         await CheckEmptyQueueTransportDisabledAsync(directory);
         await CheckNarrowVideoHeaderAndSearchModalAsync(directory);
         CheckLightThemeSelectedPillBackground(directory);
+        CheckQueueSearchPlaceholderFits(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -655,6 +656,37 @@ internal static class BugFixChecks
                 $"checked Light Theme pill contrasts visually against white surface (pill={renderedPill}, surface={surfaceColor}, delta={delta})");
 
             vm.ThemePreference = ThemePreference.System;
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // bug 10: queue search/link bar placeholder fits without clipping at the default 960px width
+    private static void CheckQueueSearchPlaceholderFits(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "bug10-placeholder.json"));
+        using var vm = new MainWindowViewModel(() => { }, null, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            vm.CreateRoomCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var box = window.GetVisualDescendants().OfType<TextBox>()
+                .Single(tb => tb.Name == "QueueLinkBox" && tb.IsEffectivelyVisible);
+            var placeholder = box.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(tb => tb.Text == box.PlaceholderText);
+            Check(placeholder is not null && !string.IsNullOrEmpty(box.PlaceholderText),
+                "QueueLinkBox renders its placeholder TextBlock");
+            // headless mock glyphs are fixed 1em squares; keep placeholder concise so proportional desktop fonts (~0.55em) fit even at 300px
+            Check(box.PlaceholderText!.Length <= 35 && box.PlaceholderText.Length * box.FontSize * 0.65 <= box.Bounds.Width - 16,
+                $"QueueLinkBox placeholder is concise enough to avoid clipping at 960px (len={box.PlaceholderText.Length}, boxWidth={box.Bounds.Width:0.#}px)");
+
+            vm.LeaveRoomCommand.Execute(null);
         }
         finally
         {

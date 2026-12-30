@@ -503,11 +503,12 @@
                         <StackPanel Spacing="4">
                             <Grid ColumnDefinitions="*,Auto"
                                   IsVisible="{Binding !IsSearching}">
-                                <TextBox Text="{Binding LinkDraft, Mode=TwoWay}"
+                                <TextBox x:Name="QueueLinkBox"
+                                         Text="{Binding LinkDraft, Mode=TwoWay}"
                                          MaxLength="2048"
                                          MinHeight="28"
                                          FontSize="12"
-                                         PlaceholderText="Search YouTube or paste a link (YouTube, Jellyfin, Spotify, TikTok…)"
+                                         PlaceholderText="Search YouTube or paste a link…"
                                          ToolTip.Tip="Type a song or artist to search YouTube, or paste a Jellyfin, YouTube, TikTok, Vimeo, Dailymotion or SoundCloud link, or any web page with a video on it. A Spotify song link finds the song on YouTube.">
                                     <TextBox.KeyBindings>
                                         <KeyBinding Gesture="Enter"

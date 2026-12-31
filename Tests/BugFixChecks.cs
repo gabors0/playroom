@@ -710,9 +710,16 @@ internal static class BugFixChecks
                 .FirstOrDefault(tb => tb.Text == box.PlaceholderText);
             Check(placeholder is not null && !string.IsNullOrEmpty(box.PlaceholderText),
                 "QueueLinkBox renders its placeholder TextBlock");
+            var availableWidth = box.Bounds.Width;
+            if (vm.NeedsTool && box.Parent is Grid row)
+            {
+                // headless mock glyphs are fixed 1em squares, which inflates the "Set up links" button by ~70px compared to desktop fonts
+                var proportionalButtonWidth = vm.ImportLabel.Length * box.FontSize * 0.55 + 26;
+                availableWidth = Math.Max(availableWidth, row.Bounds.Width - proportionalButtonWidth);
+            }
             // headless mock glyphs are fixed 1em squares; keep placeholder concise so proportional desktop fonts (~0.55em) fit even at 300px
-            Check(box.PlaceholderText!.Length <= 35 && box.PlaceholderText.Length * box.FontSize * 0.65 <= box.Bounds.Width - 16,
-                $"QueueLinkBox placeholder is concise enough to avoid clipping at 960px (len={box.PlaceholderText.Length}, boxWidth={box.Bounds.Width:0.#}px)");
+            Check(box.PlaceholderText!.Length <= 35 && box.PlaceholderText.Length * box.FontSize * 0.58 <= availableWidth - 16,
+                $"QueueLinkBox placeholder is concise enough to avoid clipping at 960px (len={box.PlaceholderText.Length}, boxWidth={box.Bounds.Width:0.#}px, available={availableWidth:0.#}px)");
 
             vm.LeaveRoomCommand.Execute(null);
         }

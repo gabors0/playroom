@@ -62,6 +62,7 @@ internal static class BugFixChecks
         await CheckLibVlcPauseResumeStopSafeDuringDisposeAsync(directory);
         await CheckArrowKeyPassthroughAndHttpDropAsync(directory);
         await CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(directory);
+        await CheckFullscreenTabCannotFocusHiddenUiAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1948,7 +1949,7 @@ internal static class BugFixChecks
             vm.CreateRoomCommand.Execute(null);
             await vm.AddLocalFilesAsync([video1, video2]);
             vm.PlayTrackCommand.Execute(vm.Queue[0]);
-            await Until(() => vm.Player.IsPlaying && vm.Player.HasVideo, "fullscreen-keys video playing");
+            await Until(() => vm.Player.IsPlaying && vm.Player.HasVideo && vm.CanSeek, "fullscreen-keys video playing");
 
             var controls = window.FindControl<Panel>("FullscreenControls")!;
             var primaryMod = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
@@ -2123,6 +2124,133 @@ internal static class BugFixChecks
 
             vm.LeaveRoomCommand.Execute(null);
             host.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // Tab and Shift+Tab while FullscreenVideoOverlay covers the window must never focus hidden desktop controls
+    private static async Task CheckFullscreenTabCannotFocusHiddenUiAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen-tab-focus.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow
+        {
+            DataContext = vm,
+            Width = 960,
+            Height = 560,
+            FullscreenIdleTimeout = TimeSpan.FromMilliseconds(60),
+        };
+        window.Show();
+        try
+        {
+            var video = Path.Combine(directory.FullName, "fs-tab.mp4");
+            File.WriteAllBytes(video, [0x00, 0x00, 0x00, 0x18]);
+
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([video]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.IsPlaying && vm.Player.HasVideo && vm.CanSeek, "fullscreen-tab video playing");
+
+            var overlay = window.FindControl<Panel>("FullscreenVideoOverlay")!;
+            var controls = window.FindControl<Panel>("FullscreenControls")!;
+            var syncPanel = window.FindControl<Border>("SyncDetailsPanel")!;
+            var seekSlider = window.FindControl<BufferedSlider>("SeekSlider")!;
+            var wideMain = window.FindControl<Grid>("WideMainContent")!;
+            var queueLinkBox = wideMain.GetVisualDescendants().OfType<TextBox>()
+                .First(tb => tb.Name == "QueueLinkBox" && tb.IsEffectivelyVisible);
+
+            Check(overlay.FocusAdorner is null, "FullscreenVideoOverlay disables FocusAdorner so Tab cannot outline the video edge");
+
+            void TapTab(bool shift = false)
+            {
+                var mods = shift ? RawInputModifiers.Shift : RawInputModifiers.None;
+                window.KeyPressQwerty(PhysicalKey.Tab, mods);
+                window.KeyReleaseQwerty(PhysicalKey.Tab, mods);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            bool IsAllowedFocus(Control? focused, bool allowSyncDetails) =>
+                focused is null ||
+                ReferenceEquals(focused, overlay) ||
+                (overlay.IsVisualAncestorOf(focused) && focused.IsEffectivelyVisible) ||
+                (allowSyncDetails && syncPanel.IsVisualAncestorOf(focused) && focused.IsEffectivelyVisible);
+
+            void AssertTabStaysVisible(string phase, bool allowSyncDetails = false)
+            {
+                for (var i = 0; i < 12; i++)
+                {
+                    TapTab(shift: false);
+                    var focused = window.FocusManager?.GetFocusedElement() as Control;
+                    Check(IsAllowedFocus(focused, allowSyncDetails),
+                        $"{phase}: Tab #{i + 1} stayed off covered UI (focused={focused?.Name ?? focused?.GetType().Name ?? "null"})");
+                }
+
+                for (var i = 0; i < 12; i++)
+                {
+                    TapTab(shift: true);
+                    var focused = window.FocusManager?.GetFocusedElement() as Control;
+                    Check(IsAllowedFocus(focused, allowSyncDetails),
+                        $"{phase}: Shift+Tab #{i + 1} stayed off covered UI (focused={focused?.Name ?? focused?.GetType().Name ?? "null"})");
+                }
+            }
+
+            // focus an underlying control via Tab before entering fullscreen so its focus must be cleared
+            queueLinkBox.Focus(NavigationMethod.Tab);
+            Dispatcher.UIThread.RunJobs();
+            Check(ReferenceEquals(window.FocusManager?.GetFocusedElement(), queueLinkBox),
+                "QueueLinkBox focused before entering fullscreen");
+
+            foreach (var mode in new[] { VideoViewMode.Fullscreen, VideoViewMode.Window })
+            {
+                vm.VideoViewMode = mode;
+                Dispatcher.UIThread.RunJobs();
+
+                var initialFocus = window.FocusManager?.GetFocusedElement() as Control;
+                Check(IsAllowedFocus(initialFocus, allowSyncDetails: false),
+                    $"{mode}: entering overlay cleared behind-video focus (focused={initialFocus?.Name ?? initialFocus?.GetType().Name ?? "null"})");
+
+                // controls visible: Tab and Shift+Tab only visit visible overlay controls
+                Check(controls.IsVisible, $"{mode}: controls visible initially");
+                AssertTabStaysVisible($"{mode} controls visible");
+
+                // controls auto-hidden: Tab and Shift+Tab never reach covered controls or reveal controls
+                await Until(() => !controls.IsVisible, $"{mode}: controls auto-hid");
+                AssertTabStaysVisible($"{mode} controls hidden");
+                Check(!controls.IsVisible, $"{mode}: Tab/Shift+Tab kept hidden controls hidden");
+
+                // sync details open over video: Tab only visits overlay or visible sync details, never covered UI
+                vm.ToggleSyncDetailsCommand.Execute(null);
+                Dispatcher.UIThread.RunJobs();
+                Check(vm.SyncDetails.IsOpen && syncPanel.IsEffectivelyVisible, $"{mode}: sync details opened over video");
+                AssertTabStaysVisible($"{mode} sync details open", allowSyncDetails: true);
+                vm.SyncDetails.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            // compact layout while in fullscreen also blocks covered controls
+            window.Width = 600;
+            Dispatcher.UIThread.RunJobs();
+            vm.VideoViewMode = VideoViewMode.Fullscreen;
+            Dispatcher.UIThread.RunJobs();
+            await Until(() => !controls.IsVisible, "compact fullscreen controls auto-hid");
+            AssertTabStaysVisible("compact fullscreen hidden");
+
+            // exiting back to inline restores main desktop controls to visible & focusable
+            vm.VideoViewMode = VideoViewMode.Inline;
+            window.Width = 960;
+            Dispatcher.UIThread.RunJobs();
+            Check(wideMain.IsEffectivelyVisible && wideMain.IsEffectivelyEnabled && seekSlider.IsEffectivelyVisible,
+                "exiting fullscreen restores main UI controls");
+            queueLinkBox.Focus(NavigationMethod.Tab);
+            Dispatcher.UIThread.RunJobs();
+            Check(ReferenceEquals(window.FocusManager?.GetFocusedElement(), queueLinkBox),
+                "QueueLinkBox is focusable again after exiting fullscreen");
+
+            vm.LeaveRoomCommand.Execute(null);
         }
         finally
         {

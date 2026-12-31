@@ -220,7 +220,7 @@ public partial class MainWindow : Window
                 WindowState = WindowState.FullScreen;
             }
 
-            FullscreenVideoOverlay.Focus();
+            FocusFullscreenOverlay();
             ShowFullscreenControls();
             return;
         }
@@ -232,7 +232,7 @@ public partial class MainWindow : Window
 
         if (mode == VideoViewMode.Window)
         {
-            FullscreenVideoOverlay.Focus();
+            FocusFullscreenOverlay();
             ShowFullscreenControls();
         }
         else
@@ -241,6 +241,23 @@ public partial class MainWindow : Window
             _fullscreenPointer = null;
             FullscreenVideoOverlay.Cursor = null;
         }
+    }
+
+    // VideoViewMode notifies before ShowVideoLarge updates IsVisible, so defer focus until the overlay is visible
+    private void FocusFullscreenOverlay()
+    {
+        if (FullscreenVideoOverlay.Focus())
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_viewModel?.ShowVideoLarge == true && !FullscreenVideoOverlay.IsKeyboardFocusWithin)
+            {
+                FullscreenVideoOverlay.Focus();
+            }
+        }, DispatcherPriority.Input);
     }
 
     private void OnFullscreenInput(object? sender, PointerEventArgs e)

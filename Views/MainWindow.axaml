@@ -2133,6 +2133,11 @@
         </Panel>
         <!-- main grid: content, playback controls, status bar -->
         <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !HasPendingConfirmation}">
+            <!-- hide covered desktop controls while the large video overlay is shown so Tab cannot focus them -->
+            <Grid x:Name="MainChrome"
+                  Grid.RowSpan="3"
+                  RowDefinitions="*,48,26"
+                  IsVisible="{Binding !ShowVideoLarge}">
             <!-- activity label for audio tracks, centred just above the playback bar -->
             <views:ActivityLane Grid.Row="0"
                                 ZIndex="5"
@@ -2584,6 +2589,7 @@
                     </Panel>
                 </Grid>
             </Border>
+            </Grid>
 
             <!-- fullscreen video overlay -->
             <Panel x:Name="FullscreenVideoOverlay"
@@ -2592,6 +2598,7 @@
                    Background="Black"
                    IsVisible="{Binding ShowVideoLarge}"
                    Focusable="True"
+                   FocusAdorner="{x:Null}"
                    KeyboardNavigation.TabNavigation="Cycle"
                    DoubleTapped="OnVideoDoubleTapped">
                 <views:VideoScreen Stretch="Uniform"

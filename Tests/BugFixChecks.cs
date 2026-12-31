@@ -61,6 +61,7 @@ internal static class BugFixChecks
         CheckSettingsTempFileCreatedWith0600Mode(directory);
         await CheckLibVlcPauseResumeStopSafeDuringDisposeAsync(directory);
         await CheckArrowKeyPassthroughAndHttpDropAsync(directory);
+        await CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -1923,6 +1924,212 @@ internal static class BugFixChecks
         }
     }
 
+    // fullscreen controls stay hidden on keys with no function, and reveal on functional shortcuts
+    private static async Task CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen-keys.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow
+        {
+            DataContext = vm,
+            Width = 960,
+            Height = 560,
+            FullscreenIdleTimeout = TimeSpan.FromMilliseconds(60),
+        };
+        window.Show();
+        try
+        {
+            var video1 = Path.Combine(directory.FullName, "fs-keys-1.mp4");
+            var video2 = Path.Combine(directory.FullName, "fs-keys-2.mp4");
+            File.WriteAllBytes(video1, [0x00, 0x00, 0x00, 0x18]);
+            File.WriteAllBytes(video2, [0x00, 0x00, 0x00, 0x18]);
+
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([video1, video2]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.IsPlaying && vm.Player.HasVideo, "fullscreen-keys video playing");
+
+            var controls = window.FindControl<Panel>("FullscreenControls")!;
+            var primaryMod = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+
+            vm.VideoViewMode = VideoViewMode.Fullscreen;
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.IsVideoFullscreen && controls.IsVisible, "entering fullscreen shows controls initially");
+
+            async Task WaitHidden(string label) =>
+                await Until(() => !controls.IsVisible, $"fullscreen controls hid before {label}");
+
+            void TapKey(PhysicalKey key, RawInputModifiers mods = RawInputModifiers.None)
+            {
+                window.KeyPressQwerty(key, mods);
+                window.KeyReleaseQwerty(key, mods);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            await WaitHidden("non-functional key checks");
+
+            // plain unbound keys, modifiers, navigation keys, and C with no subtitle tracks must not reveal controls
+            foreach (var key in new[]
+                     {
+                         PhysicalKey.A, PhysicalKey.B, PhysicalKey.G, PhysicalKey.H, PhysicalKey.W, PhysicalKey.Z,
+                         PhysicalKey.Digit1, PhysicalKey.ArrowUp, PhysicalKey.ArrowDown, PhysicalKey.Tab,
+                         PhysicalKey.Enter, PhysicalKey.ShiftLeft, PhysicalKey.ControlLeft, PhysicalKey.AltLeft,
+                         PhysicalKey.Slash, PhysicalKey.C,
+                     })
+            {
+                TapKey(key);
+                Check(!controls.IsVisible, $"pressing {key} without a function kept fullscreen controls hidden");
+            }
+
+            // inline-only shortcuts suppressed in fullscreen and non-shortcut modified keys must not reveal controls
+            foreach (var (key, mods) in new[]
+                     {
+                         (PhysicalKey.Digit1, primaryMod),
+                         (PhysicalKey.Digit2, primaryMod),
+                         (PhysicalKey.Digit3, primaryMod),
+                         (PhysicalKey.Digit4, primaryMod),
+                         (PhysicalKey.Comma, primaryMod),
+                         (PhysicalKey.Tab, primaryMod),
+                         (PhysicalKey.O, primaryMod),
+                         (PhysicalKey.M, RawInputModifiers.Shift),
+                         (PhysicalKey.K, RawInputModifiers.Shift),
+                         (PhysicalKey.M, primaryMod),
+                     })
+            {
+                TapKey(key, mods);
+                Check(!controls.IsVisible, $"pressing {mods}+{key} without a fullscreen function kept controls hidden");
+            }
+
+            // functional shortcuts stay working and reveal controls
+            var mutedBefore = vm.Player.IsMuted;
+            TapKey(PhysicalKey.M);
+            Check(vm.Player.IsMuted != mutedBefore && controls.IsVisible, "M toggles mute and shows controls");
+            await WaitHidden("Ctrl+Up check");
+
+            var volumeBefore = vm.Player.Volume;
+            TapKey(PhysicalKey.ArrowUp, primaryMod);
+            Check(vm.Player.Volume > volumeBefore && controls.IsVisible, "Ctrl+Up raises volume and shows controls");
+            await WaitHidden("Ctrl+Down check");
+
+            volumeBefore = vm.Player.Volume;
+            TapKey(PhysicalKey.ArrowDown, primaryMod);
+            Check(vm.Player.Volume < volumeBefore && controls.IsVisible, "Ctrl+Down lowers volume and shows controls");
+            await WaitHidden("seek forward check");
+
+            player.RaisePosition(TimeSpan.FromSeconds(10));
+            Dispatcher.UIThread.RunJobs();
+            var posBefore = vm.Player.Position;
+            TapKey(PhysicalKey.ArrowRight);
+            Check(vm.Player.Position > posBefore && controls.IsVisible, "Right arrow seeks forward and shows controls");
+            await WaitHidden("seek backward check");
+
+            posBefore = vm.Player.Position;
+            TapKey(PhysicalKey.ArrowLeft);
+            Check(vm.Player.Position < posBefore && controls.IsVisible, "Left arrow seeks backward and shows controls");
+            await WaitHidden("L seek check");
+
+            posBefore = vm.Player.Position;
+            TapKey(PhysicalKey.L);
+            Check(vm.Player.Position > posBefore && controls.IsVisible, "L seeks forward and shows controls");
+            await WaitHidden("J seek check");
+
+            posBefore = vm.Player.Position;
+            TapKey(PhysicalKey.J);
+            Check(vm.Player.Position < posBefore && controls.IsVisible, "J seeks backward and shows controls");
+            await WaitHidden("Space check");
+
+            var playingBefore = vm.Player.IsPlaying;
+            TapKey(PhysicalKey.Space);
+            Check(vm.Player.IsPlaying != playingBefore && controls.IsVisible, "Space toggles playback and shows controls");
+            await WaitHidden("K check");
+
+            playingBefore = vm.Player.IsPlaying;
+            TapKey(PhysicalKey.K);
+            Check(vm.Player.IsPlaying != playingBefore && controls.IsVisible, "K toggles playback and shows controls");
+            await WaitHidden("C with captions check");
+
+            // C becomes functional once captions exist
+            player.RaiseTracks(new MediaTracksSnapshot(
+                AudioTracks: [],
+                ActiveAudioTrackId: -1,
+                SubtitleTracks: [new MediaTrackOption(-1, "Off", IsOff: true), new MediaTrackOption(1, "English", "en", "SRT")],
+                ActiveSubtitleTrackId: -1));
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.Player.HasSubtitleTracks, "subtitle tracks snapshot enabled HasSubtitleTracks");
+            await WaitHidden("C toggle captions check");
+            TapKey(PhysicalKey.C);
+            Check(vm.Player.AreSubtitlesActive && controls.IsVisible, "C toggles captions and shows controls when captions exist");
+            await WaitHidden("P restart check");
+
+            player.RaisePosition(TimeSpan.FromSeconds(10));
+            Dispatcher.UIThread.RunJobs();
+            TapKey(PhysicalKey.P);
+            Check(vm.Player.Position < 1 && controls.IsVisible, "P restarts track and shows controls");
+            await WaitHidden("N next track check");
+
+            var trackBefore = vm.Player.CurrentTrack;
+            TapKey(PhysicalKey.N);
+            Check(!ReferenceEquals(vm.Player.CurrentTrack, trackBefore) && controls.IsVisible,
+                "N advances to next track and shows controls");
+            await WaitHidden("T switch to in-window check");
+
+            // T switches fullscreen -> in-window and shows controls
+            TapKey(PhysicalKey.T);
+            Check(vm.IsVideoWindowMaximized && controls.IsVisible, "T switches to in-window mode and shows controls");
+            await WaitHidden("in-window non-functional key check");
+
+            TapKey(PhysicalKey.A);
+            Check(!controls.IsVisible, "unbound key in in-window video mode also keeps controls hidden");
+
+            // Esc exits video overlay
+            TapKey(PhysicalKey.Escape);
+            Check(vm.VideoViewMode == VideoViewMode.Inline && !vm.ShowVideoLarge, "Esc exits video overlay");
+
+            // Guest without playback control: playback/seek keys do not reveal controls, local volume/mute keys still do
+            vm.LeaveRoomCommand.Execute(null);
+
+            using var host = new MainWindowViewModel(() => { }, new TestMediaPlayer(),
+                new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen-keys-host.json")));
+            host.UserName = "Host";
+            host.CreateRoomCommand.Execute(null);
+            await host.AddLocalFilesAsync([video1]);
+
+            vm.UserName = "GuestViewer";
+            vm.JoinCodeDraft = host.CurrentRoom!.JoinCode;
+            await ((IAsyncRelayCommand)vm.JoinWithCodeCommand).ExecuteAsync(null);
+            await Until(() => host.CurrentRoom.Members.Count == 2 && vm.Queue.Count == 1,
+                "fullscreen-keys guest joined room");
+
+            host.PlayTrackCommand.Execute(host.Queue[0]);
+            await Until(() => vm.Player.HasVideo && !vm.CanControlPlayback && !vm.CanSeek,
+                "fullscreen-keys guest received video track without playback permission");
+
+            vm.VideoViewMode = VideoViewMode.Fullscreen;
+            Dispatcher.UIThread.RunJobs();
+            await WaitHidden("guest non-functional playback keys check");
+
+            foreach (var key in new[] { PhysicalKey.Space, PhysicalKey.K, PhysicalKey.J, PhysicalKey.L, PhysicalKey.ArrowLeft, PhysicalKey.ArrowRight, PhysicalKey.P, PhysicalKey.N })
+            {
+                TapKey(key);
+                Check(!controls.IsVisible, $"guest pressing {key} without playback permission kept controls hidden");
+            }
+
+            // local volume/mute still works for Guest and shows controls
+            var guestMutedBefore = vm.Player.IsMuted;
+            TapKey(PhysicalKey.M);
+            Check(vm.Player.IsMuted != guestMutedBefore && controls.IsVisible,
+                "guest pressing M toggles local mute and shows controls");
+
+            vm.LeaveRoomCommand.Execute(null);
+            host.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private sealed class TestMediaPlayer : IMediaPlayer
     {
         public bool IsAvailable => true;
@@ -1979,6 +2186,7 @@ internal static class BugFixChecks
 
         public void SetVolume(int volume) { }
         public void SetMute(bool isMuted) { }
+        public bool SetSubtitleTrack(int trackId) => true;
         public void Dispose() { }
 
         public void SetDuration(TimeSpan duration)

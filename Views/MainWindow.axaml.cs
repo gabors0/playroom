@@ -33,8 +33,16 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _fullscreenIdle = new() { Interval = TimeSpan.FromSeconds(2.5) };
     private static readonly Cursor HiddenCursor = new(StandardCursorType.None);
     private IPointer? _fullscreenPointer;
+    private KeyEventArgs? _handledInWindowKeyDown;
     private int _openVideoTrackFlyouts;
     private FlyoutBase? _activeTrackFlyout;
+
+    // configurable in headless tests so idle overlay checks do not wait the full 2.5 s per key
+    internal TimeSpan FullscreenIdleTimeout
+    {
+        get => _fullscreenIdle.Interval;
+        set => _fullscreenIdle.Interval = value;
+    }
 
     public MainWindow()
     {
@@ -46,6 +54,7 @@ public partial class MainWindow : Window
         FullscreenVideoOverlay.AddHandler(PointerPressedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
         FullscreenVideoOverlay.AddHandler(PointerReleasedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
         FullscreenVideoOverlay.AddHandler(PointerWheelChangedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
+        FullscreenControls.AddHandler(KeyDownEvent, OnFullscreenControlKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
 
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel);
@@ -108,6 +117,7 @@ public partial class MainWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _fullscreenIdle.Stop();
+        _handledInWindowKeyDown = null;
         DetachViewModel();
     }
 
@@ -237,6 +247,15 @@ public partial class MainWindow : Window
     {
         _fullscreenPointer = e.Pointer;
         ShowFullscreenControls();
+    }
+
+    // keeps visible fullscreen controls alive when a focused slider, combo box or button consumes a key
+    private void OnFullscreenControlKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled && !ReferenceEquals(e, _handledInWindowKeyDown))
+        {
+            ShowFullscreenControls();
+        }
     }
 
     private void ShowFullscreenControls()
@@ -837,9 +856,32 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
+        _handledInWindowKeyDown = null;
+
         if (_viewModel is null)
         {
             return;
+        }
+
+        var acted = HandleWindowKeyDown(e);
+
+        if (e.Handled)
+        {
+            _handledInWindowKeyDown = e;
+        }
+
+        if (acted && _viewModel.ShowVideoLarge)
+        {
+            ShowFullscreenControls();
+        }
+    }
+
+    // returns true only when the keypress performed an action (so unbound keys do not reveal fullscreen controls)
+    private bool HandleWindowKeyDown(KeyEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return false;
         }
 
         if (_viewModel.IsClearQueuePending)
@@ -849,7 +891,7 @@ public partial class MainWindow : Window
                 _viewModel.CancelClearQueueCommand.Execute(null);
                 e.Handled = true;
             }
-            return;
+            return false;
         }
 
         if (_viewModel.IsLocalModePending)
@@ -859,10 +901,8 @@ public partial class MainWindow : Window
                 _viewModel.CancelLocalModeCommand.Execute(null);
                 e.Handled = true;
             }
-            return;
+            return false;
         }
-
-        if (_viewModel.ShowVideoLarge) ShowFullscreenControls();
 
         // hardware media and volume keys work anywhere
         if (e.Key == Key.Escape && (_viewModel.DiscoverOpen || _viewModel.ShowVideoLarge))
@@ -871,22 +911,24 @@ public partial class MainWindow : Window
             else if (_viewModel.SyncDetails.IsOpen) _viewModel.SyncDetails.Close();
             else _viewModel.VideoViewMode = VideoViewMode.Inline;
             e.Handled = true;
-            return;
+            return true;
         }
         // on Windows, SMTC handles global media keys even while the window is focused
         var osHandlesMediaKeys = OperatingSystem.IsWindows() && _viewModel.IsOsMediaActive;
         switch (e.Key)
         {
             case Key.MediaPlayPause when !osHandlesMediaKeys:
+                e.Handled = true;
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PlayPauseCommand.Execute(null);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.MediaStop when !osHandlesMediaKeys:
+                e.Handled = true;
                 if (_viewModel.CanControlPlayback)
                 {
                     if (_viewModel.Player.Session is not null)
@@ -897,43 +939,46 @@ public partial class MainWindow : Window
                     {
                         _viewModel.Player.Stop();
                     }
+
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.MediaNextTrack when !osHandlesMediaKeys:
+                e.Handled = true;
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.NextCommand.Execute(null);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.MediaPreviousTrack when !osHandlesMediaKeys:
+                e.Handled = true;
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PreviousCommand.Execute(null);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.VolumeMute:
                 _viewModel.Player.ToggleMuteCommand.Execute(null);
                 e.Handled = true;
-                return;
+                return true;
 
             case Key.VolumeUp:
                 _viewModel.Player.AdjustVolume(VolumeStep);
                 e.Handled = true;
-                return;
+                return true;
 
             case Key.VolumeDown:
                 _viewModel.Player.AdjustVolume(-VolumeStep);
                 e.Handled = true;
-                return;
+                return true;
         }
 
         var isTextInput = IsTextInputFocused();
@@ -941,16 +986,17 @@ public partial class MainWindow : Window
         // space always toggles playback outside text inputs, never clicking focused controls
         if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !isTextInput)
         {
+            e.Handled = true;
             if (_viewModel.CanControlPlayback)
             {
                 _viewModel.Player.PlayPauseCommand.Execute(null);
+                return true;
             }
 
-            e.Handled = true;
-            return;
+            return false;
         }
 
-        if (_viewModel.DiscoverOpen) return;
+        if (_viewModel.DiscoverOpen) return false;
         var primaryMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var hasPrimaryMod = (e.KeyModifiers & primaryMod) == primaryMod;
         var hasAlt = (e.KeyModifiers & KeyModifiers.Alt) != 0;
@@ -984,7 +1030,7 @@ public partial class MainWindow : Window
                 e.Handled = true;
             }
 
-            return;
+            return handled;
         }
 
         // ctrl / cmd shortcuts
@@ -992,13 +1038,14 @@ public partial class MainWindow : Window
         {
             if (e.Key == Key.Tab)
             {
+                e.Handled = true;
                 if (!_viewModel.ShowVideoLarge)
                 {
                     CycleActiveTab(hasShift ? -1 : 1);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
             }
 
             if (!hasShift)
@@ -1008,200 +1055,217 @@ public partial class MainWindow : Window
                     case Key.Q:
                         _viewModel.ExitCommand.Execute(null);
                         e.Handled = true;
-                        return;
+                        return true;
 
                     case Key.O:
                         if (!_viewModel.ShowVideoLarge && _viewModel.IsUserInRoom && _viewModel.CanAddMedia)
                         {
                             _ = PickAndAddAudioFilesAsync();
                             e.Handled = true;
+                            return true;
                         }
 
-                        return;
+                        return false;
 
                     case Key.D1:
                     case Key.NumPad1:
+                        e.Handled = true;
                         if (!_viewModel.ShowVideoLarge)
                         {
                             FocusQueue();
+                            return true;
                         }
 
-                        e.Handled = true;
-                        return;
+                        return false;
 
                     case Key.D2:
                     case Key.NumPad2:
+                        e.Handled = true;
                         if (!_viewModel.ShowVideoLarge && !_viewModel.IsLocalMode)
                         {
                             SelectSection(Section.Room);
+                            return true;
                         }
 
-                        e.Handled = true;
-                        return;
+                        return false;
 
                     case Key.D3:
                     case Key.NumPad3:
+                        e.Handled = true;
                         if (!_viewModel.ShowVideoLarge && !_viewModel.IsLocalMode)
                         {
                             SelectSection(Section.Chat);
                             FocusChatInput();
+                            return true;
                         }
 
-                        e.Handled = true;
-                        return;
+                        return false;
 
                     case Key.D4:
                     case Key.NumPad4:
                     case Key.OemComma:
+                        e.Handled = true;
                         if (!_viewModel.ShowVideoLarge)
                         {
                             SelectSection(Section.Settings);
+                            return true;
                         }
 
-                        e.Handled = true;
-                        return;
+                        return false;
 
                     case Key.Up:
                         _viewModel.Player.AdjustVolume(VolumeStep);
                         e.Handled = true;
-                        return;
+                        return true;
 
                     case Key.Down:
                         _viewModel.Player.AdjustVolume(-VolumeStep);
                         e.Handled = true;
-                        return;
+                        return true;
 
                     case Key.Right when !isTextInput:
+                        e.Handled = true;
                         if (_viewModel.CanControlPlayback)
                         {
                             _viewModel.Player.NextCommand.Execute(null);
+                            return true;
                         }
 
-                        e.Handled = true;
-                        return;
+                        return false;
 
                     case Key.Left when !isTextInput:
+                        e.Handled = true;
                         if (_viewModel.CanControlPlayback)
                         {
                             _viewModel.Player.PreviousCommand.Execute(null);
+                            return true;
                         }
 
-                        e.Handled = true;
-                        return;
+                        return false;
                 }
             }
 
-            return;
+            return false;
         }
 
         // single-key shortcuts: never intercept while typing
         if (e.KeyModifiers != KeyModifiers.None || isTextInput)
         {
-            return;
+            return false;
         }
 
         switch (e.Key)
         {
             case Key.K:
+                e.Handled = true;
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PlayPauseCommand.Execute(null);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.J:
+                e.Handled = true;
                 if (_viewModel.CanSeek)
                 {
                     _viewModel.SeekBy(-SeekStepSeconds);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.Left when !IsArrowConsumedByFocusedControl():
                 if (_viewModel.CanSeek)
                 {
                     _viewModel.SeekBy(-SeekStepSeconds);
                     e.Handled = true;
+                    return true;
                 }
 
-                return;
+                return false;
 
             case Key.L:
+                e.Handled = true;
                 if (_viewModel.CanSeek)
                 {
                     _viewModel.SeekBy(SeekStepSeconds);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.Right when !IsArrowConsumedByFocusedControl():
                 if (_viewModel.CanSeek)
                 {
                     _viewModel.SeekBy(SeekStepSeconds);
                     e.Handled = true;
+                    return true;
                 }
 
-                return;
+                return false;
 
             case Key.P:
+                e.Handled = true;
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.PreviousCommand.Execute(null);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.N:
+                e.Handled = true;
                 if (_viewModel.CanControlPlayback)
                 {
                     _viewModel.Player.NextCommand.Execute(null);
+                    return true;
                 }
 
-                e.Handled = true;
-                return;
+                return false;
 
             case Key.M:
                 _viewModel.Player.ToggleMuteCommand.Execute(null);
                 e.Handled = true;
-                return;
+                return true;
 
             case Key.F:
                 if (_viewModel.Player.HasVideo)
                 {
                     _viewModel.TheaterCommand.Execute(null);
                     e.Handled = true;
+                    return true;
                 }
 
-                return;
+                return false;
 
             case Key.T:
                 if (_viewModel.Player.HasVideo)
                 {
                     _viewModel.MaximizeVideoCommand.Execute(null);
                     e.Handled = true;
+                    return true;
                 }
 
-                return;
+                return false;
 
             case Key.C:
                 if (_viewModel.Player.HasSubtitleTracks)
                 {
                     _viewModel.Player.ToggleSubtitlesCommand.Execute(null);
                     e.Handled = true;
+                    return true;
                 }
 
-                return;
+                return false;
 
             case Key.OemQuestion:
                 if (_viewModel.ShowVideoLarge)
                 {
                     e.Handled = true;
-                    return;
+                    return false;
                 }
 
                 if (_viewModel.IsUserInRoom && !_viewModel.IsLocalMode)
@@ -1209,10 +1273,13 @@ public partial class MainWindow : Window
                     SelectSection(Section.Chat);
                     FocusChatInput();
                     e.Handled = true;
+                    return true;
                 }
 
-                return;
+                return false;
         }
+
+        return false;
     }
 
     // prevent focused buttons or toggles from synthesizing a click on space release

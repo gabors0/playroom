@@ -42,8 +42,23 @@
             <Setter Property="Margin" Value="12" />
         </Style>
         <Style Selector="Border.syncDetails.overVideo">
-            <!-- leave the buttons above a large video reachable -->
-            <Setter Property="Margin" Value="12 66 12 12" />
+            <!-- leave the top and bottom overlay bars reachable -->
+            <Setter Property="Margin" Value="12 66 12 92" />
+        </Style>
+        <Style Selector="Button.fullscreenAction">
+            <Setter Property="Foreground" Value="#EBFFFFFF" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+        </Style>
+        <Style Selector="Button.fullscreenAction:pointerover">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#26FFFFFF" />
+        </Style>
+        <Style Selector="Button.fullscreenAction:pressed">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#3DFFFFFF" />
         </Style>
         <Style Selector="Border.videoSurface">
             <Setter Property="Height" Value="220" />
@@ -2585,9 +2600,9 @@
                 <Border x:Name="FullscreenBufferingOverlay"
                         IsVisible="{Binding ShowVideoBufferingOverlay}"
                         IsHitTestVisible="False"
-                        Background="#CC121212"
-                        CornerRadius="10"
-                        Padding="16 10"
+                        Background="#B8000000"
+                        CornerRadius="20"
+                        Padding="18 10"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal"
@@ -2619,7 +2634,8 @@
                 <ThemeVariantScope RequestedThemeVariant="Dark">
                     <Panel x:Name="FullscreenControls">
                         <TextBlock Text="Video paused"
-                                   Foreground="#A8FFFFFF"
+                                   Foreground="#B8FFFFFF"
+                                   FontSize="14"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center">
                             <TextBlock.IsVisible>
@@ -2630,286 +2646,87 @@
                             </TextBlock.IsVisible>
                         </TextBlock>
 
-                        <!-- top overlay bar -->
-                        <Border VerticalAlignment="Top"
-                                Background="#CC121212"
-                                Margin="12"
-                                CornerRadius="8"
-                                Padding="10 6">
+                        <!-- top gradient overlay bar -->
+                        <Border x:Name="FullscreenTopBar"
+                                VerticalAlignment="Top"
+                                Padding="20 16 20 48">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                    <GradientStop Offset="0" Color="#D4000000" />
+                                    <GradientStop Offset="0.42" Color="#88000000" />
+                                    <GradientStop Offset="0.75" Color="#28000000" />
+                                    <GradientStop Offset="1" Color="#00000000" />
+                                </LinearGradientBrush>
+                            </Border.Background>
                             <Grid ColumnDefinitions="*,Auto"
-                                  ColumnSpacing="12">
-                                <TextBlock Grid.Column="0"
-                                           Text="{Binding Player.NowPlayingText}"
-                                           Foreground="White"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           TextTrimming="CharacterEllipsis"
-                                           ToolTip.Tip="{Binding Player.NowPlayingText}"
-                                           VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="1"
-                                            Orientation="Horizontal"
-                                            Spacing="8"
+                                  ColumnSpacing="16">
+                                <StackPanel Grid.Column="0"
+                                            Spacing="2"
                                             VerticalAlignment="Center">
-                                    <Panel IsVisible="{Binding CanChangeQuality}">
-                                        <StackPanel Orientation="Horizontal"
-                                                    Spacing="6"
-                                                    IsVisible="{Binding !IsImporting}">
-                                            <ComboBox x:Name="FullscreenQuality" MinWidth="92"
-                                                      ItemsSource="{Binding VideoQualities}"
-                                                      SelectedItem="{Binding VideoQuality, Mode=TwoWay}" />
-                                            <Button Content="Apply"
-                                                    Command="{Binding ChangeQualityCommand}"
-                                                    ToolTip.Tip="Prepare this quality for everyone and resume from the current position." />
-                                        </StackPanel>
-                                        <Button Content="Cancel"
-                                                Command="{Binding CancelImportCommand}"
-                                                IsVisible="{Binding IsImporting}" />
-                                    </Panel>
-                                    <Button x:Name="OverlayAudioTrackButton"
-                                            Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="6"
-                                            MinHeight="0"
-                                            MinWidth="0"
-                                            IsVisible="{Binding Player.HasMultipleAudioTracks}"
-                                            ToolTip.Tip="{Binding Player.AudioTrackTooltip}"
-                                            Foreground="White">
-                                        <PathIcon Data="{StaticResource AudioTrackRegular}"
-                                                  Width="14" Height="14" />
-                                        <Button.Flyout>
-                                            <Flyout Placement="BottomEdgeAlignedRight"
-                                                    Opened="OnVideoTrackFlyoutOpened"
-                                                    Closed="OnVideoTrackFlyoutClosed">
-                                                <ThemeVariantScope RequestedThemeVariant="Dark">
-                                                    <StackPanel MinWidth="200" MaxWidth="340" Spacing="4">
-                                                        <TextBlock Text="Audio track"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   Classes="muted"
-                                                                   Margin="8 4 8 2" />
-                                                        <ScrollViewer MaxHeight="280">
-                                                            <ItemsControl ItemsSource="{Binding Player.AudioTracks}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
-                                                                        <Button Theme="{DynamicResource BorderlessButton}"
-                                                                                HorizontalAlignment="Stretch"
-                                                                                HorizontalContentAlignment="Stretch"
-                                                                                Padding="8 5"
-                                                                                Command="{Binding SelectCommand}"
-                                                                                Click="OnTrackChoiceClick">
-                                                                            <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
-                                                                                <PathIcon Grid.Column="0"
-                                                                                          Data="{StaticResource CheckmarkRegular}"
-                                                                                          Width="12" Height="12"
-                                                                                          Foreground="{DynamicResource SemiColorPrimary}"
-                                                                                          IsVisible="{Binding IsSelected}"
-                                                                                          VerticalAlignment="Center" />
-                                                                                <TextBlock Grid.Column="1"
-                                                                                           Text="{Binding Label}"
-                                                                                           FontSize="12"
-                                                                                           TextTrimming="CharacterEllipsis"
-                                                                                           VerticalAlignment="Center" />
-                                                                            </Grid>
-                                                                        </Button>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                        </ScrollViewer>
-                                                    </StackPanel>
-                                                </ThemeVariantScope>
-                                            </Flyout>
-                                        </Button.Flyout>
-                                    </Button>
-                                    <Button x:Name="OverlaySubtitleTrackButton"
-                                            Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="6"
-                                            MinHeight="0"
-                                            MinWidth="0"
-                                            IsVisible="{Binding Player.HasSubtitleTracks}"
-                                            ToolTip.Tip="{Binding Player.SubtitleTrackTooltip}"
-                                            Foreground="White">
-                                        <Panel>
-                                            <PathIcon Data="{StaticResource ClosedCaptionRegular}"
-                                                      Width="14" Height="14"
-                                                      Foreground="White"
-                                                      IsVisible="{Binding !Player.AreSubtitlesActive}" />
-                                            <PathIcon Data="{StaticResource ClosedCaptionRegular}"
-                                                      Width="14" Height="14"
-                                                      Foreground="{DynamicResource SemiColorPrimary}"
-                                                      IsVisible="{Binding Player.AreSubtitlesActive}" />
-                                        </Panel>
-                                        <Button.Flyout>
-                                            <Flyout Placement="BottomEdgeAlignedRight"
-                                                    Opened="OnVideoTrackFlyoutOpened"
-                                                    Closed="OnVideoTrackFlyoutClosed">
-                                                <ThemeVariantScope RequestedThemeVariant="Dark">
-                                                    <StackPanel MinWidth="200" MaxWidth="340" Spacing="4">
-                                                        <TextBlock Text="Captions"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   Classes="muted"
-                                                                   Margin="8 4 8 2" />
-                                                        <ScrollViewer MaxHeight="280">
-                                                            <ItemsControl ItemsSource="{Binding Player.SubtitleTracks}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
-                                                                        <Button Theme="{DynamicResource BorderlessButton}"
-                                                                                HorizontalAlignment="Stretch"
-                                                                                HorizontalContentAlignment="Stretch"
-                                                                                Padding="8 5"
-                                                                                Command="{Binding SelectCommand}"
-                                                                                Click="OnTrackChoiceClick">
-                                                                            <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
-                                                                                <PathIcon Grid.Column="0"
-                                                                                          Data="{StaticResource CheckmarkRegular}"
-                                                                                          Width="12" Height="12"
-                                                                                          Foreground="{DynamicResource SemiColorPrimary}"
-                                                                                          IsVisible="{Binding IsSelected}"
-                                                                                          VerticalAlignment="Center" />
-                                                                                <TextBlock Grid.Column="1"
-                                                                                           Text="{Binding Label}"
-                                                                                           FontSize="12"
-                                                                                           TextTrimming="CharacterEllipsis"
-                                                                                           VerticalAlignment="Center" />
-                                                                            </Grid>
-                                                                        </Button>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                        </ScrollViewer>
-                                                        <TextBlock Text="Text captions require VLC's freetype plugin on Linux."
-                                                                   IsVisible="{Binding Player.TextSubtitlesUnavailable}"
-                                                                   FontSize="11"
-                                                                   Classes="muted"
-                                                                   TextWrapping="Wrap"
-                                                                   Margin="8 2 8 4" />
-                                                    </StackPanel>
-                                                </ThemeVariantScope>
-                                            </Flyout>
-                                        </Button.Flyout>
-                                    </Button>
-                                    <Button x:Name="OverlaySyncDetailsButton"
-                                            Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="6"
-                                            MinHeight="0"
-                                            MinWidth="0"
-                                            IsVisible="{Binding IsInNetworkedRoom}"
-                                            Command="{Binding ToggleSyncDetailsCommand}"
-                                            ToolTip.Tip="Sync details"
-                                            Foreground="White">
-                                        <PathIcon Data="{StaticResource InfoRegular}"
-                                                  Width="14" Height="14" />
-                                    </Button>
-                                    <Button x:Name="OverlayWindowVideoButton"
-                                            Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="6"
-                                            MinHeight="0"
-                                            MinWidth="0"
-                                            Command="{Binding MaximizeVideoCommand}"
-                                            ToolTip.Tip="{Binding MaximizeVideoTooltip}"
-                                            Foreground="White">
-                                        <Panel>
-                                            <PathIcon Data="{StaticResource WindowMaximizeVideo}"
-                                                      Width="14" Height="14"
-                                                      IsVisible="{Binding !IsVideoWindowMaximized}" />
-                                            <PathIcon Data="{StaticResource WindowRestoreVideo}"
-                                                      Width="14" Height="14"
-                                                      IsVisible="{Binding IsVideoWindowMaximized}" />
-                                        </Panel>
-                                    </Button>
-                                    <Button x:Name="OverlayFullscreenVideoButton"
-                                            Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="6"
-                                            MinHeight="0"
-                                            MinWidth="0"
-                                            Command="{Binding TheaterCommand}"
-                                            ToolTip.Tip="{Binding FullscreenVideoTooltip}"
-                                            Foreground="White">
-                                        <Panel>
-                                            <PathIcon Data="{StaticResource Expand}"
-                                                      Width="14" Height="14"
-                                                      IsVisible="{Binding !IsVideoFullscreen}" />
-                                            <PathIcon Data="{StaticResource Collapse}"
-                                                      Width="14" Height="14"
-                                                      IsVisible="{Binding IsVideoFullscreen}" />
-                                        </Panel>
-                                    </Button>
+                                    <TextBlock Text="{Binding Player.NowPlayingText}"
+                                               Foreground="White"
+                                               FontSize="15"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding Player.NowPlayingText}" />
+                                    <TextBlock Text="{Binding Player.MediaQualityText}"
+                                               IsVisible="{Binding ShowStatusMediaQuality}"
+                                               Foreground="#B3FFFFFF"
+                                               FontSize="11"
+                                               FontFeatures="tnum"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding Player.MediaQualityText}" />
                                 </StackPanel>
+                                <Panel Grid.Column="1"
+                                       IsVisible="{Binding CanChangeQuality}"
+                                       VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="6"
+                                                IsVisible="{Binding !IsImporting}">
+                                        <ComboBox x:Name="FullscreenQuality"
+                                                  MinWidth="92"
+                                                  MinHeight="28"
+                                                  Padding="8 4"
+                                                  FontSize="12"
+                                                  ItemsSource="{Binding VideoQualities}"
+                                                  SelectedItem="{Binding VideoQuality, Mode=TwoWay}" />
+                                        <Button Content="Apply"
+                                                MinHeight="28"
+                                                Padding="10 4"
+                                                FontSize="12"
+                                                Command="{Binding ChangeQualityCommand}"
+                                                ToolTip.Tip="Prepare this quality for everyone and resume from the current position." />
+                                    </StackPanel>
+                                    <Button Content="Cancel"
+                                            MinHeight="28"
+                                            Padding="10 4"
+                                            FontSize="12"
+                                            Command="{Binding CancelImportCommand}"
+                                            IsVisible="{Binding IsImporting}" />
+                                </Panel>
                             </Grid>
                         </Border>
 
-                        <!-- bottom overlay playback bar -->
-                        <Border VerticalAlignment="Bottom"
-                                Background="#CC121212"
-                                Margin="16 0 16 14"
-                                CornerRadius="8"
-                                Padding="8 6">
-                            <Grid ColumnDefinitions="Auto,Auto,*,Auto"
-                                  ColumnSpacing="8">
-                                <StackPanel Grid.Column="0"
-                                            Orientation="Horizontal"
-                                            VerticalAlignment="Center"
-                                            Spacing="2"
-                                            IsEnabled="{Binding CanControlPlayback}">
-                                    <Button Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="7"
-                                            Foreground="White"
-                                            ToolTip.Tip="Previous (P)"
-                                            ToolTip.Placement="Top"
-                                            ToolTip.VerticalOffset="-10"
-                                            Command="{Binding Player.PreviousCommand}">
-                                        <PathIcon Width="16" Height="16" Data="{StaticResource PrevRegular}" />
-                                    </Button>
-                                    <Button Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="7"
-                                            Foreground="White"
-                                            ToolTip.Tip="Play / Pause (Space)"
-                                            ToolTip.Placement="Top"
-                                            ToolTip.VerticalOffset="-10"
-                                            Command="{Binding Player.PlayPauseCommand}">
-                                        <Panel>
-                                            <PathIcon Width="16" Height="16"
-                                                      Data="{StaticResource PlayRegular}"
-                                                      IsVisible="{Binding !Player.IsPlaying}" />
-                                            <PathIcon Width="16" Height="16"
-                                                      Data="{StaticResource PauseRegular}"
-                                                      IsVisible="{Binding Player.IsPlaying}" />
-                                        </Panel>
-                                    </Button>
-                                    <Button Theme="{DynamicResource BorderlessButton}"
-                                            Focusable="False"
-                                            Padding="7"
-                                            Foreground="White"
-                                            ToolTip.Tip="Next (N)"
-                                            ToolTip.Placement="Top"
-                                            ToolTip.VerticalOffset="-10"
-                                            Command="{Binding Player.NextCommand}">
-                                        <PathIcon Width="16" Height="16" Data="{StaticResource NextRegular}" />
-                                    </Button>
-                                </StackPanel>
-
-                                <TextBlock Grid.Column="1"
-                                           Text="{Binding Player.TimeText}"
-                                           Foreground="White"
-                                           FontFeatures="tnum"
-                                           FontSize="12"
-                                           MinWidth="76"
-                                           TextAlignment="Center"
-                                           VerticalAlignment="Center" />
-
+                        <!-- bottom gradient overlay playback bar -->
+                        <Border x:Name="FullscreenBottomBar"
+                                VerticalAlignment="Bottom"
+                                Padding="18 48 18 14">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                    <GradientStop Offset="0" Color="#00000000" />
+                                    <GradientStop Offset="0.25" Color="#33000000" />
+                                    <GradientStop Offset="0.58" Color="#A6000000" />
+                                    <GradientStop Offset="1" Color="#E6000000" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <StackPanel Spacing="6">
+                                <!-- full-width seek slider -->
                                 <Border x:Name="FullscreenSeekBarContainer"
-                                        Grid.Column="2"
-                                        Background="Transparent">
+                                        Background="Transparent"
+                                        Padding="0 2">
                                     <views:BufferedSlider x:Name="FullscreenSeekSlider"
                                                           Orientation="Horizontal"
                                                           VerticalAlignment="Center"
-                                                          Margin="4 0"
                                                           Minimum="0"
                                                           Maximum="{Binding Player.SeekMaximum}"
                                                           SmallChange="5"
@@ -2923,55 +2740,301 @@
                                                           ToolTip.VerticalOffset="-10" />
                                 </Border>
 
-                                <Border x:Name="FullscreenVolumeBarContainer"
-                                        Grid.Column="3"
-                                        Background="Transparent">
-                                    <StackPanel Orientation="Horizontal"
+                                <!-- transport, volume, time and track/view controls -->
+                                <Grid ColumnDefinitions="Auto,*,Auto"
+                                      ColumnSpacing="10">
+                                    <StackPanel Grid.Column="0"
+                                                Orientation="Horizontal"
                                                 VerticalAlignment="Center"
-                                                Spacing="4">
-                                        <Button Theme="{DynamicResource BorderlessButton}"
+                                                Spacing="8">
+                                        <StackPanel Orientation="Horizontal"
+                                                    VerticalAlignment="Center"
+                                                    Spacing="2"
+                                                    IsEnabled="{Binding CanControlPlayback}">
+                                            <Button Classes="fullscreenAction"
+                                                    Theme="{DynamicResource BorderlessButton}"
+                                                    Focusable="False"
+                                                    Padding="6"
+                                                    ToolTip.Tip="Previous (P)"
+                                                    ToolTip.Placement="Top"
+                                                    ToolTip.VerticalOffset="-10"
+                                                    Command="{Binding Player.PreviousCommand}">
+                                                <PathIcon Width="16" Height="16" Data="{StaticResource PrevRegular}" />
+                                            </Button>
+                                            <Button Classes="fullscreenAction"
+                                                    Theme="{DynamicResource BorderlessButton}"
+                                                    Focusable="False"
+                                                    Padding="6"
+                                                    ToolTip.Tip="Play / Pause (Space)"
+                                                    ToolTip.Placement="Top"
+                                                    ToolTip.VerticalOffset="-10"
+                                                    Command="{Binding Player.PlayPauseCommand}">
+                                                <Panel>
+                                                    <PathIcon Width="18" Height="18"
+                                                              Data="{StaticResource PlayRegular}"
+                                                              IsVisible="{Binding !Player.IsPlaying}" />
+                                                    <PathIcon Width="18" Height="18"
+                                                              Data="{StaticResource PauseRegular}"
+                                                              IsVisible="{Binding Player.IsPlaying}" />
+                                                </Panel>
+                                            </Button>
+                                            <Button Classes="fullscreenAction"
+                                                    Theme="{DynamicResource BorderlessButton}"
+                                                    Focusable="False"
+                                                    Padding="6"
+                                                    ToolTip.Tip="Next (N)"
+                                                    ToolTip.Placement="Top"
+                                                    ToolTip.VerticalOffset="-10"
+                                                    Command="{Binding Player.NextCommand}">
+                                                <PathIcon Width="16" Height="16" Data="{StaticResource NextRegular}" />
+                                            </Button>
+                                        </StackPanel>
+
+                                        <Border x:Name="FullscreenVolumeBarContainer"
+                                                Background="Transparent">
+                                            <StackPanel Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        Spacing="4">
+                                                <Button Classes="fullscreenAction"
+                                                        Theme="{DynamicResource BorderlessButton}"
+                                                        Focusable="False"
+                                                        Padding="6"
+                                                        Command="{Binding Player.ToggleMuteCommand}"
+                                                        ToolTip.Tip="{Binding Player.MuteTooltip}"
+                                                        ToolTip.Placement="Top"
+                                                        ToolTip.VerticalOffset="-10">
+                                                    <Panel>
+                                                        <PathIcon Width="16" Height="16"
+                                                                  Data="{StaticResource SpeakerMuteRegular}"
+                                                                  IsVisible="{Binding Player.IsVolumeOff}" />
+                                                        <PathIcon Width="16" Height="16"
+                                                                  Data="{StaticResource Speaker1Regular}"
+                                                                  IsVisible="{Binding Player.IsVolumeLow}" />
+                                                        <PathIcon Width="16" Height="16"
+                                                                  Data="{StaticResource Speaker2Regular}"
+                                                                  IsVisible="{Binding Player.IsVolumeHigh}" />
+                                                    </Panel>
+                                                </Button>
+                                                <Slider x:Name="FullscreenVolumeSlider"
+                                                        Width="68"
+                                                        Minimum="0"
+                                                        Maximum="100"
+                                                        SmallChange="5"
+                                                        LargeChange="10"
+                                                        Value="{Binding Player.Volume, Mode=TwoWay}"
+                                                        VerticalAlignment="Center"
+                                                        ToolTip.Tip="Volume (scroll or Ctrl+↑/↓)"
+                                                        ToolTip.Placement="Top"
+                                                        ToolTip.VerticalOffset="-10" />
+                                                <TextBlock Text="{Binding Player.VolumeText}"
+                                                           Foreground="#D9FFFFFF"
+                                                           FontFeatures="tnum"
+                                                           FontSize="12"
+                                                           MinWidth="30"
+                                                           TextAlignment="Right"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Width="1"
+                                                Height="12"
+                                                Background="#33FFFFFF"
+                                                VerticalAlignment="Center"
+                                                Margin="2 0" />
+
+                                        <TextBlock Text="{Binding Player.TimeText}"
+                                                   Foreground="#E6FFFFFF"
+                                                   FontFeatures="tnum"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Center"
+                                                Spacing="2">
+                                        <Button x:Name="OverlayAudioTrackButton"
+                                                Classes="fullscreenAction"
+                                                Theme="{DynamicResource BorderlessButton}"
                                                 Focusable="False"
                                                 Padding="6"
-                                                MinHeight="0"
-                                                MinWidth="0"
-                                                Foreground="White"
-                                                Command="{Binding Player.ToggleMuteCommand}"
-                                                ToolTip.Tip="{Binding Player.MuteTooltip}"
+                                                IsVisible="{Binding Player.HasMultipleAudioTracks}"
+                                                ToolTip.Tip="{Binding Player.AudioTrackTooltip}"
+                                                ToolTip.Placement="Top"
+                                                ToolTip.VerticalOffset="-10">
+                                            <PathIcon Data="{StaticResource AudioTrackRegular}"
+                                                      Width="16" Height="16" />
+                                            <Button.Flyout>
+                                                <Flyout Placement="TopEdgeAlignedRight"
+                                                        Opened="OnVideoTrackFlyoutOpened"
+                                                        Closed="OnVideoTrackFlyoutClosed">
+                                                    <ThemeVariantScope RequestedThemeVariant="Dark">
+                                                        <StackPanel MinWidth="200" MaxWidth="340" Spacing="4">
+                                                            <TextBlock Text="Audio track"
+                                                                       FontSize="11"
+                                                                       FontWeight="SemiBold"
+                                                                       Classes="muted"
+                                                                       Margin="8 4 8 2" />
+                                                            <ScrollViewer MaxHeight="280">
+                                                                <ItemsControl ItemsSource="{Binding Player.AudioTracks}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
+                                                                            <Button Theme="{DynamicResource BorderlessButton}"
+                                                                                    HorizontalAlignment="Stretch"
+                                                                                    HorizontalContentAlignment="Stretch"
+                                                                                    Padding="8 5"
+                                                                                    Command="{Binding SelectCommand}"
+                                                                                    Click="OnTrackChoiceClick">
+                                                                                <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
+                                                                                    <PathIcon Grid.Column="0"
+                                                                                              Data="{StaticResource CheckmarkRegular}"
+                                                                                              Width="12" Height="12"
+                                                                                              Foreground="{DynamicResource SemiColorPrimary}"
+                                                                                              IsVisible="{Binding IsSelected}"
+                                                                                              VerticalAlignment="Center" />
+                                                                                    <TextBlock Grid.Column="1"
+                                                                                               Text="{Binding Label}"
+                                                                                               FontSize="12"
+                                                                                               TextTrimming="CharacterEllipsis"
+                                                                                               VerticalAlignment="Center" />
+                                                                                </Grid>
+                                                                            </Button>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </ScrollViewer>
+                                                        </StackPanel>
+                                                    </ThemeVariantScope>
+                                                </Flyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                        <Button x:Name="OverlaySubtitleTrackButton"
+                                                Classes="fullscreenAction"
+                                                Theme="{DynamicResource BorderlessButton}"
+                                                Focusable="False"
+                                                Padding="6"
+                                                IsVisible="{Binding Player.HasSubtitleTracks}"
+                                                ToolTip.Tip="{Binding Player.SubtitleTrackTooltip}"
                                                 ToolTip.Placement="Top"
                                                 ToolTip.VerticalOffset="-10">
                                             <Panel>
-                                                <PathIcon Width="15" Height="15"
-                                                          Data="{StaticResource SpeakerMuteRegular}"
-                                                          IsVisible="{Binding Player.IsVolumeOff}" />
-                                                <PathIcon Width="15" Height="15"
-                                                          Data="{StaticResource Speaker1Regular}"
-                                                          IsVisible="{Binding Player.IsVolumeLow}" />
-                                                <PathIcon Width="15" Height="15"
-                                                          Data="{StaticResource Speaker2Regular}"
-                                                          IsVisible="{Binding Player.IsVolumeHigh}" />
+                                                <PathIcon Data="{StaticResource ClosedCaptionRegular}"
+                                                          Width="16" Height="16"
+                                                          IsVisible="{Binding !Player.AreSubtitlesActive}" />
+                                                <PathIcon Data="{StaticResource ClosedCaptionRegular}"
+                                                          Width="16" Height="16"
+                                                          Foreground="{DynamicResource SemiColorPrimary}"
+                                                          IsVisible="{Binding Player.AreSubtitlesActive}" />
+                                            </Panel>
+                                            <Button.Flyout>
+                                                <Flyout Placement="TopEdgeAlignedRight"
+                                                        Opened="OnVideoTrackFlyoutOpened"
+                                                        Closed="OnVideoTrackFlyoutClosed">
+                                                    <ThemeVariantScope RequestedThemeVariant="Dark">
+                                                        <StackPanel MinWidth="200" MaxWidth="340" Spacing="4">
+                                                            <TextBlock Text="Captions"
+                                                                       FontSize="11"
+                                                                       FontWeight="SemiBold"
+                                                                       Classes="muted"
+                                                                       Margin="8 4 8 2" />
+                                                            <ScrollViewer MaxHeight="280">
+                                                                <ItemsControl ItemsSource="{Binding Player.SubtitleTracks}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="vm:MediaTrackChoiceViewModel">
+                                                                            <Button Theme="{DynamicResource BorderlessButton}"
+                                                                                    HorizontalAlignment="Stretch"
+                                                                                    HorizontalContentAlignment="Stretch"
+                                                                                    Padding="8 5"
+                                                                                    Command="{Binding SelectCommand}"
+                                                                                    Click="OnTrackChoiceClick">
+                                                                                <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
+                                                                                    <PathIcon Grid.Column="0"
+                                                                                              Data="{StaticResource CheckmarkRegular}"
+                                                                                              Width="12" Height="12"
+                                                                                              Foreground="{DynamicResource SemiColorPrimary}"
+                                                                                              IsVisible="{Binding IsSelected}"
+                                                                                              VerticalAlignment="Center" />
+                                                                                    <TextBlock Grid.Column="1"
+                                                                                               Text="{Binding Label}"
+                                                                                               FontSize="12"
+                                                                                               TextTrimming="CharacterEllipsis"
+                                                                                               VerticalAlignment="Center" />
+                                                                                </Grid>
+                                                                            </Button>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </ScrollViewer>
+                                                            <TextBlock Text="Text captions require VLC's freetype plugin on Linux."
+                                                                       IsVisible="{Binding Player.TextSubtitlesUnavailable}"
+                                                                       FontSize="11"
+                                                                       Classes="muted"
+                                                                       TextWrapping="Wrap"
+                                                                       Margin="8 2 8 4" />
+                                                        </StackPanel>
+                                                    </ThemeVariantScope>
+                                                </Flyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                        <Button x:Name="OverlaySyncDetailsButton"
+                                                Classes="fullscreenAction"
+                                                Theme="{DynamicResource BorderlessButton}"
+                                                Focusable="False"
+                                                Padding="6"
+                                                IsVisible="{Binding IsInNetworkedRoom}"
+                                                Command="{Binding ToggleSyncDetailsCommand}"
+                                                ToolTip.Tip="Sync details"
+                                                ToolTip.Placement="Top"
+                                                ToolTip.VerticalOffset="-10">
+                                            <Panel>
+                                                <PathIcon Data="{StaticResource InfoRegular}"
+                                                          Width="16" Height="16"
+                                                          IsVisible="{Binding !SyncDetails.IsOpen}" />
+                                                <PathIcon Data="{StaticResource InfoRegular}"
+                                                          Width="16" Height="16"
+                                                          Foreground="{DynamicResource SemiColorPrimary}"
+                                                          IsVisible="{Binding SyncDetails.IsOpen}" />
                                             </Panel>
                                         </Button>
-                                        <Slider x:Name="FullscreenVolumeSlider"
-                                                Width="84"
-                                                Minimum="0"
-                                                Maximum="100"
-                                                SmallChange="5"
-                                                LargeChange="10"
-                                                Value="{Binding Player.Volume, Mode=TwoWay}"
-                                                VerticalAlignment="Center"
-                                                ToolTip.Tip="Volume (scroll or Ctrl+↑/↓)"
+                                        <Button x:Name="OverlayWindowVideoButton"
+                                                Classes="fullscreenAction"
+                                                Theme="{DynamicResource BorderlessButton}"
+                                                Focusable="False"
+                                                Padding="6"
+                                                Command="{Binding MaximizeVideoCommand}"
+                                                ToolTip.Tip="{Binding MaximizeVideoTooltip}"
                                                 ToolTip.Placement="Top"
-                                                ToolTip.VerticalOffset="-10" />
-                                        <TextBlock Text="{Binding Player.VolumeText}"
-                                                   Foreground="White"
-                                                   FontFeatures="tnum"
-                                                   FontSize="12"
-                                                   MinWidth="34"
-                                                   TextAlignment="Right"
-                                                   VerticalAlignment="Center" />
+                                                ToolTip.VerticalOffset="-10">
+                                            <Panel>
+                                                <PathIcon Data="{StaticResource WindowMaximizeVideo}"
+                                                          Width="16" Height="16"
+                                                          IsVisible="{Binding !IsVideoWindowMaximized}" />
+                                                <PathIcon Data="{StaticResource WindowRestoreVideo}"
+                                                          Width="16" Height="16"
+                                                          IsVisible="{Binding IsVideoWindowMaximized}" />
+                                            </Panel>
+                                        </Button>
+                                        <Button x:Name="OverlayFullscreenVideoButton"
+                                                Classes="fullscreenAction"
+                                                Theme="{DynamicResource BorderlessButton}"
+                                                Focusable="False"
+                                                Padding="6"
+                                                Command="{Binding TheaterCommand}"
+                                                ToolTip.Tip="{Binding FullscreenVideoTooltip}"
+                                                ToolTip.Placement="Top"
+                                                ToolTip.VerticalOffset="-10">
+                                            <Panel>
+                                                <PathIcon Data="{StaticResource Expand}"
+                                                          Width="16" Height="16"
+                                                          IsVisible="{Binding !IsVideoFullscreen}" />
+                                                <PathIcon Data="{StaticResource Collapse}"
+                                                          Width="16" Height="16"
+                                                          IsVisible="{Binding IsVideoFullscreen}" />
+                                            </Panel>
+                                        </Button>
                                     </StackPanel>
-                                </Border>
-                            </Grid>
+                                </Grid>
+                            </StackPanel>
                         </Border>
                     </Panel>
                 </ThemeVariantScope>

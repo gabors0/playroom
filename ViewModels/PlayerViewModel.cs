@@ -61,6 +61,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private long _seekGuardUntilMs;
     private bool _disposed;
     private volatile int _loadVersion;
+    private long _soloStateVersion;
 
     private RoomSession? _session;
     private Playback? _roomPlayback;
@@ -111,7 +112,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private int _activeAudioTrackId = -1;
     private int _activeSubtitleTrackId = -1;
     private int _lastSelectedSubtitleTrackId = -1;
+    private bool _hasExplicitSubtitleChoice;
+    private SubtitleRestorePreference? _pendingSubtitleRestore;
     private bool _textSubtitlesUnavailable;
+
+    private sealed record SubtitleRestorePreference(int? TrackOrdinal, string? Label, bool ExplicitOff);
 
     // solo playback never reaches a room, so it reports the local member's own actions here
     internal event Action<PlaybackActivityKind, long>? SoloActivity;
@@ -626,6 +631,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        var hadPendingStart = _pendingStart is not null;
         CancelStart();
         _loadVersion++;
         _isSeeking = false;
@@ -633,18 +639,35 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _consecutiveDriftCorrections = 0;
         _lastAutoCorrectionDriftMs = 0;
         _videoKeyframeDriftFloorMs = 0;
+        var sameTrack = ReferenceEquals(CurrentTrack, track);
+        var sameVideoSource = sameTrack ||
+            (CurrentTrack is { Source.IsVideo: true } current &&
+             track.Source.IsVideo &&
+             state.PositionMs > 0 &&
+             string.Equals(current.Title, track.Title, StringComparison.Ordinal) &&
+             string.Equals(current.Artist, track.Artist, StringComparison.Ordinal));
         var wasPaused = _roomPlayback is { Playing: false } previous && previous.TrackId == state.TrackId;
         var enginePositionMs = EstimateEnginePositionMs();
         var resume = wasPaused && _roomPlayback?.PositionMs == state.PositionMs;
         _roomPlayback = state;
+        if (!sameVideoSource)
+        {
+            _pendingSubtitleRestore = null;
+        }
+
         if (_hasLoadedCurrentTrack)
         {
-            if (CurrentTrack != track || IsPlaying && !_mediaPlayer.IsPlaying)
+            if (!sameTrack || (IsPlaying && !_mediaPlayer.IsPlaying && !hadPendingStart))
             {
+                if (sameVideoSource)
+                {
+                    _pendingSubtitleRestore = CaptureSubtitlePreference();
+                }
+
                 _mediaPlayer.Stop();
                 _hasLoadedCurrentTrack = false;
             }
-            else if (_mediaPlayer.IsPlaying)
+            else if (_mediaPlayer.IsPlaying || hadPendingStart)
             {
                 _mediaPlayer.Pause();
                 _positionReport = null;
@@ -1006,6 +1029,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     {
         var position = Position;
         var playing = IsPlaying;
+        _pendingSubtitleRestore = CaptureSubtitlePreference();
         _mediaPlayer.Stop();
         CurrentTrack = replacement;
         SetPositionFromPlayer(position);
@@ -1030,8 +1054,10 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _lastSyncCorrection = null;
         ClearRecentAutoCorrections();
         _loadVersion++;
+        Interlocked.Increment(ref _soloStateVersion);
         _isSeeking = false;
         _hasLoadedCurrentTrack = false;
+        _pendingSubtitleRestore = null;
         _positionReport = null;
         _nextCorrectionMs = 0;
         _consecutiveDriftCorrections = 0;
@@ -1082,6 +1108,8 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         _activeSubtitleTrackId = trackId;
+        _hasExplicitSubtitleChoice = true;
+        _pendingSubtitleRestore = null;
         if (trackId >= 0)
         {
             _lastSelectedSubtitleTrackId = trackId;
@@ -1256,6 +1284,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         if (IsPlaying)
         {
+            Interlocked.Increment(ref _soloStateVersion);
             _mediaPlayer.Pause();
             IsPlaying = false;
             ReportSoloActivity(PlaybackActivityKind.Pause, (long)(_position * 1000));
@@ -1276,6 +1305,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
         if (_hasLoadedCurrentTrack)
         {
+            Interlocked.Increment(ref _soloStateVersion);
             ResetBufferingState();
             _mediaPlayer.Resume();
             IsPlaying = true;
@@ -1363,6 +1393,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         }
 
         _loadVersion++;
+        Interlocked.Increment(ref _soloStateVersion);
         _seekGuardUntilMs = startPosition is { TotalMilliseconds: > 0 }
             ? Environment.TickCount64 + SeekGuardMilliseconds
             : 0;
@@ -1591,9 +1622,11 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
     private void OnMediaPlaybackStateChanged(bool isPlaying)
     {
         var version = _loadVersion;
+        var stateVersion = Volatile.Read(ref _soloStateVersion);
         _dispatchToUi(() =>
         {
-            if (_disposed || version != _loadVersion || Session is not null || CurrentTrack is null)
+            if (_disposed || version != _loadVersion || stateVersion != Volatile.Read(ref _soloStateVersion) ||
+                Session is not null || CurrentTrack is null)
             {
                 return;
             }
@@ -1895,6 +1928,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _activeAudioTrackId = -1;
         _activeSubtitleTrackId = -1;
         _lastSelectedSubtitleTrackId = -1;
+        _hasExplicitSubtitleChoice = false;
         _textSubtitlesUnavailable = false;
 
         if (hadAudio)
@@ -1968,6 +2002,47 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(TextSubtitlesUnavailable));
         OnPropertyChanged(nameof(AudioTrackTooltip));
         OnPropertyChanged(nameof(SubtitleTrackTooltip));
+
+        if (_pendingSubtitleRestore is { } restore && SubtitleTracks.Count > 1)
+        {
+            _pendingSubtitleRestore = null;
+            if (restore.ExplicitOff)
+            {
+                if (_activeSubtitleTrackId >= 0)
+                {
+                    SelectSubtitleTrack(-1);
+                }
+            }
+            else
+            {
+                var realTracks = SubtitleTracks.Where(t => !t.IsOff).ToList();
+                var target = (!string.IsNullOrEmpty(restore.Label)
+                                 ? realTracks.FirstOrDefault(t => string.Equals(t.Label, restore.Label, StringComparison.OrdinalIgnoreCase))
+                                 : null)
+                             ?? (restore.TrackOrdinal is >= 0 and var ordinal && ordinal < realTracks.Count
+                                 ? realTracks[ordinal]
+                                 : realTracks.FirstOrDefault());
+                if (target is not null && target.Id != _activeSubtitleTrackId)
+                {
+                    SelectSubtitleTrack(target.Id);
+                }
+            }
+        }
+    }
+
+    private SubtitleRestorePreference? CaptureSubtitlePreference()
+    {
+        if (_activeSubtitleTrackId >= 0)
+        {
+            var realTracks = SubtitleTracks.Where(t => !t.IsOff).ToList();
+            var ordinal = realTracks.FindIndex(t => t.Id == _activeSubtitleTrackId);
+            var label = ordinal >= 0 ? realTracks[ordinal].Label : null;
+            return new SubtitleRestorePreference(ordinal >= 0 ? ordinal : null, label, ExplicitOff: false);
+        }
+
+        return _hasExplicitSubtitleChoice
+            ? new SubtitleRestorePreference(null, null, ExplicitOff: true)
+            : null;
     }
 
     private void UpdateMediaQualityText()

@@ -63,6 +63,7 @@ internal static class BugFixChecks
         await CheckArrowKeyPassthroughAndHttpDropAsync(directory);
         await CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(directory);
         await CheckFullscreenTabCannotFocusHiddenUiAsync(directory);
+        await CheckSpacePauseAfterClickingVideoAndSubtitlePersistenceAsync(directory);
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -2258,6 +2259,122 @@ internal static class BugFixChecks
         }
     }
 
+    // clicking the inline video or non-focusable chrome unfocuses text inputs so Space pauses,
+    // and double-seeking or reloading the same video preserves caption selection
+    private static async Task CheckSpacePauseAfterClickingVideoAndSubtitlePersistenceAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "space-subs.json"));
+        var player = new TestMediaPlayer();
+        using var vm = new MainWindowViewModel(() => { }, player, settings);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            var video = Path.Combine(directory.FullName, "space-subs.mp4");
+            File.WriteAllBytes(video, [0x00, 0x00, 0x00, 0x18]);
+
+            vm.CreateRoomCommand.Execute(null);
+            await vm.AddLocalFilesAsync([video]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.IsPlaying && vm.Player.HasVideo && vm.CanSeek, "space-subs video playing");
+
+            var wideMain = window.FindControl<Grid>("WideMainContent")!;
+            var queueLinkBox = wideMain.GetVisualDescendants().OfType<TextBox>()
+                .First(tb => tb.Name == "QueueLinkBox" && tb.IsEffectivelyVisible);
+            var inlineVideo = wideMain.GetVisualDescendants().OfType<Border>()
+                .First(b => b.Classes.Contains("videoSurface") && b.IsEffectivelyVisible);
+
+            // 1. Space does not pause while typing inside QueueLinkBox, then immediately pauses after clicking the video
+            queueLinkBox.Focus();
+            Dispatcher.UIThread.RunJobs();
+            Check(ReferenceEquals(window.FocusManager?.GetFocusedElement(), queueLinkBox), "QueueLinkBox focused");
+
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.Player.IsPlaying, "Space while QueueLinkBox focused did not pause playback");
+
+            var videoCenter = inlineVideo.TranslatePoint(
+                new Point(inlineVideo.Bounds.Width / 2, inlineVideo.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(videoCenter, MouseButton.Left);
+            window.MouseUp(videoCenter, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Check(!ReferenceEquals(window.FocusManager?.GetFocusedElement(), queueLinkBox),
+                "clicking inline video cleared QueueLinkBox focus");
+
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Check(!vm.Player.IsPlaying, "Space paused video immediately after clicking inline video");
+
+            // resume for subtitle persistence checks
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            await Until(() => vm.Player.IsPlaying && player.IsPlaying, "video resumed for subtitle persistence checks");
+
+            // 2. Rapid double-seek in a room does not Stop() the player or drop active captions
+            var subs = new MediaTracksSnapshot(
+                AudioTracks: [new MediaTrackOption(1, "English", "en", "AAC")],
+                ActiveAudioTrackId: 1,
+                SubtitleTracks:
+                [
+                    new MediaTrackOption(-1, "Off", IsOff: true),
+                    new MediaTrackOption(3, "English (auto)", "en", "Timed Text"),
+                ],
+                ActiveSubtitleTrackId: -1);
+            player.RaiseTracks(subs);
+            Dispatcher.UIThread.RunJobs();
+
+            Check(vm.Player.SelectSubtitleTrack(3) && vm.Player.AreSubtitlesActive, "enabled English auto-captions");
+            var stopsBefore = player.StopCount;
+
+            // two rapid seeks within StartLeadMs (350 ms)
+            vm.SeekBy(5);
+            Dispatcher.UIThread.RunJobs();
+            vm.SeekBy(5);
+            Dispatcher.UIThread.RunJobs();
+
+            await Until(() => player.IsPlaying, "double-seek finished scheduled resume");
+            Check(player.StopCount == stopsBefore,
+                $"rapid double-seek did not stop/reload loaded video (stops={player.StopCount - stopsBefore})");
+            Check(vm.Player.AreSubtitlesActive, "rapid double-seek kept captions active");
+
+            // 3. Same-video quality replacement (ReplaceLocalVideo) restores active captions when tracks re-arrive
+            vm.LeaveRoomCommand.Execute(null);
+            vm.SetLocalMode(true);
+            await vm.AddLocalFilesAsync([video]);
+            vm.PlayTrackCommand.Execute(vm.Queue[0]);
+            await Until(() => vm.Player.IsPlaying && vm.Player.HasVideo, "solo video playing");
+
+            player.RaiseTracks(subs);
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.Player.SelectSubtitleTrack(3) && vm.Player.AreSubtitlesActive, "solo captions enabled");
+
+            var meta = new TrackMetadata(vm.Queue[0].Title, vm.Queue[0].Artist, vm.Queue[0].Album,
+                vm.Queue[0].Duration, vm.Queue[0].FileName);
+            var replacement = new QueueTrackViewModel(MediaSource.FromFile(video), meta, vm.UserName);
+            vm.Player.ReplaceLocalVideo(replacement);
+            Dispatcher.UIThread.RunJobs();
+            // LibVLC opens the replacement with default active subtitle -1
+            player.RaiseTracks(subs);
+            Dispatcher.UIThread.RunJobs();
+            Check(vm.Player.AreSubtitlesActive && player.LastSubtitleTrackId == 3,
+                $"ReplaceLocalVideo restored caption track 3 (active={vm.Player.AreSubtitlesActive}, last={player.LastSubtitleTrackId})");
+
+            // 4. Stale PlaybackStateChanged(true) queued before solo Space pause cannot overwrite IsPlaying back to true
+            player.RaisePlaybackState(true);
+            vm.Player.PlayPauseCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Check(!vm.Player.IsPlaying, "stale solo PlaybackStateChanged(true) did not undo Space pause");
+
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private sealed class TestMediaPlayer : IMediaPlayer
     {
         public bool IsAvailable => true;
@@ -2299,8 +2416,12 @@ internal static class BugFixChecks
             PlaybackStateChanged?.Invoke(true);
         }
 
+        public int StopCount { get; private set; }
+        public int LastSubtitleTrackId { get; private set; } = -1;
+
         public void Stop()
         {
+            StopCount++;
             IsPlaying = false;
             Position = TimeSpan.Zero;
             PlaybackStateChanged?.Invoke(false);
@@ -2314,8 +2435,14 @@ internal static class BugFixChecks
 
         public void SetVolume(int volume) { }
         public void SetMute(bool isMuted) { }
-        public bool SetSubtitleTrack(int trackId) => true;
+        public bool SetSubtitleTrack(int trackId)
+        {
+            LastSubtitleTrackId = trackId;
+            return true;
+        }
         public void Dispose() { }
+
+        public void RaisePlaybackState(bool playing) => PlaybackStateChanged?.Invoke(playing);
 
         public void SetDuration(TimeSpan duration)
         {

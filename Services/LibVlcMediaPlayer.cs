@@ -45,6 +45,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
     private int _volume = 50;
     private bool _isMuted;
     private int _subtitleScale = AppSettings.DefaultSubtitleScale;
+    private int? _desiredSubtitleTrackId;
+    private long _localSubtitleWriteUntilMs;
+    private int _subtitleRestoreRetries;
     private long? _pendingSeekMs;
     private long? _startupSeekTargetMs;
     private long _startupSeekGuardUntilMs;
@@ -241,6 +244,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             clearTracks = !_lastTracks.ContentEquals(MediaTracksSnapshot.Empty);
             _lastTracks = MediaTracksSnapshot.Empty;
             _lastTracksProbeTickMs = 0;
+            _desiredSubtitleTrackId = null;
+            _localSubtitleWriteUntilMs = 0;
+            _subtitleRestoreRetries = 0;
             _position = startPosition is { TotalMilliseconds: > 0 } start ? start : TimeSpan.Zero;
             _duration = TimeSpan.Zero;
             _pendingSeekMs = startPosition is { TotalMilliseconds: > 0 } s
@@ -388,6 +394,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             clearTracks = !_lastTracks.ContentEquals(MediaTracksSnapshot.Empty);
             _lastTracks = MediaTracksSnapshot.Empty;
             _lastTracksProbeTickMs = 0;
+            _desiredSubtitleTrackId = null;
+            _localSubtitleWriteUntilMs = 0;
+            _subtitleRestoreRetries = 0;
             Frames.Reset();
         }
 
@@ -528,6 +537,9 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             applied = _mediaPlayer.SetSpu(trackId);
             if (applied)
             {
+                _desiredSubtitleTrackId = trackId;
+                _localSubtitleWriteUntilMs = Environment.TickCount64 + 1000;
+                _subtitleRestoreRetries = 3;
                 tracksUpdate = TryExtractTracksLocked(subtitleOverride: trackId);
             }
         }
@@ -680,6 +692,17 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
             {
                 if (_disposed || gen != Volatile.Read(ref _playbackId))
                 {
+                    return;
+                }
+
+                // re-assert pause if LibVLC dropped SetPause(true) while buffering or seeking
+                if (!_wantPlaying)
+                {
+                    if (_mediaPlayer?.State is VLCState.Playing or VLCState.Buffering)
+                    {
+                        _mediaPlayer.SetPause(true);
+                    }
+
                     return;
                 }
 
@@ -876,6 +899,11 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
                 _appliedBufferingSeq = seq;
                 changed = _isBuffering != buffering;
                 _isBuffering = buffering;
+
+                if (!buffering && !_wantPlaying && _mediaPlayer?.State is VLCState.Playing or VLCState.Buffering)
+                {
+                    _mediaPlayer.SetPause(true);
+                }
             }
 
             if (changed)
@@ -1282,7 +1310,26 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
 
         if (_lastTracks.AudioTracks.Count > 0 || _lastTracks.SubtitleTracks.Count > 0)
         {
-            return false;
+            if (_desiredSubtitleTrackId is not { } desired)
+            {
+                return false;
+            }
+
+            var nowSpu = Environment.TickCount64;
+            if (nowSpu - _lastTracksProbeTickMs < 1000)
+            {
+                return false;
+            }
+
+            _lastTracksProbeTickMs = nowSpu;
+            try
+            {
+                return _mediaPlayer.Spu != desired;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         var now = Environment.TickCount64;
@@ -1374,6 +1421,51 @@ public sealed class LibVlcMediaPlayer : IMediaPlayer
         if (resolvedSpu < 0 || !subtitleTracks.Exists(t => t.Id == resolvedSpu))
         {
             resolvedSpu = -1;
+        }
+
+        // keep active or user-chosen subtitles from silently turning off after async SetSpu races, seeks, or ES flushes
+        if (subtitleOverride is null)
+        {
+            if (_desiredSubtitleTrackId is null)
+            {
+                if (resolvedSpu >= 0)
+                {
+                    _desiredSubtitleTrackId = resolvedSpu;
+                    _subtitleRestoreRetries = 3;
+                }
+            }
+            else if (_desiredSubtitleTrackId.Value is var desired &&
+                     (desired == -1 || subtitleTracks.Exists(t => t.Id == desired)))
+            {
+                if (resolvedSpu == desired)
+                {
+                    _localSubtitleWriteUntilMs = 0;
+                    _subtitleRestoreRetries = 3;
+                }
+                else
+                {
+                    var now = Environment.TickCount64;
+                    if (now <= _localSubtitleWriteUntilMs)
+                    {
+                        resolvedSpu = desired;
+                    }
+                    else if (_subtitleRestoreRetries > 0)
+                    {
+                        _subtitleRestoreRetries--;
+                        _localSubtitleWriteUntilMs = now + 1000;
+                        try
+                        {
+                            _mediaPlayer.SetSpu(desired);
+                        }
+                        catch
+                        {
+                            // ignore transient LibVLC errors while re-asserting subtitle selection
+                        }
+
+                        resolvedSpu = desired;
+                    }
+                }
+            }
         }
 
         var snapshot = new MediaTracksSnapshot(

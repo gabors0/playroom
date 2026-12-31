@@ -56,6 +56,7 @@ public partial class MainWindow : Window
         FullscreenVideoOverlay.AddHandler(PointerWheelChangedEvent, OnFullscreenInput, RoutingStrategies.Tunnel, true);
         FullscreenControls.AddHandler(KeyDownEvent, OnFullscreenControlKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
 
+        AddHandler(PointerPressedEvent, OnWindowPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel);
 
@@ -316,6 +317,31 @@ public partial class MainWindow : Window
         {
             _activeTrackFlyout = null;
         }
+
+        if (_viewModel?.ShowVideoLarge == true && _openVideoTrackFlyouts == 0)
+        {
+            FocusFullscreenOverlay();
+        }
+    }
+
+    // clear focus from text inputs when clicking non-text controls (such as the inline video or transport buttons)
+    // so Space immediately toggles playback instead of typing into the previously focused input
+    private void OnWindowPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!IsTextInputFocused())
+        {
+            return;
+        }
+
+        if (e.Source is Visual source &&
+            (source.FindAncestorOfType<TextBox>(includeSelf: true) is not null ||
+             source.FindAncestorOfType<AutoCompleteBox>(includeSelf: true) is not null ||
+             source.FindAncestorOfType<NumericUpDown>(includeSelf: true) is not null))
+        {
+            return;
+        }
+
+        FocusManager?.Focus(null);
     }
 
     private void OnTrackChoiceClick(object? sender, RoutedEventArgs e)

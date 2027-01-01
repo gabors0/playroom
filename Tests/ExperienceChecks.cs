@@ -1240,6 +1240,20 @@ internal static class ExperienceChecks
         await SaveAsync("setup-doki");
         window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
         await SaveAsync("settings");
+
+        // the same page for someone with saved Jellyfin servers
+        var saved = new JsonSettingsService(Path.Combine(folder, "jellyfin-preview.json"));
+        saved.Save(new AppSettings("Alex", Theme: ThemePreference.Dark, JellyfinServers:
+        [
+            new("one", "Living room", "https://media.example.com", "u1", "alex", "token"),
+            new("two", "Attic", "http://192.168.1.10:8096", "u2", "alex", "token"),
+        ]));
+        using var signedIn = new MainWindowViewModel(() => { }, null, saved);
+        window.DataContext = signedIn;
+        await SaveAsync("settings-jellyfin");
+        signedIn.IsAddingJellyfinServer = true;
+        await SaveAsync("settings-jellyfin-add");
+        window.DataContext = vm;
     }
 
     // a small room with automatic name colors in the member list, chat and activity label, then the color picker

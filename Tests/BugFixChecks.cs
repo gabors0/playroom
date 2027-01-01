@@ -39,7 +39,7 @@ internal static class BugFixChecks
         await CheckAccessibilityAndTruncationTooltipsAsync(directory);
         await CheckHiddenVideoScreenStopsTimerAsync(directory);
         CheckSystemAccentRefreshNotifiesProperties(directory);
-        await CheckJellyfinCardUsesCardBackgroundAsync(directory);
+        await CheckJellyfinServerListAsync(directory);
         await CheckWebRtcConcurrentControlAndFileFlowControlAsync();
         await CheckNonLeftClickOnSeekSliderIgnoredAsync(directory);
         await CheckQueuedLinkDrainsAfterSingleImportAsync(directory);
@@ -942,8 +942,8 @@ internal static class BugFixChecks
             $"RefreshSystemAccent raised PropertyChanged for all system accent properties ({string.Join(", ", changed)})");
     }
 
-    // bug 14: Jellyfin server cards use PlayroomCardBackground so they do not double-stack PlayroomSurfaceBackground
-    private static async Task CheckJellyfinCardUsesCardBackgroundAsync(DirectoryInfo directory)
+    // bug 14: saved Jellyfin servers are plain evenly spaced rows that stack no surface over a background image
+    private static async Task CheckJellyfinServerListAsync(DirectoryInfo directory)
     {
         var settingsPath = Path.Combine(directory.FullName, "bug14-jellyfin-card.json");
         var settings = new JsonSettingsService(settingsPath);
@@ -952,6 +952,7 @@ internal static class BugFixChecks
             JellyfinServers =
             [
                 new JellyfinServerProfile("srv1", "Home Jellyfin", "http://192.168.1.50:8096", "u1", "Alice", "tok123"),
+                new JellyfinServerProfile("srv2", "Cloud", "https://media.example.com", "u2", "Bob", "tok456"),
             ],
         });
 
@@ -967,12 +968,32 @@ internal static class BugFixChecks
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
 
-            var card = window.GetVisualDescendants().OfType<Border>()
-                .Single(b => b.Name == "JellyfinServerCard" && b.IsEffectivelyVisible);
-            var cardBrush = (ISolidColorBrush)window.FindResource("PlayroomCardBackground")!;
-            var surfaceBrush = (ISolidColorBrush)window.FindResource("PlayroomSurfaceBackground")!;
-            Check(card.Background is ISolidColorBrush actual && actual.Color == cardBrush.Color && actual.Color != surfaceBrush.Color,
-                $"Jellyfin server card uses PlayroomCardBackground ({(card.Background as ISolidColorBrush)?.Color}) instead of stacking PlayroomSurfaceBackground ({surfaceBrush.Color})");
+            var list = window.GetVisualDescendants().OfType<ItemsControl>()
+                .Single(c => c.Name == "JellyfinServerList" && c.IsEffectivelyVisible);
+            var form = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "JellyfinSignInForm" &&
+                p.GetVisualParent() == list.GetVisualParent());
+            Check(!list.GetVisualDescendants().OfType<Border>().Any(b => b.TemplatedParent is null && b.Background is not null),
+                "Jellyfin server rows add no surface of their own");
+            Check(vm.JellyfinServers[0].Subtitle == "Alice · http://192.168.1.50:8096" &&
+                  vm.JellyfinServers[1].Subtitle == "Bob · media.example.com", "server rows only shorten https addresses");
+            Check(!form.IsVisible, "the sign-in form folds away once a server is saved");
+
+            vm.IsAddingJellyfinServer = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var rows = list.GetVisualDescendants().OfType<Grid>().Where(g => g.DataContext is JellyfinServerItemViewModel).ToArray();
+            double Top(Control control) => control.TranslatePoint(default, window)!.Value.Y;
+            var fold = ((Panel)list.GetVisualParent()!).Children.OfType<ToggleButton>().Single();
+            var gaps = new[]
+            {
+                Top(rows[1]) - Top(rows[0]) - rows[0].Bounds.Height,
+                Top(fold) - Top(rows[1]) - rows[1].Bounds.Height,
+                Top(form) - Top(fold) - fold.Bounds.Height,
+            };
+            Check(form.IsVisible && gaps.All(gap => Math.Abs(gap - 8) < 1),
+                $"Jellyfin rows, fold and form are evenly spaced ({string.Join(", ", gaps.Select(g => g.ToString("F0")))})");
+            foreach (var server in vm.JellyfinServers.ToArray()) server.RemoveCommand.Execute(null);
+            Check(vm.ShowJellyfinSignIn && !vm.IsAddingJellyfinServer, "removing the last server brings the form back");
 
             vm.ClearCustomBackgroundCommand.Execute(null);
         }

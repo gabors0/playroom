@@ -1966,60 +1966,65 @@
                             <views:InfoTip Text="Sign in to a Jellyfin server to paste track, album, playlist or video links in rooms. Friends signed in to the same server stream directly; everyone else receives chunks through the room. Tokens stay on this device." />
                         </StackPanel>
                         <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
-                        <ItemsControl ItemsSource="{Binding JellyfinServers}"
+                        <ItemsControl x:Name="JellyfinServerList"
+                                      ItemsSource="{Binding JellyfinServers}"
                                       IsVisible="{Binding HasJellyfinServers}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:JellyfinServerItemViewModel">
-                                    <Border x:Name="JellyfinServerCard"
-                                            Background="{DynamicResource PlayroomCardBackground}"
-                                            BorderBrush="{DynamicResource SemiColorBorder}"
-                                            BorderThickness="1"
-                                            CornerRadius="6"
-                                            Padding="10 7"
-                                            Margin="0 0 0 6">
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                            <StackPanel Spacing="2" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding ServerName}"
-                                                           FontWeight="SemiBold"
-                                                           FontSize="13"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding ServerName}" />
-                                                <TextBlock Text="{Binding Subtitle}"
-                                                           Classes="muted"
-                                                           FontSize="11"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding Subtitle}" />
-                                            </StackPanel>
-                                            <Button Grid.Column="1"
-                                                    Content="Remove"
-                                                    Command="{Binding RemoveCommand}"
-                                                    VerticalAlignment="Center" />
-                                        </Grid>
-                                    </Border>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding ServerName}"
+                                                       FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding ServerName}" />
+                                            <TextBlock Text="{Binding Subtitle}"
+                                                       Classes="muted"
+                                                       FontSize="12"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding BaseUrl}" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Content="Remove"
+                                                Command="{Binding RemoveCommand}"
+                                                VerticalAlignment="Center" />
+                                    </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <TextBox Text="{Binding JellyfinUrlDraft, Mode=TwoWay}"
-                                 MaxLength="512"
-                                 PlaceholderText="Server URL (e.g. https://media.example.com or http://192.168.1.10:8096)" />
-                        <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
-                            <TextBox Grid.Column="0"
-                                     Text="{Binding JellyfinUsernameDraft, Mode=TwoWay}"
-                                     MaxLength="128"
-                                     PlaceholderText="Username" />
-                            <TextBox Grid.Column="1"
-                                     Text="{Binding JellyfinPasswordDraft, Mode=TwoWay}"
-                                     MaxLength="256"
-                                     PasswordChar="•"
-                                     PlaceholderText="Password">
-                                <TextBox.KeyBindings>
-                                    <KeyBinding Gesture="Enter" Command="{Binding SignInJellyfinCommand}" />
-                                </TextBox.KeyBindings>
-                            </TextBox>
-                            <Button Grid.Column="2"
-                                    Content="{Binding JellyfinSignInLabel}"
-                                    Command="{Binding SignInJellyfinCommand}" />
-                        </Grid>
+                        <ToggleButton Classes="fold"
+                                      IsVisible="{Binding HasJellyfinServers}"
+                                      IsChecked="{Binding IsAddingJellyfinServer, Mode=TwoWay}"
+                                      Content="Add another server" />
+                        <StackPanel x:Name="JellyfinSignInForm"
+                                    Spacing="8"
+                                    IsVisible="{Binding ShowJellyfinSignIn}">
+                            <TextBox Text="{Binding JellyfinUrlDraft, Mode=TwoWay}"
+                                     MaxLength="512"
+                                     PlaceholderText="Server address, e.g. https://media.example.com" />
+                            <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                                <TextBox Grid.Column="0"
+                                         Text="{Binding JellyfinUsernameDraft, Mode=TwoWay}"
+                                         MaxLength="128"
+                                         PlaceholderText="Username" />
+                                <TextBox Grid.Column="1"
+                                         Text="{Binding JellyfinPasswordDraft, Mode=TwoWay}"
+                                         MaxLength="256"
+                                         PasswordChar="•"
+                                         PlaceholderText="Password">
+                                    <TextBox.KeyBindings>
+                                        <KeyBinding Gesture="Enter" Command="{Binding SignInJellyfinCommand}" />
+                                    </TextBox.KeyBindings>
+                                </TextBox>
+                                <Button Grid.Column="2"
+                                        Content="{Binding JellyfinSignInLabel}"
+                                        Command="{Binding SignInJellyfinCommand}" />
+                            </Grid>
+                        </StackPanel>
                         <TextBlock FontSize="12"
                                    Text="{Binding JellyfinFeedback}"
                                    IsVisible="{Binding HasJellyfinFeedback}"

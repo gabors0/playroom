@@ -28,7 +28,8 @@ public sealed class JellyfinServerItemViewModel : ViewModelBase
     public string ServerName { get; }
     public string BaseUrl { get; }
     public string UserName { get; }
-    public string Subtitle => $"{UserName}  ·  {BaseUrl}";
+    // plain http stays visible because it is worth noticing
+    public string Subtitle => $"{UserName} · {(BaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? BaseUrl[8..] : BaseUrl)}";
     public ICommand RemoveCommand { get; }
 }
 
@@ -41,10 +42,26 @@ public partial class MainWindowViewModel
     private string _jellyfinPasswordDraft = "";
     private string _jellyfinFeedback = "";
     private bool _isSigningInJellyfin;
+    private bool _isAddingJellyfinServer;
 
     public ObservableCollection<JellyfinServerItemViewModel> JellyfinServers { get; } = new();
 
     public bool HasJellyfinServers => JellyfinServers.Count > 0;
+
+    // one server is enough for most people, so the form folds away once it is saved
+    public bool IsAddingJellyfinServer
+    {
+        get => _isAddingJellyfinServer;
+        set
+        {
+            if (SetProperty(ref _isAddingJellyfinServer, value))
+            {
+                OnPropertyChanged(nameof(ShowJellyfinSignIn));
+            }
+        }
+    }
+
+    public bool ShowJellyfinSignIn => !HasJellyfinServers || IsAddingJellyfinServer;
 
     public string JellyfinUrlDraft
     {
@@ -134,7 +151,10 @@ public partial class MainWindowViewModel
             JellyfinServers.Add(new JellyfinServerItemViewModel(profile, RemoveJellyfinServer));
         }
 
+        // the fold starts closed again after every sign-in or removal
+        IsAddingJellyfinServer = false;
         OnPropertyChanged(nameof(HasJellyfinServers));
+        OnPropertyChanged(nameof(ShowJellyfinSignIn));
         OnPropertyChanged(nameof(ShowImportFormat));
         OnPropertyChanged(nameof(ImportLabel));
     }

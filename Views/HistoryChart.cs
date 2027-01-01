@@ -10,7 +10,7 @@ using playroom.ViewModels;
 namespace playroom.Views;
 
 /// <summary>
-/// Small line chart of recent samples with a faint area, an optional dashed reference line, shaded stalls
+/// Small line chart of recent samples with an optional dashed reference line, shaded stalls
 /// and a crosshair. The surrounding view shows the title, current value and range as text.
 /// </summary>
 public sealed class HistoryChart : Control
@@ -99,7 +99,7 @@ public sealed class HistoryChart : Control
         if (data.Reference is { } reference)
         {
             var y = Y(data, reference);
-            context.DrawLine(new Pen(ReferenceBrush, 1.5, new ImmutableDashStyle([3, 2], 0)),
+            context.DrawLine(new Pen(ReferenceBrush, 1, new ImmutableDashStyle([3, 2], 0)),
                 new Point(0, y), new Point(Bounds.Width, y));
         }
 
@@ -156,7 +156,7 @@ public sealed class HistoryChart : Control
 
     private void DrawValues(DrawingContext context, HistoryChartData data)
     {
-        var pen = new Pen(LineBrush, 2, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        var pen = new Pen(LineBrush, 1.25, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
         var start = 0;
         while (start < data.Points.Count)
         {
@@ -188,30 +188,15 @@ public sealed class HistoryChart : Control
         }
 
         var line = new StreamGeometry();
-        var area = new StreamGeometry();
-        using (var lineContext = line.Open())
-        using (var areaContext = area.Open())
+        using (var figure = line.Open())
         {
-            var zero = Y(data, 0);
-            var first = Position(data, data.Points[start]);
-            lineContext.BeginFigure(first, false);
-            areaContext.BeginFigure(new Point(first.X, zero), true);
-            areaContext.LineTo(first);
+            figure.BeginFigure(Position(data, data.Points[start]), false);
             for (var i = start + 1; i <= end; i++)
             {
-                var point = Position(data, data.Points[i]);
-                lineContext.LineTo(point);
-                areaContext.LineTo(point);
+                figure.LineTo(Position(data, data.Points[i]));
             }
 
-            areaContext.LineTo(new Point(X(data, data.Points[end].TickMs), zero));
-            lineContext.EndFigure(false);
-            areaContext.EndFigure(true);
-        }
-
-        using (context.PushOpacity(0.12))
-        {
-            context.DrawGeometry(LineBrush, null, area);
+            figure.EndFigure(false);
         }
 
         context.DrawGeometry(null, pen, line);
@@ -248,9 +233,11 @@ public sealed class HistoryChart : Control
     private double X(HistoryChartData data, long tick) =>
         (tick - data.StartTickMs) / (double)Math.Max(1, data.EndTickMs - data.StartTickMs) * Bounds.Width;
 
-    // keep the 2px line fully visible at both ends of the range
+    // strips stack without gaps, so keep lines away from the neighbours above and below
+    private const double Inset = 5;
+
     private double Y(HistoryChartData data, double value) =>
-        1 + (data.Maximum - value) / (data.Maximum - data.Minimum) * Math.Max(0, Bounds.Height - 2);
+        Inset + (data.Maximum - value) / (data.Maximum - data.Minimum) * Math.Max(0, Bounds.Height - 2 * Inset);
 
     private static double Snap(double value) => Math.Floor(value) + 0.5;
 }

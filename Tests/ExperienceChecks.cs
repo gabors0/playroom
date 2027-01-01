@@ -1168,7 +1168,7 @@ internal static class ExperienceChecks
             await SaveAsync("expanded-idle");
         }
         vm.LeaveRoomCommand.Execute(null);
-        await PreviewSyncDetailsAsync(vm, sample ?? audio, folder, SaveAsync);
+        await PreviewSyncDetailsAsync(vm, window, sample ?? audio, folder, SaveAsync);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
         vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
         window.Width = 560;
@@ -1224,7 +1224,7 @@ internal static class ExperienceChecks
     }
 
     // joins a real room as a guest, then fills the two minutes before it with made-up numbers for the charts
-    private static async Task PreviewSyncDetailsAsync(MainWindowViewModel vm, string media, string folder,
+    private static async Task PreviewSyncDetailsAsync(MainWindowViewModel vm, MainWindow window, string media, string folder,
         Func<string, Task> saveAsync)
     {
         using var engine = new LibVlcMediaPlayer();
@@ -1281,6 +1281,10 @@ internal static class ExperienceChecks
         vm.SyncDetails.Charts[0].HoverTick = vm.SyncDetails.History.Samples[60].TickMs;
         await saveAsync("sync-hover");
         vm.SyncDetails.Charts[0].HoverTick = null;
+        var rows = window.FindControl<Border>("SyncDetailsPanel")!.GetVisualDescendants().OfType<ScrollViewer>().First();
+        rows.ScrollToEnd();
+        await saveAsync("sync-rows");
+        rows.ScrollToHome();
         if (vm.Player.HasVideo)
         {
             vm.ShowVideoLarge = true;

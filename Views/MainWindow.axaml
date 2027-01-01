@@ -855,8 +855,15 @@
                 <Grid Margin="12"
                       MaxWidth="560"
                       VerticalAlignment="Center"
-                      RowDefinitions="Auto,Auto">
-                    <WrapPanel Grid.Row="0" HorizontalAlignment="Center">
+                      RowDefinitions="Auto,Auto,Auto">
+                    <TextBlock Grid.Row="0"
+                               Text="Welcome!"
+                               HorizontalAlignment="Center"
+                               FontSize="24"
+                               FontWeight="SemiBold"
+                               Margin="0 0 0 20" />
+
+                    <WrapPanel Grid.Row="1" HorizontalAlignment="Center">
                         <StackPanel Width="252" Margin="10 12"
                                     IsEnabled="{Binding !IsConnecting}"
                                     VerticalAlignment="Top"
@@ -1017,7 +1024,7 @@
                         </StackPanel>
                     </WrapPanel>
 
-                    <StackPanel Grid.Row="1"
+                    <StackPanel Grid.Row="2"
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Center"
                                 Spacing="6"

@@ -152,33 +152,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public bool ShowStatusMediaQuality =>
         ShowMediaQuality && Player.HasCurrentTrack && !string.IsNullOrEmpty(Player.MediaQualityText);
 
-    // local text-subtitle scale percentage applied to LibVLC (50% to 200%, default 100%)
-    private int _subtitleScale = AppSettings.DefaultSubtitleScale;
-
-    public double SubtitleScale
-    {
-        get => _subtitleScale;
-        set
-        {
-            var clamped = Math.Clamp((int)Math.Round(value), AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale);
-            if (SetProperty(ref _subtitleScale, clamped))
-            {
-                Player.SetSubtitleScale(clamped);
-                SaveSettings(_settings with { SubtitleScale = clamped });
-                OnPropertyChanged(nameof(SubtitleScaleText));
-                OnPropertyChanged(nameof(CanResetSubtitleScale));
-                _resetSubtitleScaleCommand.NotifyCanExecuteChanged();
-            }
-        }
-    }
-
-    public string SubtitleScaleText => $"{_subtitleScale}%";
-
-    public bool CanResetSubtitleScale => _subtitleScale != AppSettings.DefaultSubtitleScale;
-
-    private RelayCommand _resetSubtitleScaleCommand = null!;
-    public ICommand ResetSubtitleScaleCommand => _resetSubtitleScaleCommand;
-
     // the room this app is in, or null on the join screen
     private RoomViewModel? _currentRoom;
 
@@ -533,10 +506,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _customAccentDraft = _customAccent;
         _isLocalMode = _settings.LocalMode;
         _showMediaQuality = _settings.ShowMediaQuality;
-        _subtitleScale = _settings.SubtitleScale;
-        _resetSubtitleScaleCommand = new RelayCommand(
-            () => SubtitleScale = AppSettings.DefaultSubtitleScale,
-            () => CanResetSubtitleScale);
+        InitializeSubtitles();
         InitializeStudio(mediaPlayer);
         InitializeDoki();
         InitializeUpdates();
@@ -544,7 +514,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
-        Player.SetSubtitleScale(_subtitleScale);
+        Player.SetSubtitleStyle(CurrentSubtitleStyle);
         Player.ErrorOccurred += ShowStatusError;
         Player.SoloActivity += OnSoloActivity;
         Player.PropertyChanged += (_, args) =>

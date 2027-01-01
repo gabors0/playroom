@@ -58,6 +58,7 @@ internal static class BugFixChecks
         await CheckSearchControlsDisabledDuringDownloadAsync(directory);
         await CheckStickyPauseActivityUpdatesOnSeekAndClearsOnSkipAsync(directory);
         CheckLinkDiscoveryIgnoresBlankAndNonJsonStdout();
+        await CheckLibVlcInstantSubtitleStyleReloadAsync(directory);
         CheckSettingsTempFileCreatedWith0600Mode(directory);
         await CheckLibVlcPauseResumeStopSafeDuringDisposeAsync(directory);
         await CheckArrowKeyPassthroughAndHttpDropAsync(directory);
@@ -532,6 +533,15 @@ internal static class BugFixChecks
                 CheckControlFits(
                     sv.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SubtitleResetButton"),
                     "Subtitle Reset button");
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "SubtitlePreviewBackdrop"),
+                    "Subtitle Preview backdrop");
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "SubtitleFontComboBox"),
+                    "Subtitle Font ComboBox");
+                CheckControlFits(
+                    sv.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SubtitleBackgroundOpacityText"),
+                    "Subtitle Opacity value");
                 CheckControlFits(
                     sv.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "DokiThemeComboBox"),
                     "Doki ComboBox");
@@ -2594,6 +2604,106 @@ internal static class BugFixChecks
             TracksChanged?.Invoke(tracks);
         }
         public void RaiseEnded() => MediaEnded?.Invoke();
+    }
+
+    // live subtitle style changes reload LibVLC seamlessly while preserving playback state, position, and track selection
+    private static async Task CheckLibVlcInstantSubtitleStyleReloadAsync(DirectoryInfo directory)
+    {
+        var srtPath = Path.Combine(directory.FullName, "sub-reload.srt");
+        var mkvPath = Path.Combine(directory.FullName, "sub-reload.mkv");
+        File.WriteAllText(srtPath, "1\n00:00:00,000 --> 00:00:08,000\nHello subtitle reload test\n");
+
+        var muxed = false;
+        try
+        {
+            using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "ffmpeg",
+                Arguments = $"-y -f lavfi -i color=c=black:s=160x90:r=10:d=8 -f lavfi -i anullsrc=r=8000:cl=mono -i \"{srtPath}\" -t 8 -map 0:v -map 1:a -map 2:s -c:v mpeg4 -c:a pcm_s16le -c:s srt -disposition:s:0 default \"{mkvPath}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            if (proc is not null)
+            {
+                await proc.WaitForExitAsync();
+                muxed = proc.ExitCode == 0 && File.Exists(mkvPath);
+            }
+        }
+        catch
+        {
+            muxed = false;
+        }
+
+        if (!muxed)
+        {
+            Console.WriteLine("skipping live LibVLC subtitle reload check (ffmpeg unavailable)");
+            return;
+        }
+
+        using var vlc = new LibVlcMediaPlayer { SubtitleReloadDebounceMs = 50 };
+        if (!vlc.IsAvailable)
+        {
+            return;
+        }
+
+        var ended = 0;
+        var errors = 0;
+        vlc.MediaEnded += () => System.Threading.Interlocked.Increment(ref ended);
+        vlc.PlaybackError += _ => System.Threading.Interlocked.Increment(ref errors);
+
+        Check(vlc.Play(MediaSource.FromFile(mkvPath)), "live subtitle test started video");
+        await Until(() => vlc.IsPlaying && vlc.Tracks.SubtitleTracks.Any(t => !t.IsOff),
+            "live subtitle test discovered subtitle track");
+
+        var subTrack = vlc.Tracks.SubtitleTracks.First(t => !t.IsOff);
+        if (vlc.Tracks.ActiveSubtitleTrackId != subTrack.Id)
+        {
+            Check(vlc.SetSubtitleTrack(subTrack.Id), "enabled subtitle track");
+        }
+
+        vlc.Seek(TimeSpan.FromSeconds(2.5));
+        await Until(() => vlc.Position >= TimeSpan.FromSeconds(2.0), "live subtitle test reached 2s");
+
+        // 1. Live style update while playing
+        var playingStyle = new SubtitleStyle(140, "Sans", "#0F172A", 80);
+        vlc.SetSubtitleStyle(playingStyle);
+        await Until(() => vlc.SubtitleReloadCount >= 1 && vlc.AppliedSubtitleStyle == playingStyle,
+            "subtitle style change applied live while playing");
+        await Until(() => vlc.IsPlaying && vlc.Position >= TimeSpan.FromSeconds(1.8),
+            "live subtitle reload preserved playing state and position");
+        Check(vlc.Tracks.ActiveSubtitleTrackId >= 0 &&
+              vlc.Tracks.SubtitleTracks.Any(t => !t.IsOff && t.Id == vlc.Tracks.ActiveSubtitleTrackId) &&
+              ended == 0 && errors == 0,
+            $"live subtitle reload kept active track without spurious end/error (spu={vlc.Tracks.ActiveSubtitleTrackId}, ended={ended}, errors={errors})");
+
+        // 2. Live style update while paused stays paused
+        vlc.Pause();
+        await Until(() => !vlc.IsPlaying, "live subtitle test paused");
+        var pausedStyle = new SubtitleStyle(160, "Sans", "#000000", 50);
+        vlc.SetSubtitleStyle(pausedStyle);
+        await Until(() => vlc.SubtitleReloadCount >= 2 && vlc.AppliedSubtitleStyle == pausedStyle,
+            "subtitle style change applied live while paused");
+        await Task.Delay(350);
+        Check(!vlc.IsPlaying && ended == 0 && errors == 0,
+            $"live subtitle reload while paused stayed paused (playing={vlc.IsPlaying}, ended={ended}, errors={errors})");
+
+        // 3. Changing style while subtitles are Off skips reload until subtitles are turned back On
+        Check(vlc.SetSubtitleTrack(-1), "turned subtitles off");
+        var reloadsBeforeOffChange = vlc.SubtitleReloadCount;
+        var deferredStyle = new SubtitleStyle(115, "", "#000000", 0);
+        vlc.SetSubtitleStyle(deferredStyle);
+        await Task.Delay(200);
+        Check(vlc.SubtitleReloadCount == reloadsBeforeOffChange,
+            "changing subtitle style while captions are off does not reload playback unnecessarily");
+
+        var currentSubTrack = vlc.Tracks.SubtitleTracks.First(t => !t.IsOff);
+        Check(vlc.SetSubtitleTrack(currentSubTrack.Id), "re-enabled subtitle track after off-state style change");
+        await Until(() => vlc.SubtitleReloadCount > reloadsBeforeOffChange && vlc.AppliedSubtitleStyle == deferredStyle,
+            "enabling captions after an off-state style change immediately applies the updated style");
+
+        vlc.Stop();
     }
 
     private static string CreateTinyPng(DirectoryInfo directory, string fileName)

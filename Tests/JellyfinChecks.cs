@@ -590,7 +590,12 @@ internal static class JellyfinChecks
                 await Task.Delay(50);
 
                 uiVm.SubtitleScale = 140;
-                Check(uiFake.LastSubtitleScale == 140, "changing SubtitleScale forwards to IMediaPlayer");
+                uiVm.SubtitleFont = "DejaVu Sans";
+                uiVm.SubtitleBackgroundColor = "#0F172A";
+                uiVm.SubtitleBackgroundOpacity = 65;
+                Check(uiFake.LastSubtitleScale == 140 &&
+                      uiFake.LastSubtitleStyle == new SubtitleStyle(140, "DejaVu Sans", "#0F172A", 65),
+                    "changing subtitle style forwards scale, font, background color, and opacity to IMediaPlayer");
 
                 var audioBtn = uiWindow.GetVisualDescendants().OfType<Button>()
                     .First(b => b.Name == "InlineAudioTrackButton");
@@ -724,6 +729,7 @@ internal static class JellyfinChecks
         public int LastAudioTrackId { get; private set; } = -1;
         public int LastSubtitleTrackId { get; private set; } = -1;
         public int LastSubtitleScale { get; private set; } = AppSettings.DefaultSubtitleScale;
+        public SubtitleStyle LastSubtitleStyle { get; private set; } = SubtitleStyle.Default;
 
         public event Action<TimeSpan>? PositionChanged { add { } remove { } }
         public event Action<TimeSpan>? DurationChanged { add { } remove { } }
@@ -769,6 +775,13 @@ internal static class JellyfinChecks
         public void SetSubtitleScale(int scalePercent)
         {
             LastSubtitleScale = scalePercent;
+            LastSubtitleStyle = LastSubtitleStyle with { Scale = scalePercent };
+        }
+
+        public void SetSubtitleStyle(SubtitleStyle style)
+        {
+            LastSubtitleStyle = style;
+            LastSubtitleScale = style.Scale;
         }
 
         public void EmitTracks(MediaTracksSnapshot snapshot)

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- three equal triangles touching at their corners, rounded only at the three outer tips -->
+  <path fill="#FF3287" d="M36.090 138.391A11.998 11.998 0 0 1 36.090 117.609L122.001 68.008L122.001 187.992Z"/>
+  <path fill="#FECA01" d="M122.001 68.008L207.912 18.407A11.998 11.998 0 0 1 225.909 28.798L225.909 128.000Z"/>
+  <path fill="#03B6FE" d="M122.001 187.992L225.909 128.000L225.909 227.202A11.998 11.998 0 0 1 207.912 237.593Z"/>
+</svg>

@@ -20,7 +20,8 @@ namespace playroom.Services;
 internal sealed class RoomSession : IDisposable
 {
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
-    public const int Protocol = 9;
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
+    public const int Protocol = 11;
     private readonly Dictionary<Guid, MediaPeer> _members = new();
     private readonly HashSet<IRoomTransport> _joining = new();
     private readonly HostedRoom? _host;
@@ -31,6 +32,7 @@ internal sealed class RoomSession : IDisposable
     private readonly InternetInvite? _invite;
     private readonly CancellationTokenSource _stopProbes = new();
     private long? _probeSent;
+    private TaskCompletionSource? _probeReply;
     private bool _disposed;
 
     public event Action<RoomUpdate>? Updated;
@@ -79,14 +81,20 @@ internal sealed class RoomSession : IDisposable
 
     public bool IsHost => _host is not null;
 
+    // only the host admits people, so clients ignore this
+    public void SetNewMemberRole(RoomRole role)
+    {
+        if (_host is not null) _host.NewMemberRole = role;
+    }
+
     public static RoomSession Create(string name, string room, string password, int port = RoomAddress.DefaultPort,
-        IPAddress? address = null)
+        IPAddress? address = null, NameColor color = NameColor.Auto)
     {
         address ??= IPAddress.Loopback;
         var listener = new TcpRoomListener(address, port);
         try
         {
-            var host = new HostedRoom(name, room, password);
+            var host = new HostedRoom(name, room, password, ownerColor: color);
             return new RoomSession(host, listener, address);
         }
         catch
@@ -101,32 +109,33 @@ internal sealed class RoomSession : IDisposable
         JoinAsync(name, password, code, new IPEndPoint(IPAddress.Loopback, port), cancellation);
 
     public static async Task<RoomSession> JoinAsync(string name, string password, string? code,
-        IPEndPoint endpoint, CancellationToken cancellation, string? fingerprint = null, Guid? reconnectToken = null)
+        IPEndPoint endpoint, CancellationToken cancellation, string? fingerprint = null, Guid? reconnectToken = null,
+        NameColor color = NameColor.Auto)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(JoinTimeout);
         var server = await TcpRoomTransport.ConnectAsync(endpoint, fingerprint, timeout.Token);
         var kind = RoomAddress.IsLan(endpoint.Address) ? RoomConnectionKind.JoinedOnLan :
             code is null ? RoomConnectionKind.JoinedOnLocalhost : RoomConnectionKind.JoinedWithCode;
-        return await AdmitAsync(server, new JoinRequest(name, password, code, Protocol, reconnectToken),
+        return await AdmitAsync(server, new JoinRequest(name, password, code, Protocol, reconnectToken, color),
             kind, timeout.Token, endpoint, server.RemoteFingerprint);
     }
 
     /// <summary>In-memory return route for a dropped internet connection.</summary>
-    private sealed record InternetInvite(string Service, string Code);
+    internal sealed record InternetInvite(string Service, string Code);
 
     public static async Task<RoomSession> JoinInternetAsync(string name, string password, string service,
-        string code, CancellationToken cancellation, Guid? reconnectToken = null)
+        string code, CancellationToken cancellation, Guid? reconnectToken = null, NameColor color = NameColor.Auto)
     {
         await using var signal = await SignalingClient.OpenAsync(service, code, cancellation);
         var server = await WebRtcSetup.JoinAsync(signal, cancellation);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(JoinTimeout);
-        return await AdmitAsync(server, new JoinRequest(name, password, null, Protocol, reconnectToken),
+        return await AdmitAsync(server, new JoinRequest(name, password, null, Protocol, reconnectToken, color),
             RoomConnectionKind.JoinedOverWebRtc, timeout.Token, invite: new InternetInvite(service, signal.Code));
     }
 
-    private static async Task<RoomSession> AdmitAsync(IRoomTransport server, JoinRequest request,
+    internal static async Task<RoomSession> AdmitAsync(IRoomTransport server, JoinRequest request,
         RoomConnectionKind kind, CancellationToken cancellation, IPEndPoint? endpoint = null,
         string? fingerprint = null, InternetInvite? invite = null)
     {
@@ -144,7 +153,7 @@ internal sealed class RoomSession : IDisposable
             var clock = new RoomClock();
             if (initial.Welcome is not { Protocol: Protocol, ReconnectToken: not null, Stamp: { } stamp } welcome ||
                 !clock.Observe(sent, stamp, received) ||
-                initial.Playback is null || initial.Queue is null)
+                initial.Playback is null || initial.Queue is null || initial.Buffering is null)
             {
                 throw new InvalidDataException("Incomplete room information.");
             }
@@ -166,7 +175,8 @@ internal sealed class RoomSession : IDisposable
         }
     }
 
-    public async Task<RoomSession?> ReconnectAsync(string name, CancellationToken cancellation)
+    public async Task<RoomSession?> ReconnectAsync(string name, CancellationToken cancellation,
+        NameColor color = NameColor.Auto)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(TimeSpan.FromSeconds(25));
@@ -178,11 +188,11 @@ internal sealed class RoomSession : IDisposable
                 if (_invite is { } invite)
                 {
                     return await JoinInternetAsync(name, "", invite.Service, invite.Code, limit.Token,
-                        Welcome.ReconnectToken);
+                        Welcome.ReconnectToken, color: color);
                 }
 
                 return await JoinAsync(name, "", Welcome.Code, Endpoint!, limit.Token, _fingerprint,
-                    Welcome.ReconnectToken);
+                    Welcome.ReconnectToken, color: color);
             }
             catch (HostIdentityChangedException)
             {
@@ -216,8 +226,25 @@ internal sealed class RoomSession : IDisposable
         {
             while (!cancellation.IsCancellationRequested)
             {
-                _probeSent = Environment.TickCount64;
-                await SendAsync(_server!, new(ProbeMs: _probeSent));
+                var sent = Environment.TickCount64;
+                var reply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _probeSent = sent;
+                _probeReply = reply;
+                await SendAsync(_server!, new(ProbeMs: sent));
+                try
+                {
+                    // wait for the reply before sending another probe so links with RTT > 350 ms do not starve
+                    await reply.Task.WaitAsync(ProbeTimeout, cancellation);
+                }
+                catch (TimeoutException)
+                {
+                    if (_probeSent == sent)
+                    {
+                        _probeSent = null;
+                        _probeReply = null;
+                    }
+                }
+
                 await Task.Delay(Clock.SampleCount < 4 ? 350 : 2500, cancellation);
             }
         }
@@ -231,6 +258,12 @@ internal sealed class RoomSession : IDisposable
         Media.Register(tracks);
         Request(new(replaceVideo == Guid.Empty ? RoomAction.Add : RoomAction.ReplaceVideo,
             replaceVideo, Tracks: tracks.Select(t => t.Offer).ToArray()));
+    }
+
+    public void AddJellyfinTracks(IReadOnlyList<MediaOffer> offers)
+    {
+        Media.RegisterJellyfin(offers);
+        Request(new(RoomAction.Add, Tracks: offers.ToArray()));
     }
 
     public void Request(RoomCommand command)
@@ -255,6 +288,11 @@ internal sealed class RoomSession : IDisposable
         var update = _host!.Apply(sender, command, Media.Retain);
         if (update.Error is null)
         {
+            if (IsEmptyUpdate(update))
+            {
+                return;
+            }
+
             if (command.Action == RoomAction.Kick && _members.Remove(command.Target, out var removed))
             {
                 _ = removed.CloseAsync("The owner removed you from the room.");
@@ -416,7 +454,10 @@ internal sealed class RoomSession : IDisposable
                     if (probe == _probeSent)
                     {
                         _probeSent = null;
+                        var reply = _probeReply;
+                        _probeReply = null;
                         Clock.Observe(probe, stamp, Environment.TickCount64);
+                        reply?.TrySetResult();
                     }
 
                     continue;
@@ -458,11 +499,21 @@ internal sealed class RoomSession : IDisposable
                 queue.Select(t => t.Id).Distinct().Count() != queue.Length) ||
             update.Playback is { } playback && (playback.PositionMs < 0 ||
                 playback.PositionMs > (long)TimeSpan.MaxValue.TotalMilliseconds / 2 ||
-                playback.AtMs < 0 || playback.AtMs > hostMs + 10_000))
+                playback.AtMs < 0 || playback.AtMs > hostMs + 10_000) ||
+            update.Buffering is { } buffering && (buffering.WaitingMembers is null ||
+                buffering.WaitingMembers.Length > 17 ||
+                buffering.WaitingMembers.Distinct().Count() != buffering.WaitingMembers.Length) ||
+            update.Activity is { } activity && (string.IsNullOrWhiteSpace(activity.Name) || activity.Name.Length > 48 ||
+                !Enum.IsDefined(activity.Kind) || activity.PositionMs < 0))
         {
             throw new InvalidDataException("Invalid room data.");
         }
     }
+
+    private static bool IsEmptyUpdate(RoomUpdate update) =>
+        update.Welcome is null && update.Members is null && update.Queue is null &&
+        update.Playback is null && update.Message is null && update.Error is null &&
+        update.RejectedFiles is null && update.Buffering is null && update.Activity is null;
 
     private static async Task SendAsync(MediaPeer peer, RoomPacket message)
     {

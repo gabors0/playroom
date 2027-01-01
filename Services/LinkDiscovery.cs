@@ -14,7 +14,7 @@ using playroom.Models;
 
 namespace playroom.Services;
 
-/// <summary>One unqueued YouTube search result. Only the chosen public URL is imported.</summary>
+/// <summary>One unqueued YouTube or YouTube Music search result. Only the chosen public URL is imported.</summary>
 public sealed record VideoMatch(
     string Url,
     string Title,
@@ -22,7 +22,9 @@ public sealed record VideoMatch(
     string Channel = "",
     string DurationText = "",
     string ViewsText = "",
-    string ThumbnailUrl = "");
+    string ThumbnailUrl = "",
+    string Album = "",
+    bool IsSong = false);
 
 /// <summary>Spotify song links, used only to look up a song name for a YouTube search.</summary>
 internal static class SpotifyTrack
@@ -184,24 +186,38 @@ internal static partial class LinkImport
         await errors;
         deadline.Token.ThrowIfCancellationRequested();
         if (process.ExitCode != 0) throw new InvalidDataException("YouTube search failed. Try again or paste a direct link.");
+        return ParseSearchOutput(await output);
+    }
+
+    internal static VideoMatch[] ParseSearchOutput(string output)
+    {
         var matches = new List<VideoMatch>();
-        foreach (var line in (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var rawLine in output.Split('\n'))
         {
-            using var doc = JsonDocument.Parse(line);
-            var item = doc.RootElement;
-            string Field(string key) => item.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.String
-                ? Clean(prop.GetString()) : "";
-            var id = Field("id");
-            if (!Regex.IsMatch(id, @"^[A-Za-z0-9_-]{11}$") || Field("live_status") is "is_live" or "is_upcoming") continue;
-            var channel = Field("channel") is { Length: > 0 } name ? name : Field("uploader");
-            var durationText = item.TryGetProperty("duration", out var duration) && duration.ValueKind == JsonValueKind.Number &&
-                duration.TryGetDouble(out var seconds) && seconds > 0 ? FormatDuration((int)Math.Round(seconds)) : "";
-            var viewsText = item.TryGetProperty("view_count", out var views) && views.ValueKind == JsonValueKind.Number &&
-                views.TryGetInt64(out var count) && count > 0 ? FormatViews(count) : "";
-            var subtitle = BuildMatchSubtitle(channel, viewsText, durationText);
-            var thumbnailUrl = $"https://i.ytimg.com/vi/{id}/mqdefault.jpg";
-            matches.Add(new VideoMatch("https://www.youtube.com/watch?v=" + id, Field("title"), subtitle,
-                channel, durationText, viewsText, thumbnailUrl));
+            // strip \r/whitespace and skip blank or non-JSON diagnostic lines from yt-dlp
+            var line = rawLine.Trim().TrimStart('\uFEFF');
+            if (line.Length == 0 || line[0] != '{') continue;
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(line); }
+            catch (JsonException) { continue; }
+            using (doc)
+            {
+                var item = doc.RootElement;
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                string Field(string key) => item.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.String
+                    ? Clean(prop.GetString()) : "";
+                var id = Field("id");
+                if (!Regex.IsMatch(id, @"^[A-Za-z0-9_-]{11}$") || Field("live_status") is "is_live" or "is_upcoming") continue;
+                var channel = Field("channel") is { Length: > 0 } name ? name : Field("uploader");
+                var durationText = item.TryGetProperty("duration", out var duration) && duration.ValueKind == JsonValueKind.Number &&
+                    duration.TryGetDouble(out var seconds) && seconds > 0 ? FormatDuration((int)Math.Round(seconds)) : "";
+                var viewsText = item.TryGetProperty("view_count", out var views) && views.ValueKind == JsonValueKind.Number &&
+                    views.TryGetInt64(out var count) && count > 0 ? FormatViews(count) : "";
+                var subtitle = BuildMatchSubtitle(channel, viewsText, durationText);
+                var thumbnailUrl = $"https://i.ytimg.com/vi/{id}/mqdefault.jpg";
+                matches.Add(new VideoMatch("https://www.youtube.com/watch?v=" + id, Field("title"), subtitle,
+                    channel, durationText, viewsText, thumbnailUrl));
+            }
         }
         return matches.ToArray();
     }

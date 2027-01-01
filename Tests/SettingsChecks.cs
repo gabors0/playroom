@@ -19,28 +19,92 @@ internal static class SettingsChecks
         Check(nested.Load().UserName == "First", "first save creates missing profile directories");
         var path = Path.Combine(directory.FullName, "preferences.json");
         var settings = new JsonSettingsService(path);
-        Check(settings.Load() == new AppSettings(), "first launch without a settings file");
+        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "first launch without a settings file");
         File.WriteAllText(path, """{"UserName":"Listener","Theme":2}""");
         Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light,
                 SignalingUrl: AppSettings.DefaultSignalingUrl, Preset: "Default",
                 VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#0064FA",
                 AudioOnly: false },
             "existing settings retain their values and pick up new defaults");
+        File.WriteAllText(path, """{"Theme":2,"DokiThemeId":"13adffd9-acbe-47af-8101-fa71269a4c5c","Preset":"Aurora","AccentMode":2,"ShowDokiArtwork":true}""");
+        Check(settings.Load() is { Theme: ThemePreference.Doki, DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", AccentMode: AccentSource.Default,
+                Preset: "Aurora", Background: BackgroundSource.DokiArtwork, AppearanceVersion: 1 },
+            "legacy Doki, palette and artwork settings migrate to the new appearance model");
+        File.WriteAllText(path, """{"Theme":3,"DokiThemeId":"abc"}""");
+        Check(settings.Load() is { Theme: ThemePreference.Black, DokiThemeId: "abc" }, "legacy Black + Doki stays Black");
+        File.WriteAllText(path, """{"Theme":3,"DokiThemeId":"13adffd9-acbe-47af-8101-fa71269a4c5c","ShowDokiArtwork":true}""");
+        Check(settings.Load() is { Theme: ThemePreference.Black, Background: BackgroundSource.None },
+            "legacy Black + Doki artwork does not keep a hidden Doki artwork background");
+        File.WriteAllText(path, """{"Theme":2,"DokiThemeId":"not-in-catalog"}""");
+        Check(settings.Load().Theme == ThemePreference.Light, "legacy unknown Doki id keeps the saved theme");
+        File.WriteAllText(path, """{"Theme":1,"DokiThemeId":"abc","AppearanceVersion":1}""");
+        Check(settings.Load().Theme == ThemePreference.Dark, "appearance migration runs only once");
+        File.WriteAllText(path, """{"Background":2,"CustomBackgroundPath":"/missing/x.png","AppearanceVersion":1}""");
+        Check(settings.Load().Background == BackgroundSource.None, "image background with a missing file loads as None");
         File.WriteAllText(path, """{"SignalingUrl":""}""");
-        Check(settings.Load().SignalingUrl == "", "blank signaling server stays disabled");
+        using (var vm = new MainWindowViewModel(() => { }, null, settings))
+        {
+            Check(vm.HasSignalingService && vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl &&
+                  !vm.ResetSignalingUrlCommand.CanExecute(null),
+                "legacy blank server picks up the default");
+            vm.SignalingUrlDraft = "https://draft.test";
+            Check(vm.ResetSignalingUrlCommand.CanExecute(null), "editing the signaling draft enables reset");
+            vm.ResetSignalingUrlCommand.Execute(null);
+            Check(vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl && !vm.ResetSignalingUrlCommand.CanExecute(null),
+                "reset restores the default signaling draft");
+            vm.SignalingUrlDraft = "";
+            vm.SaveSignalingUrlCommand.Execute(null);
+            Check(settings.Load() is { SignalingUrl: "", SignalingDisabled: true } &&
+                  vm.ResetSignalingUrlCommand.CanExecute(null),
+                "explicitly disabling online invites survives restart");
+            vm.SignalingUrlDraft = "https://example.test";
+            vm.SaveSignalingUrlCommand.Execute(null);
+            Check(settings.Load().SignalingUrl == "https://example.test" && vm.ResetSignalingUrlCommand.CanExecute(null),
+                "custom signaling server persists");
+            vm.ResetSignalingUrlCommand.Execute(null);
+            Check(vm.HasSignalingService && vm.SignalingUrlDraft == AppSettings.DefaultSignalingUrl &&
+                  !vm.ResetSignalingUrlCommand.CanExecute(null) &&
+                  settings.Load() is { SignalingUrl: AppSettings.DefaultSignalingUrl, SignalingDisabled: false },
+                "resetting a custom signaling server restores and persists the default");
+        }
+        Check(settings.Load().NewMemberRole == RoomRole.Admin, "new people join as Admin unless the host picks another role");
+        foreach (var unusable in new[] { 0, 42 })
+        {
+            File.WriteAllText(path, $$"""{"NewMemberRole":{{unusable}}}""");
+            Check(settings.Load().NewMemberRole == RoomRole.Admin, $"saved role {unusable} cannot be handed out");
+        }
+        using (var vm = new MainWindowViewModel(() => { }, null, settings))
+        {
+            vm.NewMemberRole = RoomRole.Owner;
+            Check(vm.NewMemberRole == RoomRole.Admin, "ownership is never a default role");
+            vm.NewMemberRole = RoomRole.Guest;
+            Check(settings.Load().NewMemberRole == RoomRole.Guest, "default role is remembered");
+        }
+
         File.WriteAllText(path, "{");
-        Check(settings.Load() == new AppSettings(), "truncated preferences recover without crashing");
+        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "truncated preferences recover without crashing");
         File.WriteAllText(path, """
-            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color"}
+            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color","SubtitleScale":-10}
             """);
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.UserName == "Guest" && vm.ThemePreference == ThemePreference.System && vm.IsLocalMode &&
                   !vm.HasSignalingService && vm.Preset == vm.Presets[0] && vm.Preset.Name == "Default" &&
-                  vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#0064FA",
+                  vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#0064FA" &&
+                  vm.SubtitleScale == AppSettings.DefaultSubtitleScale && !vm.CanResetSubtitleScale,
                 "bad fields fall back independently while local mode survives");
             Check(!vm.Player.IsEngineAvailable && vm.Player.EngineWarning.Length != 0, "missing engine has an explanation");
+            vm.SubtitleScale = 150;
+            Check(vm.SubtitleScale == 150 && vm.SubtitleScaleText == "150%" && vm.CanResetSubtitleScale &&
+                  settings.Load().SubtitleScale == 150,
+                "subtitle size persists and enables reset");
+            vm.ResetSubtitleScaleCommand.Execute(null);
+            Check(vm.SubtitleScale == 100 && !vm.CanResetSubtitleScale && settings.Load().SubtitleScale == 100,
+                "resetting subtitle size restores 100%");
         }
+        File.WriteAllText(path, """{"SubtitleScale":999}""");
+        Check(settings.Load().SubtitleScale == AppSettings.MaxSubtitleScale,
+            "out-of-range subtitle size clamps to maximum");
 
         // Black (AMOLED) theme, custom accent, AudioOnly, and Doki / background image persistence
         settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48",
@@ -49,10 +113,12 @@ internal static class SettingsChecks
         var loadedAmoled = settings.Load();
         Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48",
                 DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "",
-                BackgroundOpacity: 0.45, AudioOnly: true },
+                BackgroundOpacity: 0.45, AudioOnly: true, Background: BackgroundSource.None, AppearanceVersion: 1 },
             "AMOLED black theme, custom accent, opacity, AudioOnly, and Doki fields normalize and persist");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
+            Check(vm.AppVersionLabel == "v0.7.0" && !vm.AppVersionLabel.Contains('+'),
+                $"app version label reads assembly version without metadata suffix (got {vm.AppVersionLabel})");
             Check(vm.AudioOnly && vm.ImportFormat == "Audio only", "AudioOnly preference loads into the format picker");
             vm.ImportFormat = "1080p";
             Check(!vm.AudioOnly && vm.ImportFormat == "1080p" && !settings.Load().AudioOnly,

@@ -15,10 +15,13 @@ using playroom.Services;
 namespace playroom.ViewModels;
 
 /// <summary>
-/// Doki Theme selection, opt-in artwork downloads, and local window background state.
+/// Doki Theme selection, opt-in artwork downloads, and the window background choice.
 /// </summary>
 public partial class MainWindowViewModel
 {
+    // optional test seam replacing remote Doki artwork HTTP downloads
+    internal Func<DokiTheme, CancellationToken, Task>? DokiArtworkDownloader { get; set; }
+
     public IReadOnlyList<DokiTheme> DokiThemes { get; private set; } = [];
 
     private DokiTheme[] _filteredDokiThemes = [];
@@ -50,6 +53,13 @@ public partial class MainWindowViewModel
         get => _selectedDokiTheme;
         set
         {
+            if (value is null && IsDokiTheme)
+            {
+                // the Doki list can drop its selection while filtering; the active theme stays
+                OnPropertyChanged();
+                return;
+            }
+
             if (!SetProperty(ref _selectedDokiTheme, value))
             {
                 return;
@@ -61,40 +71,60 @@ public partial class MainWindowViewModel
                 _artworkStatus = "";
             }
 
-            ApplyTheme(ThemePreference);
-            UpdateSwatchSelections();
             OnPropertyChanged(nameof(HasDokiTheme));
             OnPropertyChanged(nameof(IsDokiArtworkCached));
             OnPropertyChanged(nameof(CanDownloadDokiArtwork));
             OnPropertyChanged(nameof(ArtworkStatus));
             OnPropertyChanged(nameof(HasArtworkStatus));
-            OnPropertyChanged(nameof(CanCustomizeAccent));
-            OnPropertyChanged(nameof(IsCustomAccentMode));
-            OnPropertyChanged(nameof(AccentHint));
-            OnPropertyChanged(nameof(HasAccentHint));
             OnPropertyChanged(nameof(EffectiveAccentHex));
+            if (value != null && ThemePreference != ThemePreference.Doki)
+            {
+                // picking a Doki theme is a theme choice
+                ThemePreference = ThemePreference.Doki;
+            }
+            else
+            {
+                ApplyTheme(ThemePreference);
+            }
+
             _ = RefreshBackgroundImageAsync();
         }
     }
 
     public bool HasDokiTheme => SelectedDokiTheme != null;
 
-    private bool _showDokiArtwork;
+    private BackgroundSource _background;
 
-    public bool ShowDokiArtwork
+    // the one image shown behind the window; Doki artwork only applies on the Doki theme
+    public BackgroundSource Background
     {
-        get => _showDokiArtwork;
+        get => _background;
         set
         {
-            if (!SetProperty(ref _showDokiArtwork, value))
+            if (!Enum.IsDefined(value) ||
+                (value == BackgroundSource.DokiArtwork && !IsDokiTheme) ||
+                !SetProperty(ref _background, value))
             {
                 return;
             }
 
-            SaveSettings(_settings with { ShowDokiArtwork = value });
+            SaveSettings(_settings with { Background = value });
+            RefreshBackgroundSelection();
             _ = RefreshBackgroundImageAsync();
         }
     }
+
+    // re-announces the background choice after the view toggled a radio button without changing it
+    internal void RefreshBackgroundSelection()
+    {
+        OnPropertyChanged(nameof(IsBackgroundNone));
+        OnPropertyChanged(nameof(IsBackgroundDokiArtwork));
+        OnPropertyChanged(nameof(IsBackgroundImage));
+    }
+
+    public bool IsBackgroundNone => Background == BackgroundSource.None;
+    public bool IsBackgroundDokiArtwork => Background == BackgroundSource.DokiArtwork;
+    public bool IsBackgroundImage => Background == BackgroundSource.Image;
 
     private CancellationTokenSource? _artworkDownload;
 
@@ -136,6 +166,9 @@ public partial class MainWindowViewModel
     }
 
     public bool HasCustomBackground => !string.IsNullOrEmpty(CustomBackgroundPath);
+
+    // the Image option reuses the remembered file only while it is still a readable image
+    public bool CanReuseCustomBackground => DokiThemeService.IsValidLocalImage(CustomBackgroundPath);
 
     public string CustomBackgroundName => HasCustomBackground ? Path.GetFileName(CustomBackgroundPath) : "None";
 
@@ -182,7 +215,7 @@ public partial class MainWindowViewModel
     public string BackgroundOpacityText => $"{BackgroundOpacityPercent:0}%";
 
     public ICommand SelectDokiThemeCommand { get; private set; } = null!;
-    public ICommand ClearDokiThemeCommand { get; private set; } = null!;
+    public ICommand SetBackgroundCommand { get; private set; } = null!;
     public ICommand DownloadDokiArtworkCommand { get; private set; } = null!;
     public ICommand CancelArtworkDownloadCommand { get; private set; } = null!;
     public ICommand ClearDokiArtworkCommand { get; private set; } = null!;
@@ -190,11 +223,18 @@ public partial class MainWindowViewModel
 
     internal void InitializeDoki()
     {
-        DokiThemes = DokiThemeService.LoadCatalog();
+        DokiThemes = SortDokiThemes(DokiThemeService.LoadCatalog());
         _selectedDokiTheme = string.IsNullOrWhiteSpace(_settings.DokiThemeId)
             ? null
             : DokiThemes.FirstOrDefault(t => string.Equals(t.Id, _settings.DokiThemeId, StringComparison.OrdinalIgnoreCase));
-        _showDokiArtwork = _settings.ShowDokiArtwork;
+        if (_themePreference == ThemePreference.Doki && _selectedDokiTheme is null && DokiThemes.Count > 0)
+        {
+            _selectedDokiTheme = DokiThemes[0];
+        }
+
+        _background = _settings.Background == BackgroundSource.DokiArtwork && _themePreference != ThemePreference.Doki
+            ? BackgroundSource.None
+            : _settings.Background;
         _customBackgroundPath = DokiThemeService.IsValidLocalImage(_settings.CustomBackgroundPath)
             ? _settings.CustomBackgroundPath
             : "";
@@ -203,7 +243,7 @@ public partial class MainWindowViewModel
             : 0.30;
 
         SelectDokiThemeCommand = new RelayCommand<DokiTheme?>(theme => SelectedDokiTheme = theme);
-        ClearDokiThemeCommand = new RelayCommand(() => SelectedDokiTheme = null);
+        SetBackgroundCommand = new RelayCommand<BackgroundSource>(source => Background = source);
         DownloadDokiArtworkCommand = new AsyncRelayCommand(DownloadDokiArtworkAsync);
         CancelArtworkDownloadCommand = new RelayCommand(() => _artworkDownload?.Cancel());
         ClearDokiArtworkCommand = new RelayCommand(ClearDokiArtwork);
@@ -214,7 +254,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(DokiThemes));
         OnPropertyChanged(nameof(SelectedDokiTheme));
         OnPropertyChanged(nameof(HasDokiTheme));
-        OnPropertyChanged(nameof(ShowDokiArtwork));
+        OnPropertyChanged(nameof(Background));
         OnPropertyChanged(nameof(IsDokiArtworkCached));
         OnPropertyChanged(nameof(CanDownloadDokiArtwork));
         OnPropertyChanged(nameof(CustomBackgroundPath));
@@ -239,6 +279,11 @@ public partial class MainWindowViewModel
         {
             CustomBackgroundPath = "";
             SaveSettings(_settings with { CustomBackgroundPath = "" });
+            if (Background == BackgroundSource.Image)
+            {
+                Background = BackgroundSource.None;
+            }
+
             _ = RefreshBackgroundImageAsync();
             return;
         }
@@ -253,24 +298,44 @@ public partial class MainWindowViewModel
         CustomBackgroundPath = fullPath;
         SaveSettings(_settings with { CustomBackgroundPath = fullPath });
         ClearStatusError();
+        Background = BackgroundSource.Image;
         _ = RefreshBackgroundImageAsync();
     }
+
+    private static DokiTheme[] SortDokiThemes(IEnumerable<DokiTheme> themes) => themes
+        .OrderBy(t => t.Name, StringComparer.InvariantCultureIgnoreCase)
+        .ThenBy(t => t.Group, StringComparer.InvariantCultureIgnoreCase)
+        .ThenBy(t => t.Id, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
 
     private void RefreshDokiThemes()
     {
         var search = DokiFilter.Trim();
+        DokiTheme[] next;
         if (search.Length == 0)
         {
-            FilteredDokiThemes = DokiThemes.ToArray();
+            // DokiThemes is already sorted once in InitializeDoki
+            next = DokiThemes as DokiTheme[] ?? DokiThemes.ToArray();
+        }
+        else
+        {
+            var selected = _selectedDokiTheme;
+
+            bool Matches(string text) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
+                text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) >= 0;
+
+            // the selected theme always stays listed so the picker keeps showing what is applied
+            next = DokiThemes
+                .Where(t => ReferenceEquals(t, selected) || Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group))
+                .ToArray();
+        }
+
+        if (_filteredDokiThemes.SequenceEqual(next))
+        {
             return;
         }
 
-        bool Matches(string text) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
-            text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) >= 0;
-
-        FilteredDokiThemes = DokiThemes
-            .Where(t => Matches(t.Name) || Matches(t.DisplayName) || Matches(t.Group))
-            .ToArray();
+        FilteredDokiThemes = next;
     }
 
     private async Task DownloadDokiArtworkAsync()
@@ -289,7 +354,15 @@ public partial class MainWindowViewModel
 
         try
         {
-            await DokiThemeService.DownloadArtworkAsync(theme, download.Token);
+            if (DokiArtworkDownloader is not null)
+            {
+                await DokiArtworkDownloader(theme, download.Token);
+            }
+            else
+            {
+                await DokiThemeService.DownloadArtworkAsync(theme, download.Token);
+            }
+
             if (download.IsCancellationRequested)
             {
                 return;
@@ -297,8 +370,13 @@ public partial class MainWindowViewModel
 
             if (ReferenceEquals(SelectedDokiTheme, theme))
             {
-                ShowDokiArtwork = true;
+                Background = BackgroundSource.DokiArtwork;
                 ArtworkStatus = $"{theme.Name} artwork saved.";
+            }
+            else
+            {
+                // user switched to another Doki theme while this download ran; clear stale downloading status
+                ArtworkStatus = "";
             }
 
             OnPropertyChanged(nameof(IsDokiArtworkCached));
@@ -306,14 +384,14 @@ public partial class MainWindowViewModel
         }
         catch (OperationCanceledException)
         {
-            ArtworkStatus = "Artwork download canceled.";
+            ArtworkStatus = ReferenceEquals(SelectedDokiTheme, theme) ? "Artwork download canceled." : "";
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             var message = ex is InvalidDataException
                 ? ex.Message
                 : "Could not download theme artwork. Check your connection and disk space.";
-            ArtworkStatus = message;
+            ArtworkStatus = ReferenceEquals(SelectedDokiTheme, theme) ? message : "";
             ShowStatusError(message);
         }
         finally
@@ -321,6 +399,10 @@ public partial class MainWindowViewModel
             if (ReferenceEquals(_artworkDownload, download))
             {
                 _artworkDownload = null;
+                if (download.IsCancellationRequested && !ReferenceEquals(SelectedDokiTheme, theme))
+                {
+                    ArtworkStatus = "";
+                }
             }
 
             OnPropertyChanged(nameof(IsDownloadingArtwork));
@@ -347,11 +429,12 @@ public partial class MainWindowViewModel
         var version = ++_bgImageVersion;
         string? sourcePath = null;
 
-        if (DokiThemeService.IsValidLocalImage(_customBackgroundPath))
+        if (_background == BackgroundSource.Image && DokiThemeService.IsValidLocalImage(_customBackgroundPath))
         {
             sourcePath = _customBackgroundPath;
         }
-        else if (_selectedDokiTheme is { } theme && _showDokiArtwork && DokiThemeService.IsArtworkCached(theme))
+        else if (_background == BackgroundSource.DokiArtwork && IsDokiTheme &&
+                 _selectedDokiTheme is { } theme && DokiThemeService.IsArtworkCached(theme))
         {
             sourcePath = DokiThemeService.GetCachedArtworkPath(theme);
         }

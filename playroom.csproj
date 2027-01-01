@@ -1,9 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>1.0.0</Version>
     <TargetFramework>net10.0</TargetFramework>
+    <Version>0.7.0</Version>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/playroom.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
@@ -21,9 +22,10 @@
 
   <ItemGroup>
     <Compile Remove="Tests/**/*.cs" />
-    <InternalsVisibleTo Include="Playroom.Integration" />
+    <InternalsVisibleTo Include="playroom.Integration" />
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets/playroom.ico" />
+    <AvaloniaResource Include="Assets/playroom.png" />
     <AvaloniaResource Include="Assets/doki-themes.json" />
   </ItemGroup>
 
@@ -48,6 +50,7 @@
     <PackageReference Include="LibVLCSharp" Version="3.10.2" />
     <PackageReference Include="Semi.Avalonia" Version="12.1.0.2" />
     <PackageReference Include="TagLibSharp" Version="2.3.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24"
                       Condition="('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))) or $(RuntimeIdentifier.StartsWith('win-'))" />
   </ItemGroup>

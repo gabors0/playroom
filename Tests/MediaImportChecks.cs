@@ -12,7 +12,10 @@ internal static class MediaImportChecks
     {
         CheckLinks();
         CheckDownloadArguments();
+        CheckSidecarCleanup();
+        CheckDownloadProgress();
         CheckDiscoveryFormatting();
+        CheckMusicSearch();
         CheckSmartQueueBar();
         CheckToolInstall();
         CheckSpotify();
@@ -25,23 +28,129 @@ internal static class MediaImportChecks
     private static void CheckDownloadArguments()
     {
         var youtube = MediaLink.Parse("https://youtu.be/aqz-KE_bpKQ");
-        var videoArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
-        var audioArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: true, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+        var enCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        var huCulture = System.Globalization.CultureInfo.GetCultureInfo("hu-HU");
+        var huNeutral = System.Globalization.CultureInfo.GetCultureInfo("hu");
+        var videoArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", enCulture);
+        var huVideoArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", huCulture);
+        var huNeutralArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", huNeutral);
+        var invariantArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", System.Globalization.CultureInfo.InvariantCulture);
+        var audioArgs = LinkImport.BuildDownloadArguments(youtube, 720, audioOnly: true, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", enCulture);
         var soundcloud = MediaLink.Parse("https://soundcloud.com/artist/song-1");
-        var scArgs = LinkImport.BuildDownloadArguments(soundcloud, 1080, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno");
+        var scArgs = LinkImport.BuildDownloadArguments(soundcloud, 1080, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", enCulture);
+        var vimeo = MediaLink.Parse("https://vimeo.com/1084537");
+        var vimeoArgs = LinkImport.BuildDownloadArguments(vimeo, 720, audioOnly: false, "/usr/bin/ffmpeg", "deno:/usr/bin/deno", enCulture);
 
         Check(videoArgs.Contains("--merge-output-format") &&
-              videoArgs.Contains("bv*[filesize<?950M]+ba/b[filesize<?1G]") &&
+              videoArgs.Contains("bv*+ba/b") && !videoArgs.Contains("--max-filesize") &&
+              videoArgs.Contains("--concurrent-fragments") && videoArgs.Contains("--progress") &&
+              videoArgs.Contains("--newline") && videoArgs.Contains("--progress-template") &&
               videoArgs.Any(a => a.StartsWith("res:720,", StringComparison.Ordinal)),
-            "video mode includes merge-output-format, video+audio format selector, and resolution sort");
+            "video mode includes merge-output-format, concurrent fragments, structured progress, and resolution sort");
+        Check(videoArgs.Contains("--ignore-errors") &&
+              videoArgs.Contains("--extractor-args") &&
+              videoArgs.Contains("youtube:skip=translated_subs") &&
+              videoArgs.Contains("--write-subs") &&
+              videoArgs.Contains("--write-auto-subs") &&
+              videoArgs.Contains("--embed-subs") &&
+              videoArgs.Contains("en,en-US,en-GB,.*-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat"),
+            "YouTube video mode embeds manual and auto-generated captions including original-language fallback without duplicating English");
+        Check(huVideoArgs.Contains("hu,hu-HU,en,en-US,en-GB,.*-orig,-hu-orig,-hu-HU-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat"),
+            "YouTube video mode includes the local UI language alongside English and original-language auto captions");
+        Check(huNeutralArgs.Contains("hu,en,en-US,en-GB,.*-orig,-hu-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat") &&
+              invariantArgs.Contains("en,en-US,en-GB,.*-orig,-en-orig,-en-US-orig,-en-GB-orig,-live_chat"),
+            "neutral and invariant cultures build deduplicated YouTube subtitle language filters");
         Check(!audioArgs.Contains("--merge-output-format") &&
-              audioArgs.Contains("ba[filesize<?1G]/ba") &&
+              !audioArgs.Contains("--ignore-errors") &&
+              !audioArgs.Contains("--write-subs") &&
+              !audioArgs.Contains("--write-auto-subs") &&
+              !audioArgs.Contains("--embed-subs") &&
+              audioArgs.Contains("ba") &&
               audioArgs.Contains("proto:https,acodec:aac,ext:m4a:opus:webm,abr") &&
               !audioArgs.Any(a => a.StartsWith("res:", StringComparison.Ordinal)),
-            "audio-only mode omits video merge and selects audio-only stream");
+            "audio-only mode omits video merge and subtitles and selects audio-only stream");
         Check(!scArgs.Contains("--merge-output-format") &&
-              scArgs.Contains("ba[filesize<?1G]/b[filesize<?1G]"),
-            "SoundCloud always uses audio-only arguments");
+              !scArgs.Contains("--ignore-errors") &&
+              !scArgs.Contains("--write-subs") &&
+              !scArgs.Contains("--write-auto-subs") &&
+              scArgs.Contains("ba/b"),
+            "SoundCloud always uses audio-only arguments without subtitles");
+        Check(!vimeoArgs.Contains("--ignore-errors") &&
+              !vimeoArgs.Contains("--write-subs") &&
+              !vimeoArgs.Contains("--write-auto-subs"),
+            "non-YouTube video links do not add YouTube-specific subtitle flags");
+    }
+
+    private static void CheckSidecarCleanup()
+    {
+        var temp = Directory.CreateTempSubdirectory("playroom-sidecar-");
+        try
+        {
+            var media = new FileInfo(Path.Combine(temp.FullName, "media.mp4"));
+            var enSub = Path.Combine(temp.FullName, "media.en.srt");
+            var origSub = Path.Combine(temp.FullName, "media.ko-orig.vtt");
+            File.WriteAllBytes(media.FullName, [1, 2, 3, 4]);
+            File.WriteAllText(enSub, "1\n00:00:00,000 --> 00:00:01,000\nhello\n");
+            File.WriteAllText(origSub, "WEBVTT\n");
+
+            LinkImport.CleanupSidecarFiles(temp, media);
+
+            Check(File.Exists(media.FullName) && !File.Exists(enSub) && !File.Exists(origSub),
+                "sidecar cleanup removes leftover subtitle files while keeping the muxed media file");
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    private static void CheckDownloadProgress()
+    {
+        const double MiB = 1048576;
+        var rate = new DownloadRate();
+
+        // feeds one yt-dlp line at a chosen time and returns the status text
+        string Line(double seconds, string fields, bool audioOnly = false)
+        {
+            Check(LinkImport.TryParseProgressLine("PLAYROOM_PROGRESS|" + fields, "YouTube", audioOnly,
+                rate, TimeSpan.FromSeconds(seconds), out var update), $"progress line parses: {fields}");
+            return update.Message;
+        }
+        string Downloading(double seconds, double mib, double totalMib = 400) =>
+            Line(seconds, FormattableString.Invariant($"downloading|{mib * MiB:0}|{totalMib * MiB:0}|NA"));
+
+        Check(Downloading(0, 0) == "YouTube  ·  0%" && Downloading(0.25, 20) == "YouTube  ·  5%",
+            "download speed waits for a full second of data");
+        Check(Downloading(2, 20) == "YouTube  ·  5%  ·  10.0 MiB/s  ·  0:38 left",
+            "download progress shows percent, average speed and time left");
+        Check(Downloading(4, 60) == "YouTube  ·  15%  ·  15.0 MiB/s  ·  0:23 left",
+            "download speed averages uneven chunks");
+        Check(Downloading(12, 100) == "YouTube  ·  25%  ·  5.0 MiB/s  ·  1:00 left",
+            "download speed includes time spent waiting for a chunk");
+        Check(Downloading(18, 399.5) == "YouTube  ·  100%  ·  49.9 MiB/s  ·  0:01 left",
+            "download speed forgets old samples and time left stays visible near the end");
+        Check(Downloading(18.1, 398) == "YouTube  ·  100%  ·  49.9 MiB/s  ·  0:01 left",
+            "download speed keeps its last value when a retry repeats some bytes");
+
+        Check(Line(18.5, "finished|419430400|419430400|NA") == "YouTube  ·  100%",
+            "finished progress reports 100%");
+        Check(Downloading(19, 0, 40) == "YouTube  ·  0%" &&
+              Downloading(21, 4, 40) == "YouTube  ·  10%  ·  2.0 MiB/s  ·  0:18 left",
+            "download speed starts over for the audio stream");
+
+        rate = new DownloadRate();
+        Line(0, "downloading|1024|NA|NA", audioOnly: true);
+        Check(Line(4, "downloading|2098176|NA|NA", audioOnly: true) == "YouTube audio  ·  2.0 MiB  ·  512 KiB/s",
+            "download progress falls back to MiB and KiB/s when total size is unknown");
+
+        Check(LinkImport.TryParseProgressLine("PLAYROOM_POST|started|Merger", "YouTube", false, rate, default, out var merge) &&
+              merge.Percent is null && merge.Message == "Combining video and audio…",
+            "merger postprocessor reports combining state");
+        Check(LinkImport.TryParseProgressLine("PLAYROOM_POST|started|EmbedSubtitle", "YouTube", false, rate, default, out var subs) &&
+              subs.Percent is null && subs.Message == "Embedding captions…",
+            "subtitle postprocessor reports embedding captions state");
+        Check(!LinkImport.TryParseProgressLine("{\"title\":\"Big Buck Bunny\"}", "YouTube", false, rate, default, out _),
+            "JSON metadata lines are not treated as progress");
     }
 
     private static void CheckDiscoveryFormatting()
@@ -68,6 +177,40 @@ internal static class MediaImportChecks
             "VideoMatchViewModel exposes duration, views, and meta line");
     }
 
+    private static void CheckMusicSearch()
+    {
+        static string Column(params string[] runs) =>
+            "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[" +
+            string.Join(',', runs.Select(r => $"{{\"text\":\"{r}\"}}")) + "]}}}";
+        static string Row(string? id, params string[] columns) => "{\"musicResponsiveListItemRenderer\":{" +
+            (id is null ? "" : $"\"playlistItemData\":{{\"videoId\":\"{id}\"}},") +
+            $"\"flexColumns\":[{string.Join(',', columns)}]}}}}";
+        var rows = new[]
+        {
+            Row("nV4iEGODQtI", Column("Teen Angst"), Column("M83", " • ", "Before The Dawn Heals Us", " • ", "5:04"), Column("5M plays")),
+            Row("nV4iEGODQtI", Column("Duplicate"), Column("M83")),
+            Row("aqz-KE_bpKQ", Column("Duet"), Column("First", " & ", "Second", " • ", "1:02:03")),
+            Row("bad id", Column("Broken"), Column("Nobody")),
+            Row(null, Column("Unavailable"), Column("Nobody"))
+        };
+        var songs = MusicSearch.Parse($"{{\"contents\":{{\"tabs\":[{{\"items\":[{string.Join(',', rows)}]}}]}}}}");
+        Check(songs.Length == 2 && songs.All(s => s.IsSong), "song search keeps playable, unique songs");
+        Check(songs[0] is { Title: "Teen Angst", Channel: "M83", Album: "Before The Dawn Heals Us", DurationText: "5:04",
+                ViewsText: "5M plays", Url: "https://www.youtube.com/watch?v=nV4iEGODQtI" },
+            "song search reads artist, album, length and plays");
+        Check(songs[1] is { Channel: "First & Second", Album: "", DurationText: "1:02:03", ViewsText: "" },
+            "song search handles several artists and a missing album");
+        Check(MusicSearch.Parse("{}").Length == 0 && MusicSearch.Parse("[1,null,\"x\"]").Length == 0,
+            "song search tolerates an unexpected response");
+
+        using var song = new VideoMatchViewModel(songs[0]);
+        using var video = new VideoMatchViewModel(songs[0] with { IsSong = false });
+        Check(!song.ShowAddVideo && video.ShowAddVideo && song.MetaLine == "M83  ·  Before The Dawn Heals Us  ·  5M plays",
+            "songs can only be added as audio");
+        video.IsAdding = true;
+        Check(!video.ShowAddVideo, "adding hides the video button");
+    }
+
     private static void CheckSmartQueueBar()
     {
         var temp = Directory.CreateTempSubdirectory("playroom-discovery-");
@@ -75,16 +218,24 @@ internal static class MediaImportChecks
         {
             var settings = new JsonSettingsService(Path.Combine(temp.FullName, "settings.json"));
             using var vm = new MainWindowViewModel(() => { }, null, settings);
-            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
-                "empty link draft is not a search query");
+            Check(!vm.IsSearchQueryDraft && !vm.ShowImportFormat && vm.ShowImportAction == vm.NeedsTool,
+                "empty link draft hides the format picker and no-op action button");
+            vm.LinkDraft = "   ";
+            Check(!vm.IsSearchQueryDraft && !vm.ShowImportFormat && vm.ShowImportAction == vm.NeedsTool,
+                "whitespace-only link draft also hides the action button");
+            vm.LinkDraft = "";
+            Check(vm.SearchSongs && !vm.SearchVideos, "search starts with songs");
+            vm.SearchVideos = true;
+            Check(!vm.SearchSongs && !vm.IsSearching, "switching category before a search starts nothing");
+            vm.SearchSongs = true;
 
             vm.LinkDraft = "daft punk instant crush";
             Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
-                  !vm.ShowImportFormat,
+                  !vm.ShowImportFormat && vm.ShowImportAction,
                 "plain text in queue bar switches to Search mode");
 
             vm.LinkDraft = "https://youtu.be/aqz-KE_bpKQ";
-            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat,
+            Check(!vm.IsSearchQueryDraft && vm.ShowImportFormat && vm.ShowImportAction,
                 "YouTube URL in queue bar enables media options");
             vm.ImportFormat = "720p";
             Check(!vm.AudioOnly && vm.VideoQuality == "720p", "picking a resolution selects video");
@@ -94,7 +245,7 @@ internal static class MediaImportChecks
 
             vm.LinkDraft = "https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy";
             Check(vm.IsSearchQueryDraft && vm.ImportLabel == "Search" &&
-                  !vm.ShowImportFormat,
+                  !vm.ShowImportFormat && vm.ShowImportAction,
                 "Spotify song link in queue bar switches to Search mode");
         }
         finally { temp.Delete(recursive: true); }
@@ -197,6 +348,11 @@ internal static class MediaImportChecks
             ("https://www.vimeo.com/1084537/abc123?share=copy", "Vimeo", "https://vimeo.com/1084537/abc123"),
             ("https://dailymotion.com/video/x123?foo=1", "Dailymotion", "https://www.dailymotion.com/video/x123"),
             ("https://soundcloud.com/artist/song-1/?si=1", "SoundCloud", "https://soundcloud.com/artist/song-1"),
+            ("https://example.com/song.mp3", MediaLink.WebProvider, "https://example.com/song.mp3"),
+            ("https://archive.org/details/clip?x=1#t=5", MediaLink.WebProvider, "https://archive.org/details/clip?x=1"),
+            ("https://cdn.example.org/live/stream.m3u8", MediaLink.WebProvider, "https://cdn.example.org/live/stream.m3u8"),
+            // a lookalike host is never treated as youtube
+            ("https://youtu.be.example.com/aqz-KE_bpKQ", MediaLink.WebProvider, "https://youtu.be.example.com/aqz-KE_bpKQ"),
         })
         {
             var link = MediaLink.Parse(input);
@@ -206,9 +362,11 @@ internal static class MediaImportChecks
 
         foreach (var input in new[]
         {
-            "", "relative.mp4", "file:///local.mp4", "https://example.com/song.mp3",
+            "", "relative.mp4", "file:///local.mp4", "http://example.com/song.mp3",
+            "https://localhost/clip.mp4", "https://192.168.1.20/clip.mp4", "https://[::1]/clip.mp4",
+            "https://open.spotify.com/album/abc", "https://gaming.youtube.com/channel/x",
             "http://youtu.be/aqz-KE_bpKQ", "https://youtu.be:8080/aqz-KE_bpKQ",
-            "https://user@youtu.be/aqz-KE_bpKQ", "https://youtu.be.example.com/aqz-KE_bpKQ",
+            "https://user@youtu.be/aqz-KE_bpKQ",
             "https://youtube.com/watch?v=short", "https://www.youtube.com/playlist?list=mix",
             "https://www.tiktok.com/@artist", "https://www.tiktok.com/@artist/video/wrong",
             "https://soundcloud.com/artist/sets/playlist", youtube + "&x=" + new string('a', 2048),
@@ -224,6 +382,19 @@ internal static class MediaImportChecks
             }
             throw new InvalidOperationException($"Unexpectedly accepted unsupported link {input}");
         }
+
+        var page = MediaLink.Parse("https://example.com/watch/1");
+        Check(LinkImport.FailureMessage(page, "ERROR: Unsupported URL: https://example.com/watch/1")
+            .StartsWith("No video found on this page", StringComparison.Ordinal), "web page without a video explains why");
+        Check(LinkImport.FailureMessage(MediaLink.Parse(youtube), "ERROR: Unsupported URL")
+            .StartsWith("YouTube could not provide", StringComparison.Ordinal), "known providers keep the generic failure");
+        Check(LinkImport.FailureMessage(page, "ERROR: this video requires login").Contains("sign-in", StringComparison.Ordinal),
+            "web page sign-in failure");
+        foreach (var address in new[] { "93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c" })
+            Check(LinkImport.IsPublicAddress(System.Net.IPAddress.Parse(address)), $"public address {address} allowed");
+        foreach (var address in new[] { "127.0.0.1", "10.0.0.5", "172.16.4.1", "192.168.1.20", "169.254.1.1",
+            "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "fe80::1", "fd00::1", "::ffff:192.168.1.20" })
+            Check(!LinkImport.IsPublicAddress(System.Net.IPAddress.Parse(address)), $"local address {address} refused");
     }
 
     private static void CheckSources()

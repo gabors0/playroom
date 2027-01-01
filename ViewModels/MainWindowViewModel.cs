@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia;
@@ -27,6 +28,23 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // local audio playback over the queue
     public PlayerViewModel Player { get; }
 
+    // live sync and transfer diagnostics shown on request
+    public SyncDetailsViewModel SyncDetails { get; }
+
+    // OS media transport controls and sleep inhibition
+    private readonly OsMediaController _osMedia;
+
+    internal bool IsOsMediaActive => _osMedia.IsActive;
+
+    internal void AttachOsMediaWindow(nint windowHandle, Action? raiseWindow) =>
+        _osMedia.AttachWindow(windowHandle, raiseWindow);
+
+    public string WindowTitle => Player.CurrentTrack is null
+        ? "playroom"
+        : Player.IsPlaying
+            ? $"{Player.CurrentTrack.DisplayTitle} - playroom"
+            : $"{Player.CurrentTrack.DisplayTitle} (Paused) - playroom";
+
     // stores and applies the selected theme
     private ThemePreference _themePreference;
 
@@ -35,18 +53,54 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         get => _themePreference;
         set
         {
-            if (SetProperty(ref _themePreference, value))
+            if (!Enum.IsDefined(value) || !SetProperty(ref _themePreference, value))
             {
-                SaveSettings(_settings with { Theme = value });
-                ApplyTheme(value);
-                OnPropertyChanged(nameof(IsAmoledBlack));
+                return;
             }
+
+            SaveSettings(_settings with { Theme = value });
+            if (value == ThemePreference.Doki && _selectedDokiTheme is null && DokiThemes.Count > 0)
+            {
+                // first visit to Doki picks a theme so the window never shows an empty Doki state
+                SelectedDokiTheme = DokiThemes[0];
+            }
+
+            if (value != ThemePreference.Doki && Background == BackgroundSource.DokiArtwork)
+            {
+                Background = BackgroundSource.None;
+            }
+
+            ApplyTheme(value);
+            OnThemeChanged();
         }
     }
 
-    // provides each theme choice to the combo box
-    public ThemePreference[] ThemePreferences { get; } =
-        Enum.GetValues<ThemePreference>();
+    // reads the app version from assembly metadata, stripping any +git-sha suffix
+    public string AppVersionLabel { get; } = ReadAppVersionLabel();
+
+    private static string ReadAppVersionLabel()
+    {
+        var assembly = typeof(MainWindowViewModel).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plusIndex = informational.IndexOf('+');
+            var clean = (plusIndex >= 0 ? informational[..plusIndex] : informational).Trim();
+            if (clean.Length > 0)
+            {
+                return clean.StartsWith('v') || clean.StartsWith('V') ? clean : $"v{clean}";
+            }
+        }
+
+        var version = assembly.GetName().Version;
+        if (version is not null)
+        {
+            var build = version.Build >= 0 ? version.Build : 0;
+            return $"v{version.Major}.{version.Minor}.{build}";
+        }
+
+        return "v0.0.0";
+    }
 
     // when enabled, runs a solo local room and hides room/chat UI
     private bool _isLocalMode;
@@ -56,18 +110,60 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         get => _isLocalMode;
         set
         {
-            if (SetProperty(ref _isLocalMode, value))
+            if (value == _isLocalMode)
             {
-                SaveSettings(_settings with { LocalMode = value });
-                ApplyLocalMode(value);
-                OnPropertyChanged(nameof(IsInNetworkedRoom));
-                OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
-                OnPropertyChanged(nameof(IsReconnectingInRoom));
-                OnPropertyChanged(nameof(ImportLabel));
-                _sendChatMessageCommand.NotifyCanExecuteChanged();
+                return;
+            }
+
+            SetPendingLocalMode(value);
+        }
+    }
+
+    // shows technical media quality readout next to the title in the status bar
+    private bool _showMediaQuality;
+
+    public bool ShowMediaQuality
+    {
+        get => _showMediaQuality;
+        set
+        {
+            if (SetProperty(ref _showMediaQuality, value))
+            {
+                SaveSettings(_settings with { ShowMediaQuality = value });
+                OnPropertyChanged(nameof(ShowStatusMediaQuality));
             }
         }
     }
+
+    public bool ShowStatusMediaQuality =>
+        ShowMediaQuality && Player.HasCurrentTrack && !string.IsNullOrEmpty(Player.MediaQualityText);
+
+    // local text-subtitle scale percentage applied to LibVLC (50% to 200%, default 100%)
+    private int _subtitleScale = AppSettings.DefaultSubtitleScale;
+
+    public double SubtitleScale
+    {
+        get => _subtitleScale;
+        set
+        {
+            var clamped = Math.Clamp((int)Math.Round(value), AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale);
+            if (SetProperty(ref _subtitleScale, clamped))
+            {
+                Player.SetSubtitleScale(clamped);
+                SaveSettings(_settings with { SubtitleScale = clamped });
+                OnPropertyChanged(nameof(SubtitleScaleText));
+                OnPropertyChanged(nameof(CanResetSubtitleScale));
+                _resetSubtitleScaleCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public string SubtitleScaleText => $"{_subtitleScale}%";
+
+    public bool CanResetSubtitleScale => _subtitleScale != AppSettings.DefaultSubtitleScale;
+
+    private RelayCommand _resetSubtitleScaleCommand = null!;
+    public ICommand ResetSubtitleScaleCommand => _resetSubtitleScaleCommand;
 
     // the room this app is in, or null on the join screen
     private RoomViewModel? _currentRoom;
@@ -80,9 +176,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (SetProperty(ref _currentRoom, value))
             {
                 OnPropertyChanged(nameof(IsUserInRoom));
-                OnPropertyChanged(nameof(InviteLink));
+                NotifyLocalModePrompt();
                 OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
+                OnPropertyChanged(nameof(RoomSummary));
+                OnPropertyChanged(nameof(ShownNameColor));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
                 OnPropertyChanged(nameof(IsReconnectingInRoom));
@@ -100,6 +198,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             }
         }
     }
+
+    public bool ShowVideoBufferingOverlay => Player.IsBuffering || IsWaitingForBuffer;
+    public string VideoBufferingOverlayText => IsWaitingForBuffer ? WaitingForBufferText : "Buffering…";
+    public bool ShowVideoPausedText => !Player.IsPlaying && !ShowVideoBufferingOverlay;
 
     // controls the room join screen
     public bool IsUserInRoom => CurrentRoom is not null;
@@ -128,8 +230,34 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public bool IsChatEmptyInRoom => IsUserInRoom && ChatMessages.Count == 0;
 
+    private bool _isChatTabOpen;
+    private bool _hasUnreadChatMessages;
+
+    // tracks whether the user is currently viewing the chat tab
+    public bool IsChatTabOpen
+    {
+        get => _isChatTabOpen;
+        set
+        {
+            if (SetProperty(ref _isChatTabOpen, value) && value)
+            {
+                HasUnreadChatMessages = false;
+            }
+        }
+    }
+
+    // shown on the chat tab header when a non-system message arrives while chat is closed
+    public bool HasUnreadChatMessages
+    {
+        get => _hasUnreadChatMessages;
+        private set => SetProperty(ref _hasUnreadChatMessages, value);
+    }
+
     public string StatusText => IsConnecting
         ? CurrentRoom is null ? "Joining room…" : $"Reconnecting to {CurrentRoom.Name}…"
+        // an online host shares the invite code, so never show the local-only code next to it
+        : CurrentRoom is { IsHost: true } hosted && IsSignaling
+            ? HasInternetCode ? $"Hosting {hosted.Name} · {InternetCode}" : $"Hosting {hosted.Name} · Creating invite code…"
         : CurrentRoom?.StatusText ?? "Disconnected";
 
     // join and create form fields
@@ -287,6 +415,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ICommand SaveUserNameCommand => _saveUserNameCommand;
 
     public ICommand CreateRoomCommand { get; }
+    public ICommand CreateOnlineRoomCommand { get; }
 
     public ICommand JoinWithCodeCommand { get; }
 
@@ -300,9 +429,63 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ICommand PlayTrackCommand { get; }
 
+    public ICommand ToggleSyncDetailsCommand { get; }
+
     public ICommand RemoveTrackCommand => _removeTrackCommand;
 
     public ICommand ClearQueueCommand => _clearQueueCommand;
+    public ICommand ConfirmClearQueueCommand { get; }
+    public ICommand CancelClearQueueCommand { get; }
+    public ICommand ConfirmLocalModeCommand { get; }
+    public ICommand CancelLocalModeCommand { get; }
+
+    private bool _isClearQueuePending;
+    public bool IsClearQueuePending
+    {
+        get => _isClearQueuePending;
+        private set
+        {
+            if (SetProperty(ref _isClearQueuePending, value))
+            {
+                OnPropertyChanged(nameof(HasPendingConfirmation));
+            }
+        }
+    }
+
+    public string ClearQueueMessage =>
+        $"Remove {(Queue.Count == 1 ? "1 track" : $"all {Queue.Count} tracks")}" +
+        (IsInNetworkedRoom ? " and stop playback for everyone?" : " and stop playback?");
+
+    private bool? _pendingLocalMode;
+    public bool IsLocalModePending => _pendingLocalMode is not null;
+
+    public bool HasPendingConfirmation => IsClearQueuePending || IsLocalModePending;
+
+    private bool PendingSwitchesToLocal => _pendingLocalMode ?? !IsLocalMode;
+
+    public string LocalModeTitle => PendingSwitchesToLocal
+        ? "Switch to local mode?"
+        : "Switch to online mode?";
+
+    public string LocalModeConfirmLabel => PendingSwitchesToLocal
+        ? "Switch to local mode"
+        : "Switch to online mode";
+
+    public bool IsLocalModeConfirmDanger => PendingSwitchesToLocal
+        ? IsInNetworkedRoom || IsConnecting
+        : HasQueueTracks || Player.HasCurrentTrack || IsImporting;
+
+    public string LocalModeMessage => PendingSwitchesToLocal
+        ? IsInNetworkedRoom
+            ? CurrentRoom?.IsHost == true
+                ? "Switching to local mode will close the current room and disconnect everyone."
+                : "Switching to local mode will leave the current room and stop synced playback."
+            : IsConnecting
+                ? "Switching to local mode will cancel joining the room and start a solo local session."
+                : "Switching to local mode starts a solo session and hides room and chat features."
+        : HasQueueTracks || Player.HasCurrentTrack || IsImporting
+            ? "Switching to online mode will stop local playback and clear the current queue."
+            : "Switching to online mode ends your local session and opens room and chat features.";
 
     public MainWindowViewModel()
         : this(static () => { }, new NullMediaPlayer())
@@ -315,11 +498,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
     }
 
-    internal MainWindowViewModel(Action exitApp, IMediaPlayer? mediaPlayer, JsonSettingsService settingsService)
+    internal MainWindowViewModel(
+        Action exitApp,
+        IMediaPlayer? mediaPlayer,
+        JsonSettingsService settingsService,
+        IOsMediaBackend? osMediaBackend = null,
+        ISleepInhibitor? sleepInhibitor = null)
     {
         _settingsService = settingsService;
         _settings = _settingsService.Load();
         _signalingUrlDraft = _settings.SignalingUrl ?? "";
+        _isLocalHostingOpen = !HasSignalingService;
         _userName = string.IsNullOrWhiteSpace(_settings.UserName) ? "Guest" : _settings.UserName;
         _settings = _settings with { UserName = _userName };
         _themePreference = _settings.Theme;
@@ -327,62 +516,112 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _customAccent = ThemeAccentResolver.NormalizeHex(_settings.CustomAccent);
         _customAccentDraft = _customAccent;
         _isLocalMode = _settings.LocalMode;
+        _showMediaQuality = _settings.ShowMediaQuality;
+        _subtitleScale = _settings.SubtitleScale;
+        _resetSubtitleScaleCommand = new RelayCommand(
+            () => SubtitleScale = AppSettings.DefaultSubtitleScale,
+            () => CanResetSubtitleScale);
         InitializeStudio(mediaPlayer);
         InitializeDoki();
+        InitializeJellyfin();
         ApplyTheme(_themePreference);
 
         Player = new PlayerViewModel(Queue, mediaPlayer ?? new NullMediaPlayer());
+        Player.SetSubtitleScale(_subtitleScale);
         Player.ErrorOccurred += ShowStatusError;
+        Player.SoloActivity += OnSoloActivity;
         Player.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(PlayerViewModel.CurrentTrack))
             {
-                if (!Player.HasVideo) ShowVideoLarge = false;
+                SyncPlaybackActivityWithPlayer();
+                if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(CanChangeQuality));
+                OnPropertyChanged(nameof(WindowTitle));
                 _ = UpdateCoverAsync(Player.CurrentTrack);
             }
             if (args.PropertyName == nameof(PlayerViewModel.HasVideo))
             {
-                if (!Player.HasVideo) ShowVideoLarge = false;
+                if (!Player.HasVideo) VideoViewMode = VideoViewMode.Inline;
                 OnPropertyChanged(nameof(ShowInlineVideo));
+                NotifyPlaybackActivitySurfaces();
+            }
+            if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
+            {
+                SyncPlaybackActivityWithPlayer();
+                OnPropertyChanged(nameof(WindowTitle));
+                OnPropertyChanged(nameof(ShowVideoPausedText));
+            }
+            if (args.PropertyName == nameof(PlayerViewModel.IsBuffering))
+            {
+                OnPropertyChanged(nameof(ShowVideoBufferingOverlay));
+                OnPropertyChanged(nameof(VideoBufferingOverlayText));
+                OnPropertyChanged(nameof(ShowVideoPausedText));
+                OnLocalBufferingChanged();
             }
             if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.DurationSeconds))
             {
                 OnPropertyChanged(nameof(CanSeek));
             }
+            if (args.PropertyName is nameof(PlayerViewModel.HasCurrentTrack) or nameof(PlayerViewModel.MediaQualityText))
+            {
+                OnPropertyChanged(nameof(ShowStatusMediaQuality));
+            }
         };
+
+        _osMedia = new OsMediaController(
+            this,
+            osMediaBackend ?? new NullOsMediaBackend(),
+            sleepInhibitor ?? new NullSleepInhibitor());
+
+        SyncDetails = new SyncDetailsViewModel(
+            () => _session,
+            () => CurrentRoom,
+            Player,
+            Queue,
+            CanSyncTrack,
+            SyncTrackNow);
 
         ExitCommand = new RelayCommand(exitApp);
         _sendChatMessageCommand = new RelayCommand(SendChatMessage,
             () => IsInNetworkedRoom && !IsConnecting && !string.IsNullOrWhiteSpace(ChatDraft));
         _saveUserNameCommand = new RelayCommand(SaveUserName, () => !string.IsNullOrWhiteSpace(UserNameDraft));
         _removeTrackCommand = new RelayCommand<QueueTrackViewModel>(RemoveTrack, track => track is not null && CanEditQueue);
-        _clearQueueCommand = new RelayCommand(ClearQueue, () => CanEditQueue && HasQueueTracks);
+        _clearQueueCommand = new RelayCommand(() =>
+        {
+            if (!CanEditQueue || !HasQueueTracks) return;
+            OnPropertyChanged(nameof(ClearQueueMessage));
+            IsClearQueuePending = true;
+        }, () => CanEditQueue && HasQueueTracks);
+        ConfirmClearQueueCommand = new RelayCommand(ConfirmClearQueue);
+        CancelClearQueueCommand = new RelayCommand(() => IsClearQueuePending = false);
+        ConfirmLocalModeCommand = new RelayCommand(ConfirmLocalMode);
+        CancelLocalModeCommand = new RelayCommand(CancelLocalMode);
         CreateRoomCommand = new RelayCommand(CreateRoom);
+        CreateOnlineRoomCommand = new AsyncRelayCommand(CreateOnlineRoomAsync);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
         JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
         SaveSignalingUrlCommand = new RelayCommand(SaveSignalingUrl);
+        _resetSignalingUrlCommand = new RelayCommand(ResetSignalingUrl, () => CanResetSignalingUrl);
         StartSignalingCommand = new AsyncRelayCommand(StartSignalingAsync);
         StopSignalingCommand = new RelayCommand(StopSignaling);
         LeaveRoomCommand = new RelayCommand(LeaveRoom);
         ToggleLocalModeCommand = new RelayCommand(() => IsLocalMode = !IsLocalMode);
         PlayTrackCommand = new RelayCommand<QueueTrackViewModel>(PlayTrack);
-        SaveCustomAccentCommand = new RelayCommand(SaveCustomAccent);
-        SelectAccentSwatchCommand = new RelayCommand<string>(SelectAccentSwatch);
-        UseDefaultThemeCommand = new RelayCommand(() =>
-        {
-            SelectedDokiTheme = null;
-            Preset = Presets[0];
-        });
+        ToggleSyncDetailsCommand = new RelayCommand(() => SyncDetails.Toggle());
+        InitializeAppearanceCommands();
 
         Queue.CollectionChanged += (_, _) =>
         {
+            // only clear the queue that the user reviewed
+            IsClearQueuePending = false;
             OnPropertyChanged(nameof(CacheDetails));
             OnPropertyChanged(nameof(HasQueueTracks));
             OnPropertyChanged(nameof(IsQueueEmptyInRoom));
             OnPropertyChanged(nameof(QueueCountText));
+            if (IsLocalModePending) NotifyLocalModePrompt();
             _clearQueueCommand.NotifyCanExecuteChanged();
         };
 
@@ -394,6 +633,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _statusErrorTimer.Tick += (_, _) => ClearStatusError();
         _copyFeedbackTimer.Tick += (_, _) => ClearCopyFeedback();
         _userNameSavedTimer.Tick += (_, _) => ClearUserNameSaved();
+        _bufferRecoveryTimer.Tick += (_, _) => CheckLocalBufferRecovery();
+        _bufferReportRetryTimer.Tick += (_, _) => OnBufferReportRetryTick();
 
         if (_isLocalMode)
         {
@@ -481,19 +722,26 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        SyncDetails.Dispose();
         Player.Stop();
+        _osMedia.Dispose();
         CloseConnection();
         ClearSoloImports();
         _statusErrorTimer.Stop();
         _copyFeedbackTimer.Stop();
         _userNameSavedTimer.Stop();
         _cacheFeedbackTimer.Stop();
+        _bufferRecoveryTimer.Stop();
+        _bufferReportRetryTimer.Stop();
         Player.ErrorOccurred -= ShowStatusError;
         Player.Dispose();
         DisposeMatchItems();
         DisposeDoki();
+        DisposeUpdateCheck();
         _cover?.Dispose();
         _cover = null;
+        _coverBytes = null;
+        _coverMimeType = null;
         _coverVersion++;
     }
 
@@ -584,7 +832,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        if (preference != ThemePreference.Black && _selectedDokiTheme is { } doki)
+        if (preference == ThemePreference.Doki && _selectedDokiTheme is { } doki)
         {
             Application.Current.RequestedThemeVariant = doki.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
             return;
@@ -651,6 +899,39 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // checks whether local download or timeline realignment would do anything for this item
+    public bool CanSyncTrack(QueueTrackViewModel? track)
+    {
+        if (track is null || _session is not { } session || !IsInNetworkedRoom)
+        {
+            return false;
+        }
+
+        return ReferenceEquals(track, Player.CurrentTrack) ||
+               (track.IsRemote && session.Media.CanSync(track.FileId));
+    }
+
+    // starts caching a remote item locally and/or realigns the local player with the host timeline
+    public void SyncTrackNow(QueueTrackViewModel? track)
+    {
+        if (track is null || _session is not { } session || !IsInNetworkedRoom)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(track, Player.CurrentTrack))
+        {
+            Player.SyncNow();
+        }
+
+        if (track.IsRemote)
+        {
+            session.Media.SyncNow(track.FileId);
+        }
+    }
+
+    public void OpenSyncDetails(QueueTrackViewModel? track) => SyncDetails.Open(track);
+
     private void RemoveTrack(QueueTrackViewModel? track)
     {
         if (track is null || !CanEditQueue)
@@ -669,8 +950,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (_soloImports.Remove(track, out var import)) LinkImport.Discard(import.Import);
     }
 
-    private void ClearQueue()
+    private void ConfirmClearQueue()
     {
+        if (!IsClearQueuePending) return;
+        IsClearQueuePending = false;
         if (!CanEditQueue || Queue.Count == 0)
         {
             return;
@@ -689,8 +972,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void ClearRoomForms()
     {
-        JoinInput = "";
-        InternetJoin = false;
         LinkDraft = "";
         JoinCodeDraft = string.Empty;
         InternetJoinDraft = string.Empty;
@@ -700,6 +981,65 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         NewRoomPasswordDraft = string.Empty;
         ClearStatusError();
         ClearCopyFeedback();
+    }
+
+    private void SetPendingLocalMode(bool? target)
+    {
+        var wasPending = IsLocalModePending;
+        if (_pendingLocalMode == target)
+        {
+            if (target is not null)
+            {
+                NotifyLocalModePrompt();
+            }
+
+            return;
+        }
+
+        _pendingLocalMode = target;
+        if (IsLocalModePending != wasPending)
+        {
+            OnPropertyChanged(nameof(IsLocalModePending));
+            OnPropertyChanged(nameof(HasPendingConfirmation));
+        }
+
+        NotifyLocalModePrompt();
+    }
+
+    private void NotifyLocalModePrompt()
+    {
+        OnPropertyChanged(nameof(LocalModeTitle));
+        OnPropertyChanged(nameof(LocalModeMessage));
+        OnPropertyChanged(nameof(LocalModeConfirmLabel));
+        OnPropertyChanged(nameof(IsLocalModeConfirmDanger));
+    }
+
+    internal void SetLocalMode(bool value)
+    {
+        SetPendingLocalMode(null);
+        if (SetProperty(ref _isLocalMode, value, nameof(IsLocalMode)))
+        {
+            SaveSettings(_settings with { LocalMode = value });
+            ApplyLocalMode(value);
+            OnPropertyChanged(nameof(IsInNetworkedRoom));
+            OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
+            OnPropertyChanged(nameof(IsReconnectingInRoom));
+            OnPropertyChanged(nameof(ImportLabel));
+            _sendChatMessageCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private void ConfirmLocalMode()
+    {
+        if (_pendingLocalMode is not { } target) return;
+        SetLocalMode(target);
+    }
+
+    private void CancelLocalMode()
+    {
+        if (_pendingLocalMode is null) return;
+        SetPendingLocalMode(null);
+        OnPropertyChanged(nameof(IsLocalMode));
     }
 
     private void ApplyLocalMode(bool enabled)
@@ -717,6 +1057,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void LeaveRoom()
     {
+        VideoViewMode = VideoViewMode.Inline;
+        SyncDetails.Close();
         Player.Stop();
         CloseConnection();
         ClearDiscovery();
@@ -724,6 +1066,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ClearSoloImports();
         ChatMessages.Clear();
         ChatDraft = string.Empty;
+        HasUnreadChatMessages = false;
         ClearStatusError();
         ClearCopyFeedback();
         CurrentRoom = null;
@@ -757,12 +1100,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 public sealed class ChatMessageViewModel : ViewModelBase
 {
     // stores display data for one chat message
-    public ChatMessageViewModel(string senderName, string body, string sentAtText, bool isSystem = false)
+    public ChatMessageViewModel(string senderName, string body, string sentAtText, bool isSystem = false,
+        NameColor color = NameColor.Auto)
     {
         SenderName = senderName;
         Body = body;
         SentAtText = sentAtText;
         IsSystem = isSystem;
+        Color = color;
     }
 
     public string SenderName { get; }
@@ -772,4 +1117,7 @@ public sealed class ChatMessageViewModel : ViewModelBase
     public string SentAtText { get; }
 
     public bool IsSystem { get; }
+
+    // the sender's color when the message was sent
+    public NameColor Color { get; }
 }

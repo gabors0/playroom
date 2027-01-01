@@ -45,6 +45,8 @@ internal static class Program
                 using var vm = new MainWindowViewModel(() => { }, _engine,
                     new JsonSettingsService(Path.Combine(directory.FullName, "settings.json")));
                 _vm = vm;
+                // most checks start from a restricted listener and promote them step by step
+                if (args is not ["--preview", ..]) vm.NewMemberRole = RoomRole.Guest;
                 _window = new MainWindow { DataContext = vm };
                 _window.Show();
                 if (args.Length == 0 || args is ["--lan"] or ["--smoke"])
@@ -55,18 +57,48 @@ internal static class Program
                         Check(!peer.Closed.IsCancellationRequested, "native WebRTC library starts without signaling");
                     }
                     MediaImportChecks.Run();
+                    ActivityChecks.Run();
+                    await ActivityLabelChecks.RunAsync(directory);
+                    await JellyfinChecks.RunAsync(directory);
                     ThemeAccentChecks.Run();
                     SettingsChecks.Run(directory);
+                    await NameColorChecks.RunAsync(directory);
+                    await BugFixChecks.RunAsync(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);
                     LanChecks.CheckAddresses();
                     await SyncChecks.CheckTimingAsync();
                     await StreamingChecks.RunAsync();
+                    await BufferingChecks.RunAsync(directory);
                     var path = CreateSilence(directory);
                     var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await OsMediaChecks.RunAsync(directory, path, shorter);
                     await StreamingChecks.PlayBeforeCompletionAsync(path);
                     await StreamingChecks.CheckUploaderExitAsync(path);
                     await LanChecks.CheckRoomAsync(vm, directory, path, lan: args is ["--lan"]);
                     await HostAsync(path, shorter);
+                }
+                else if (args is ["--bug-fixes"])
+                {
+                    await BugFixChecks.RunAsync(directory);
+                }
+                else if (args is ["--name-colors"])
+                {
+                    await NameColorChecks.RunAsync(directory);
+                }
+                else if (args is ["--os-media"])
+                {
+                    var path = CreateSilence(directory);
+                    var shorter = CreateSilence(directory, name: "Short.wav", seconds: 12);
+                    await OsMediaChecks.RunAsync(directory, path, shorter);
+                }
+                else if (args is ["--jellyfin"])
+                {
+                    await JellyfinChecks.RunAsync(directory);
+                }
+                else if (args is ["--buffering"])
+                {
+                    await StreamingChecks.RunAsync();
+                    await BufferingChecks.RunAsync(directory);
                 }
                 else if (args is ["--missing-webrtc"])
                 {
@@ -84,8 +116,15 @@ internal static class Program
                 }
                 else if (args is ["--preview", var folder, ..])
                 {
-                    await ExperienceChecks.PreviewAsync(vm, _window, CreateSilence(directory), folder,
-                        args.Length == 3 ? args[2] : null);
+                    if (args is [_, _, "--webrtc", var previewWorker])
+                    {
+                        await ExperienceChecks.PreviewRoomSetupAsync(vm, _window, folder, previewWorker);
+                    }
+                    else
+                    {
+                        await ExperienceChecks.PreviewAsync(vm, _window, CreateSilence(directory), folder,
+                            args.Length == 3 ? args[2] : null);
+                    }
                 }
                 else if (args is ["--links", var url, ..])
                 {
@@ -179,6 +218,8 @@ internal static class Program
         Check(_vm.Queue.Count == 2, "queued shorter second track");
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.Position.TotalSeconds > 0.4, "host playing");
+        Check(_vm.CanSyncTrack(_vm.Queue[0]) && !_vm.CanSyncTrack(_vm.Queue[1]),
+            "sync now enabled for current local track, disabled for non-current local track");
 
         if (service != null)
         {
@@ -218,6 +259,8 @@ internal static class Program
         await Until(() => Received("clear"), "client followed auto-advance");
         Check(_vm.StatusError.Length == 0 && _engine.IsPlaying, "host stayed playing on shorter track");
         _vm.ClearQueueCommand.Execute(null);
+        Check(_vm.IsClearQueuePending && _vm.Queue.Count == 2, "clear requires confirmation in a room");
+        _vm.ConfirmClearQueueCommand.Execute(null);
         await Until(() => Received("cleared"), "clear confirmed");
         await _vm.AddLocalFilesAsync([path]);
         Player.NextCommand.Execute(null);
@@ -232,10 +275,18 @@ internal static class Program
         _vm.CreateRoomCommand.Execute(null);
         Check(_vm.CurrentRoom?.IsHost == true, "port reusable");
         _vm.IsLocalMode = true;
+        Check(_vm.IsLocalModePending && !_vm.IsLocalMode && _vm.CurrentRoom?.IsHost == true,
+            "enabling local mode while hosting requires confirmation");
+        _vm.ConfirmLocalModeCommand.Execute(null);
         await _vm.AddLocalFilesAsync([path]);
         Player.PlayPauseCommand.Execute(null);
         await Until(() => _engine.IsPlaying && _vm.CurrentRoom?.IsLocal == true, "solo mode still plays");
+        Check(!_vm.CanSyncTrack(_vm.Queue[0]), "sync now disabled in solo mode");
         _vm.IsLocalMode = false;
+        Check(_vm.IsLocalModePending && _vm.IsLocalMode,
+            "switching back to online mode requires confirmation");
+        _vm.ConfirmLocalModeCommand.Execute(null);
+        Check(!_vm.IsLocalModePending && !_vm.IsLocalMode, "confirmed switch back to online mode");
         Console.WriteLine(service == null ? "PASS: two-process room and solo playback" :
             "PASS: two-process WebRTC playback, upload and relay");
     }
@@ -379,7 +430,7 @@ internal static class Program
         Check(condition(), step);
     }
 
-    private static string CreateSilence(DirectoryInfo directory, string name = "Silent test.wav",
+    internal static string CreateSilence(DirectoryInfo directory, string name = "Silent test.wav",
         int seconds = 20, bool upload = false)
     {
         var path = Path.Combine(directory.FullName, name);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -55,12 +56,18 @@ public partial class MainWindow
     {
         if (Dispatcher.UIThread.CheckAccess())
         {
-            ApplyPalette();
+            ApplySystemColorValuesChanged();
         }
         else
         {
-            Dispatcher.UIThread.Post(ApplyPalette);
+            Dispatcher.UIThread.Post(ApplySystemColorValuesChanged);
         }
+    }
+
+    private void ApplySystemColorValuesChanged()
+    {
+        _viewModel?.RefreshSystemAccent();
+        ApplyPalette();
     }
 
     private void ApplyPalette()
@@ -68,18 +75,16 @@ public partial class MainWindow
         if (_viewModel == null) return;
         var preset = _viewModel.Preset;
         var dark = ActualThemeVariant == ThemeVariant.Dark || _viewModel.IsAmoledBlack;
-        Color? accentOverride = null;
-        if (_viewModel.IsDefaultPreset)
+        // palette colors carry a dark-mode variant; system and custom accents override it
+        var usePaletteColor = _viewModel.AccentMode == AccentSource.Default && !_viewModel.IsDefaultPreset;
+        Color? accentOverride = _viewModel.AccentMode switch
         {
-            accentOverride = _viewModel.AccentMode switch
-            {
-                AccentSource.System => ThemeAccentResolver.GetSystemAccentColor(),
-                AccentSource.Custom when ThemeAccentResolver.TryParseHexColor(_viewModel.CustomAccent, out var custom) => custom,
-                _ => null,
-            };
-        }
+            AccentSource.System => ThemeAccentResolver.GetSystemAccentColor(),
+            AccentSource.Custom when ThemeAccentResolver.TryParseHexColor(_viewModel.CustomAccent, out var custom) => custom,
+            _ => null,
+        };
 
-        DokiPaletteColors? dokiPalette = _viewModel.SelectedDokiTheme is { } doki
+        DokiPaletteColors? dokiPalette = _viewModel.IsDokiTheme && _viewModel.SelectedDokiTheme is { } doki
             ? new DokiPaletteColors(
                 doki.Dark,
                 Color.Parse(doki.Accent),
@@ -94,7 +99,7 @@ public partial class MainWindow
         var input = new ThemePaletteInput(
             IsDark: dark,
             IsBlack: _viewModel.IsAmoledBlack,
-            IsDefaultPreset: _viewModel.IsDefaultPreset,
+            UseAccentOverride: !usePaletteColor,
             AccentOverride: accentOverride,
             PresetAccent: Color.Parse(preset.Accent),
             PresetBright: Color.Parse(preset.Bright),
@@ -107,7 +112,24 @@ public partial class MainWindow
         ThemeResourceApplier.Apply(this, input);
     }
 
-    private async void OnChooseBackgroundImageClick(object? sender, RoutedEventArgs e)
+    // the Image option reuses the remembered file, or asks for one the first time
+    private async void OnBackgroundImageClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        if (_viewModel.CanReuseCustomBackground)
+        {
+            _viewModel.Background = BackgroundSource.Image;
+            return;
+        }
+
+        await ChooseBackgroundImageAsync();
+        // a canceled picker leaves the previous choice, so put the radio buttons back on it
+        _viewModel.RefreshBackgroundSelection();
+    }
+
+    private async void OnChooseBackgroundImageClick(object? sender, RoutedEventArgs e) => await ChooseBackgroundImageAsync();
+
+    private async Task ChooseBackgroundImageAsync()
     {
         if (_viewModel is null || StorageProvider is not { } storageProvider)
         {
@@ -136,6 +158,34 @@ public partial class MainWindow
     private void DismissDiscovery(object? sender, PointerPressedEventArgs e)
     {
         if (_viewModel != null) _viewModel.DiscoverOpen = false;
+    }
+
+    private async void OnAddMatchVideoQualityClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string quality } menuItem || _viewModel is not { } vm) return;
+        var match = menuItem.CommandParameter as VideoMatch ?? menuItem.DataContext switch
+        {
+            VideoMatch m => m,
+            VideoMatchViewModel item => item.Match,
+            _ => null
+        };
+        if (match == null) return;
+        await vm.AddMatchAsVideoAtQualityAsync(match, quality);
+    }
+
+    private const string GitHubUrl = "https://github.com/gabors0/playroom";
+
+    private async void OnOpenGitHubClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button) await OpenLinkAsync(button, GitHubUrl);
+    }
+
+    private async void OnOpenUpdateClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && _viewModel is { HasUpdateAvailable: true } vm)
+        {
+            await OpenLinkAsync(button, vm.UpdateReleaseUrl);
+        }
     }
 
     private async void OnPreviewMatch(object? sender, RoutedEventArgs e)
@@ -175,28 +225,17 @@ public partial class MainWindow
 
     private void OnDismissError(object? sender, RoutedEventArgs e) => _viewModel?.ClearStatusError();
 
-    private async void OnInviteClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button button && _viewModel is { InviteLink.Length: > 0 } vm &&
-            await TryCopyTextAsync(vm.InviteLink))
-        {
-            button.Content = "Link copied";
-            await System.Threading.Tasks.Task.Delay(1600);
-            button.Content = "Copy invite link";
-        }
-    }
-
     private void OnStudioDragOver(object? sender, DragEventArgs e)
     {
-        var allowed = _viewModel?.CanAddMedia == true && e.DataTransfer.Contains(DataFormat.File) ||
-            e.DataTransfer.Contains(DataFormat.Text);
+        var allowed = _viewModel is { HasPendingConfirmation: false, CanAddMedia: true } &&
+                      (e.DataTransfer.Contains(DataFormat.File) || e.DataTransfer.Contains(DataFormat.Text));
         e.DragEffects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private async void OnStudioDrop(object? sender, DragEventArgs e)
     {
-        if (_viewModel is not { } vm) return;
+        if (_viewModel is not { HasPendingConfirmation: false } vm) return;
         e.Handled = true;
         var paths = e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>()
             .Select(f => f.TryGetLocalPath()).OfType<string>().ToArray();
@@ -206,18 +245,21 @@ public partial class MainWindow
             return;
         }
 
-        if (e.DataTransfer.TryGetText()?.Trim() is not { Length: > 0 and <= 2048 } text) return;
-        if (text.StartsWith("playroom://", StringComparison.OrdinalIgnoreCase) && !vm.IsUserInRoom)
-        {
-            vm.JoinForm = true;
-            vm.JoinInput = text;
-            SelectSection(Section.Room);
-        }
-        else if (vm.CanAddMedia && (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            text.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase)))
-        {
-            vm.LinkDraft = text;
-            FocusQueue();
-        }
+        TryAcceptDroppedText(e.DataTransfer.TryGetText());
     }
+
+    internal bool TryAcceptDroppedText(string? rawText)
+    {
+        if (_viewModel is not { HasPendingConfirmation: false, CanAddMedia: true } vm) return false;
+        if (rawText?.Trim() is not { Length: > 0 and <= 2048 } text) return false;
+        if (!IsDroppableLink(text)) return false;
+        vm.LinkDraft = text;
+        FocusQueue();
+        return true;
+    }
+
+    internal static bool IsDroppableLink(string text) =>
+        text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+        text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+        text.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase);
 }

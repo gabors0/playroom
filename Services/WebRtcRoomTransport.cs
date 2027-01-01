@@ -16,14 +16,15 @@ namespace playroom.Services;
 internal sealed class WebRtcRoomTransport : IRoomTransport
 {
     private const int FragmentSize = 16 * 1024;
+    private const int MaxPendingPerPipe = 32;
     private const int MaxQueuedBytes = 2 * RoomWire.MaxFrameBytes;
     private readonly RtcPeerConnection _peer;
     private readonly Pipe _control;
     private readonly Pipe _files;
+    // both independent pipes allow up to MaxPendingPerPipe in flight, so the shared receive queue holds both budgets
     private readonly Channel<(Pipe Source, byte[] Message)> _incoming =
-        Channel.CreateBounded<(Pipe, byte[])>(32);
+        Channel.CreateBounded<(Pipe, byte[])>(2 * MaxPendingPerPipe);
     private readonly CancellationTokenSource _closed = new();
-    private int _queuedBytes;
     private int _openChannels;
     private int _disposed;
     private static readonly Lock Initialization = new();
@@ -127,7 +128,7 @@ internal sealed class WebRtcRoomTransport : IRoomTransport
         try
         {
             var (pipe, bytes) = await _incoming.Reader.ReadAsync(cancellation).ConfigureAwait(false);
-            Interlocked.Add(ref _queuedBytes, -bytes.Length);
+            pipe.ReleaseReceived(bytes.Length);
             var message = RoomWire.Decode<T>(bytes);
             if ((pipe == _files) != (message is RoomPacket { Data: not null }))
             {
@@ -169,6 +170,8 @@ internal sealed class WebRtcRoomTransport : IRoomTransport
         private readonly SemaphoreSlim _writer = new(1, 1);
         private int _pending;
         private int _outstandingBytes;
+        private int _receivedPending;
+        private int _receivedQueuedBytes;
 
         public Pipe(WebRtcRoomTransport owner, IRtcDataChannel channel)
         {
@@ -197,11 +200,18 @@ internal sealed class WebRtcRoomTransport : IRoomTransport
             if (fragment[0] != Last) return;
             var bytes = _assembly.ToArray();
             _assembly.SetLength(0);
-            if (Interlocked.Add(ref _owner._queuedBytes, bytes.Length) > MaxQueuedBytes ||
+            if (Interlocked.Increment(ref _receivedPending) > MaxPendingPerPipe ||
+                Interlocked.Add(ref _receivedQueuedBytes, bytes.Length) > MaxQueuedBytes ||
                 !_owner._incoming.Writer.TryWrite((this, bytes)))
             {
                 _owner.End();
             }
+        }
+
+        public void ReleaseReceived(int length)
+        {
+            Interlocked.Add(ref _receivedQueuedBytes, -length);
+            Interlocked.Decrement(ref _receivedPending);
         }
 
         public void Acknowledge() => Write([Ack]);
@@ -222,7 +232,7 @@ internal sealed class WebRtcRoomTransport : IRoomTransport
 
         public async Task SendAsync<T>(T message)
         {
-            if (Interlocked.Increment(ref _pending) > 32)
+            if (Interlocked.Increment(ref _pending) > MaxPendingPerPipe)
             {
                 Interlocked.Decrement(ref _pending);
                 throw new IOException("The receiver fell behind.");

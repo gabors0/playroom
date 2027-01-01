@@ -61,15 +61,15 @@ function Test-LocalPlayback([string] $Folder) {
     # Keep both the original output and the test runner build separate from the copy under test.
     $runner = Join-Path $work 'runner'
     $copy = Join-Path $work 'playroom smoke'
-    dotnet publish (Join-Path $PSScriptRoot 'Playroom.Integration.csproj') -c Release -r $localRid `
+    dotnet publish (Join-Path $PSScriptRoot 'playroom.Integration.csproj') -c Release -r $localRid `
         --self-contained true -o $runner --disable-build-servers -warnaserror -v:q
     if ($LASTEXITCODE) { throw 'Test runner build failed' }
     New-Item -Path $copy -ItemType Directory | Out-Null
     Get-ChildItem -LiteralPath $Folder -Force | Where-Object { $_.Name -ne 'datachannel.dll' } |
         Copy-Item -Destination $copy -Recurse
-    $start = if ($IsWindows) { 'Playroom.Integration.exe' } else { 'Playroom.Integration' }
-    foreach ($name in @($start, 'Playroom.Integration.dll', 'Playroom.Integration.deps.json',
-                      'Playroom.Integration.runtimeconfig.json', 'Avalonia.Headless.dll')) {
+    $start = if ($IsWindows) { 'playroom.Integration.exe' } else { 'playroom.Integration' }
+    foreach ($name in @($start, 'playroom.Integration.dll', 'playroom.Integration.deps.json',
+                      'playroom.Integration.runtimeconfig.json', 'Avalonia.Headless.dll')) {
         Copy-Item -LiteralPath (Join-Path $runner $name) -Destination $copy
     }
 
@@ -133,7 +133,7 @@ foreach ($rid in $RuntimeIdentifier) {
     $files = Get-ChildItem -LiteralPath $folder -Recurse -File -Force
     foreach ($file in $files) {
         $path = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\', '/')
-        if (!$expected.Remove($path) -or $path -match 'Avalonia\.Headless|DiagnosticsSupport|Playroom\.Integration') {
+        if (!$expected.Remove($path) -or $path -match 'Avalonia\.Headless|DiagnosticsSupport|playroom\.Integration') {
             throw "Unexpected file in $rid output: $path"
         }
     }

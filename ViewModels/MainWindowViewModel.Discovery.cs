@@ -38,7 +38,9 @@ public sealed class VideoMatchViewModel : ViewModelBase, IDisposable
     public bool HasDuration => DurationText.Length > 0;
     public string ViewsText => Match.ViewsText;
     public bool HasViews => ViewsText.Length > 0;
-    public string MetaLine => string.Join("  ·  ", new[] { Channel, ViewsText }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    // songs always come as audio, since their video is only a still cover
+    public bool ShowAddVideo => !Match.IsSong && !IsAdding;
+    public string MetaLine => string.Join("  ·  ", new[] { Channel, Match.Album, ViewsText }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
     public Bitmap? Thumbnail
     {
@@ -57,7 +59,7 @@ public sealed class VideoMatchViewModel : ViewModelBase, IDisposable
         get => _isAdding;
         set
         {
-            SetProperty(ref _isAdding, value);
+            if (SetProperty(ref _isAdding, value)) OnPropertyChanged(nameof(ShowAddVideo));
         }
     }
 
@@ -102,6 +104,7 @@ public partial class MainWindowViewModel
     private string _searchHint = DefaultSearchHint;
     private bool _isSearching;
     private bool _searchError;
+    private bool _searchSongs = true;
     private VideoMatch[] _matches = [];
     private CancellationTokenSource? _thumbnails;
 
@@ -126,6 +129,32 @@ public partial class MainWindowViewModel
             if (SetProperty(ref _searchText, value))
                 OnPropertyChanged(nameof(HasSearchText));
         }
+    }
+
+    // songs come from YouTube Music, videos from the regular YouTube search
+    public bool SearchSongs
+    {
+        get => _searchSongs;
+        set
+        {
+            if (_searchSongs == value) return;
+            SetSearchSongs(value);
+            // show the same search in the other category, but never import a pasted link by switching
+            var searched = HasMatches || SearchError || SearchHint != DefaultSearchHint;
+            if (DiscoverOpen && searched && !SearchText.Contains("://", StringComparison.Ordinal)) _ = SearchAsync();
+        }
+    }
+
+    public bool SearchVideos
+    {
+        get => !_searchSongs;
+        set => SearchSongs = !value;
+    }
+
+    private void SetSearchSongs(bool value)
+    {
+        if (!SetProperty(ref _searchSongs, value, nameof(SearchSongs))) return;
+        OnPropertyChanged(nameof(SearchVideos));
     }
 
     public string SearchHint
@@ -179,8 +208,10 @@ public partial class MainWindowViewModel
             DisposeMatchItems();
             SearchHint = DefaultSearchHint;
         });
-        AddMatchAsAudioCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: true));
-        AddMatchAsVideoCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: false));
+        AddMatchAsAudioCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: true),
+            AsyncRelayCommandOptions.AllowConcurrentExecutions);
+        AddMatchAsVideoCommand = new AsyncRelayCommand<VideoMatch>(match => AddMatchCoreAsync(match, audioOnly: false),
+            AsyncRelayCommandOptions.AllowConcurrentExecutions);
     }
 
     private void ClearDiscovery()
@@ -210,10 +241,27 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(ShowSearchEmpty));
     }
 
+    internal void SetMatchesForTest(VideoMatch[] results)
+    {
+        Matches = results;
+        DisposeMatchItems();
+        foreach (var match in results) MatchItems.Add(new VideoMatchViewModel(match));
+        OnPropertyChanged(nameof(HasMatches));
+        OnPropertyChanged(nameof(ShowSearchEmpty));
+    }
+
+    internal Task AddMatchAsVideoAtQualityAsync(VideoMatch? match, string quality)
+    {
+        if (Array.IndexOf(VideoQualities, quality) < 0) return Task.CompletedTask;
+        VideoQuality = quality;
+        return AddMatchCoreAsync(match, audioOnly: false);
+    }
+
     private async Task AddMatchCoreAsync(VideoMatch? match, bool audioOnly)
     {
-        if (!CanAddMedia || IsImporting || match == null || !Matches.Contains(match)) return;
+        if (!CanAddMedia || IsSearching || match == null || !Matches.Contains(match)) return;
         var item = MatchItems.FirstOrDefault(m => m.Match == match);
+        if (item is { IsAdding: true }) return;
         if (item != null) item.IsAdding = true;
         try
         {
@@ -237,6 +285,8 @@ public partial class MainWindowViewModel
     {
         _needsTool = null;
         OnPropertyChanged(nameof(NeedsTool));
+        OnPropertyChanged(nameof(ShowImportAction));
+        OnPropertyChanged(nameof(CanRunImportAction));
         OnPropertyChanged(nameof(ImportLabel));
         OnPropertyChanged(nameof(SearchLabel));
     }
@@ -248,15 +298,18 @@ public partial class MainWindowViewModel
         var fromSpotify = SpotifyTrack.IsSpotifyLink(query);
         if (!fromSpotify && query.Contains("://", StringComparison.Ordinal))
         {
-            try
+            if (!JellyfinLink.TryParse(query, _settings.JellyfinServers, out _))
             {
-                MediaLink.Parse(query);
-            }
-            catch (InvalidDataException ex)
-            {
-                SearchError = true;
-                SearchHint = ex.Message;
-                return;
+                try
+                {
+                    MediaLink.Parse(query);
+                }
+                catch (InvalidDataException ex)
+                {
+                    SearchError = true;
+                    SearchHint = ex.Message;
+                    return;
+                }
             }
             SearchError = false;
             // the search window only offers video qualities
@@ -267,10 +320,13 @@ public partial class MainWindowViewModel
 
         using var import = new CancellationTokenSource();
         _import = import;
+        SetLinkProgress(null);
         IsSearching = true;
         SearchError = false;
         OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(CanRunImportAction));
         OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         Matches = [];
         DisposeMatchItems();
         SearchHint = "";
@@ -283,8 +339,7 @@ public partial class MainWindowViewModel
                 SearchText = query;
             }
             if (NeedsTool) await SetupAsync(import.Token);
-            LinkStatus = "Searching YouTube…";
-            var results = await LinkImport.SearchAsync(query, import.Token);
+            var results = await FindMatchesAsync(query, fromSpotify, import.Token);
             if (!CanAddMedia || import.IsCancellationRequested) return;
             Matches = results;
             var items = new List<VideoMatchViewModel>(results.Length);
@@ -296,7 +351,9 @@ public partial class MainWindowViewModel
             }
             OnPropertyChanged(nameof(HasMatches));
             OnPropertyChanged(nameof(ShowSearchEmpty));
-            SearchHint = results.Length == 0 ? "No matches found. Try a different artist or song title." : "";
+            SearchHint = results.Length > 0 ? "" : SearchSongs
+                ? "No songs found. Try a different title or choose Videos."
+                : "No matches found. Try a different artist or song title.";
             if (items.Count > 0)
             {
                 var cts = new CancellationTokenSource();
@@ -317,11 +374,40 @@ public partial class MainWindowViewModel
         finally
         {
             _import = null;
+            SetLinkProgress(null);
             LinkStatus = "";
             IsSearching = false;
             OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(CanRunImportAction));
             OnPropertyChanged(nameof(IsDownloading));
+            OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         }
+    }
+
+    // a Spotify song falls back to videos when YouTube Music has no match or cannot be reached
+    private async Task<VideoMatch[]> FindMatchesAsync(string query, bool fromSpotify, CancellationToken token)
+    {
+        if (SearchSongs || fromSpotify)
+        {
+            LinkStatus = "Searching YouTube Music…";
+            try
+            {
+                var songs = await MusicSearch.SearchAsync(query, token);
+                if (songs.Length > 0 || !fromSpotify)
+                {
+                    SetSearchSongs(true);
+                    return songs;
+                }
+            }
+            catch (InvalidDataException) when (fromSpotify)
+            {
+                token.ThrowIfCancellationRequested();
+            }
+            SetSearchSongs(false);
+        }
+
+        LinkStatus = "Searching YouTube…";
+        return await LinkImport.SearchAsync(query, token);
     }
 
     private static async Task LoadMatchThumbnailsAsync(IReadOnlyList<VideoMatchViewModel> items, CancellationToken token)

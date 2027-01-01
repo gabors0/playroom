@@ -13,7 +13,6 @@ internal static class ColorPresets
         new("Forest", "#24643D", "#8FD186"),
         new("Aurora", "#026951", "#51EDB2"),
         new("Glacier", "#14628A", "#A3E5FF"),
-        new("Cobalt", "#244ACD", "#759FFF"),
         new("Dusk", "#554A9F", "#A9ABFF"),
         new("Orchid", "#843698", "#DE94FC"),
         new("Neon", "#AC136E", "#FF70C7"),

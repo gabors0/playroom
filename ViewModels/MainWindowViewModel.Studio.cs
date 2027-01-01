@@ -16,57 +16,122 @@ using playroom.Services;
 
 namespace playroom.ViewModels;
 
+/// <summary>How the active video is displayed inside the app window.</summary>
+public enum VideoViewMode
+{
+    Inline,
+    Window,
+    Fullscreen,
+}
+
 /// <summary>Media imports, invites and the active room's cache controls.</summary>
 public partial class MainWindowViewModel
 {
+    private sealed record PendingLinkImport(MediaLink Link, int Quality, bool AudioOnly, TaskCompletionSource<bool> Result);
+
     private readonly Dictionary<QueueTrackViewModel, LocalTrack> _soloImports = new();
+    private readonly Queue<PendingLinkImport> _pendingImports = new();
     private readonly DispatcherTimer _cacheFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private CancellationTokenSource? _import;
     private string _cacheFeedback = "";
     private string _linkDraft = "";
     private string _linkStatus = "";
-    private string _joinInput = "";
-    private bool _joinForm;
-    private bool _internetJoin;
-    private bool _showVideoLarge;
+    private double? _linkProgress;
+    private VideoViewMode _videoViewMode = VideoViewMode.Inline;
     private Bitmap? _cover;
+    private byte[]? _coverBytes;
+    private string? _coverMimeType;
     private int _coverVersion;
+    private int _coverRevision;
     public Bitmap? Cover => _cover;
     public bool HasCover => _cover != null;
+    internal byte[]? CoverBytes => _coverBytes;
+    internal string? CoverMimeType => _coverMimeType;
+    internal int CoverRevision => _coverRevision;
+    internal event Action? CoverChanged;
 
     private async Task UpdateCoverAsync(QueueTrackViewModel? track)
     {
         var version = ++_coverVersion;
         var old = _cover;
         _cover = null;
+        _coverBytes = null;
+        _coverMimeType = null;
+        _coverRevision++;
         OnPropertyChanged(nameof(Cover));
         OnPropertyChanged(nameof(HasCover));
+        CoverChanged?.Invoke();
         old?.Dispose();
-        if (track?.Source is not { IsLocalFile: true, IsVideo: false } source) return;
-        var cover = await Task.Run(() =>
+        if (track is null) return;
+
+        var session = _session;
+        var result = await Task.Run(async () =>
         {
             try
             {
-                using var media = TagLib.File.Create(source.Location);
-                var art = media.Tag.Pictures.FirstOrDefault();
-                if (art?.Data.Count is not (> 0 and <= 4194304)) return null;
-                using var bytes = new MemoryStream(art.Data.Data, writable: false);
-                return Bitmap.DecodeToWidth(bytes, 224);
+                byte[]? raw = null;
+                string? mime = null;
+                if (track.Source.IsLocalFile)
+                {
+                    using var media = TagLib.File.Create(track.Source.Location);
+                    var art = media.Tag.Pictures.FirstOrDefault();
+                    if (art?.Data.Count is > 0 and <= 4194304)
+                    {
+                        raw = art.Data.Data;
+                        mime = art.MimeType;
+                    }
+                }
+                else
+                {
+                    if (track.CachedPercent >= 100 && session?.Media.TryReadCachedArtwork(track.FileId) is { } cached)
+                    {
+                        raw = cached.Bytes;
+                        mime = cached.MimeType;
+                    }
+                    else if (session?.Media.TryGetJellyfinArtworkSource(track.FileId) is { } jfArt &&
+                        await JellyfinClient.TryFetchArtworkAsync(jfArt.Profile, jfArt.DeviceId, jfArt.ItemId, CancellationToken.None) is { } remoteArt)
+                    {
+                        raw = remoteArt.Bytes;
+                        mime = remoteArt.MimeType;
+                    }
+                }
+
+                if (raw is null) return ((Bitmap?)null, (byte[]?)null, (string?)null);
+
+                Bitmap? bitmap = null;
+                if (!track.Source.IsVideo)
+                {
+                    try
+                    {
+                        using var bytes = new MemoryStream(raw, writable: false);
+                        bitmap = Bitmap.DecodeToWidth(bytes, 224);
+                    }
+                    catch (Exception)
+                    {
+                        // keep raw bytes for OS media art even if UI decode fails (e.g. headless)
+                    }
+                }
+
+                return (bitmap, raw, mime);
             }
             catch (Exception)
             {
                 // a missing or damaged cover must never interrupt playback
-                return null;
+                return ((Bitmap?)null, (byte[]?)null, (string?)null);
             }
         });
         if (version != _coverVersion)
         {
-            cover?.Dispose();
+            result.Item1?.Dispose();
             return;
         }
-        _cover = cover;
+        _cover = result.Item1;
+        _coverBytes = result.Item2;
+        _coverMimeType = result.Item3;
+        _coverRevision++;
         OnPropertyChanged(nameof(Cover));
         OnPropertyChanged(nameof(HasCover));
+        CoverChanged?.Invoke();
     }
 
     public ICommand ImportCommand { get; private set; } = null!;
@@ -75,18 +140,21 @@ public partial class MainWindowViewModel
     public ICommand ClearCacheCommand { get; private set; } = null!;
     public ICommand OpenCacheFolderCommand { get; private set; } = null!;
     public ICommand OpenDownloadsFolderCommand { get; private set; } = null!;
-    public ICommand SwitchFormCommand { get; private set; } = null!;
-    public ICommand JoinInputCommand { get; private set; } = null!;
     public ICommand CancelJoinCommand { get; private set; } = null!;
     public ICommand TheaterCommand { get; private set; } = null!;
+    public ICommand MaximizeVideoCommand { get; private set; } = null!;
+    public ICommand CheckForUpdatesCommand { get; private set; } = null!;
+    public ICommand DismissUpdateCommand { get; private set; } = null!;
     internal VideoFrames? Frames { get; private set; }
+    // optional test hook replacing yt-dlp invocation in link import checks
+    internal Func<MediaLink, int, IProgress<ImportProgress>, CancellationToken, bool, Task<LocalTrack>>? LinkPreparer { get; set; }
 
     private void InitializeStudio(IMediaPlayer? player)
     {
         InitializeDiscovery();
         Frames = (player as LibVlcMediaPlayer)?.Frames;
         _preset = Presets.FirstOrDefault(p => p.Name == _settings.Preset) ?? Presets[0];
-        ImportCommand = new AsyncRelayCommand(() => ImportAsync());
+        ImportCommand = new AsyncRelayCommand(() => ImportAsync(), AsyncRelayCommandOptions.AllowConcurrentExecutions);
         ChangeQualityCommand = new AsyncRelayCommand(() => CanChangeQuality
             ? ImportAsync(Player.CurrentTrack) : Task.CompletedTask);
         PropertyChanged += (_, e) =>
@@ -101,25 +169,186 @@ public partial class MainWindowViewModel
         // solo track removal discards temporary downloads right after mutating Queue
         Queue.CollectionChanged += (_, _) =>
             Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(CacheDetails)), DispatcherPriority.Background);
-        SwitchFormCommand = new RelayCommand(() => JoinForm = !JoinForm);
-        JoinInputCommand = new AsyncRelayCommand(JoinInputAsync);
         CancelJoinCommand = new RelayCommand(() => _joining?.Cancel());
-        TheaterCommand = new RelayCommand(() => ShowVideoLarge = !ShowVideoLarge);
+        TheaterCommand = new RelayCommand(() => VideoViewMode = IsVideoFullscreen ? VideoViewMode.Inline : VideoViewMode.Fullscreen);
+        MaximizeVideoCommand = new RelayCommand(() => VideoViewMode = IsVideoWindowMaximized ? VideoViewMode.Inline : VideoViewMode.Window);
+        CheckForUpdatesCommand = new AsyncRelayCommand(() => CheckForUpdatesAsync(userInitiated: true));
+        DismissUpdateCommand = new RelayCommand(DismissUpdate);
     }
 
-    public bool ShowVideoLarge
+    // update check state against GitHub Releases (including prereleases)
+    private UpdateInfo? _availableUpdate;
+    private bool _isUpdateDismissed;
+    private bool _isCheckingForUpdates;
+    private bool _startupUpdateChecked;
+    private bool _updateDisposed;
+    private string _updateCheckStatus = "";
+    private CancellationTokenSource? _updateCheck;
+
+    internal Func<string, CancellationToken, Task<UpdateInfo?>> UpdateFetcher { get; set; } = UpdateChecker.CheckAsync;
+
+    public bool HasUpdateAvailable => _availableUpdate is not null;
+
+    public bool ShowStatusBarUpdate => HasUpdateAvailable && !_isUpdateDismissed;
+
+    public bool IsCheckingForUpdates
     {
-        get => _showVideoLarge;
-        set
+        get => _isCheckingForUpdates;
+        private set => SetProperty(ref _isCheckingForUpdates, value);
+    }
+
+    public string UpdateReleaseUrl => _availableUpdate?.ReleaseUrl ?? UpdateChecker.ReleasesPageUrl;
+
+    public string UpdateLabel => _availableUpdate?.IsPrerelease == false
+        ? "New release available"
+        : "New prerelease available";
+
+    public string UpdateAboutLabel => _availableUpdate is { } info
+        ? $"{UpdateLabel} ({info.TagName})"
+        : "";
+
+    public string UpdateTooltip => _availableUpdate is { } info
+        ? $"playroom {info.TagName} - open release on GitHub"
+        : "";
+
+    public string UpdateCheckStatus
+    {
+        get => _updateCheckStatus;
+        private set
         {
-            if (SetProperty(ref _showVideoLarge, value))
+            if (SetProperty(ref _updateCheckStatus, value))
+                OnPropertyChanged(nameof(HasUpdateCheckStatus));
+        }
+    }
+
+    public bool HasUpdateCheckStatus => !string.IsNullOrEmpty(_updateCheckStatus);
+
+    internal void CheckForUpdatesOnStartup()
+    {
+        if (_startupUpdateChecked || _updateDisposed) return;
+        _startupUpdateChecked = true;
+        _ = CheckForUpdatesAsync(userInitiated: false);
+    }
+
+    internal async Task CheckForUpdatesAsync(bool userInitiated = false)
+    {
+        if (_updateDisposed || _isCheckingForUpdates) return;
+
+        IsCheckingForUpdates = true;
+        if (userInitiated) UpdateCheckStatus = "Checking…";
+
+        var cts = new CancellationTokenSource();
+        _updateCheck?.Cancel();
+        _updateCheck?.Dispose();
+        _updateCheck = cts;
+
+        try
+        {
+            var result = await UpdateFetcher(AppVersionLabel, cts.Token);
+            if (_updateDisposed || cts.IsCancellationRequested) return;
+
+            _availableUpdate = result;
+            if (result is not null)
             {
-                OnPropertyChanged(nameof(ShowInlineVideo));
+                if (userInitiated) _isUpdateDismissed = false;
+                UpdateCheckStatus = "";
+            }
+            else if (userInitiated)
+            {
+                UpdateCheckStatus = "Up to date";
+            }
+
+            NotifyUpdateProperties();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            if (userInitiated && !_updateDisposed && !cts.IsCancellationRequested)
+            {
+                UpdateCheckStatus = "Could not check for updates.";
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_updateCheck, cts))
+            {
+                _updateCheck = null;
+            }
+            cts.Dispose();
+            if (!_updateDisposed)
+            {
+                IsCheckingForUpdates = false;
             }
         }
     }
 
-    public bool ShowInlineVideo => Player.HasVideo && !ShowVideoLarge;
+    private void DismissUpdate()
+    {
+        if (_isUpdateDismissed) return;
+        _isUpdateDismissed = true;
+        OnPropertyChanged(nameof(ShowStatusBarUpdate));
+    }
+
+    private void NotifyUpdateProperties()
+    {
+        OnPropertyChanged(nameof(HasUpdateAvailable));
+        OnPropertyChanged(nameof(ShowStatusBarUpdate));
+        OnPropertyChanged(nameof(UpdateReleaseUrl));
+        OnPropertyChanged(nameof(UpdateLabel));
+        OnPropertyChanged(nameof(UpdateAboutLabel));
+        OnPropertyChanged(nameof(UpdateTooltip));
+    }
+
+    private void DisposeUpdateCheck()
+    {
+        _updateDisposed = true;
+        var cts = _updateCheck;
+        _updateCheck = null;
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
+
+    public VideoViewMode VideoViewMode
+    {
+        get => _videoViewMode;
+        set
+        {
+            var next = value != VideoViewMode.Inline && Player?.HasVideo != true
+                ? VideoViewMode.Inline
+                : value;
+            if (SetProperty(ref _videoViewMode, next))
+            {
+                OnPropertyChanged(nameof(ShowVideoLarge));
+                OnPropertyChanged(nameof(IsVideoFullscreen));
+                OnPropertyChanged(nameof(IsVideoWindowMaximized));
+                OnPropertyChanged(nameof(ShowInlineVideo));
+                OnPropertyChanged(nameof(MaximizeVideoTooltip));
+                OnPropertyChanged(nameof(FullscreenVideoTooltip));
+            }
+        }
+    }
+
+    public bool ShowVideoLarge
+    {
+        get => _videoViewMode != VideoViewMode.Inline;
+        set => VideoViewMode = value ? VideoViewMode.Fullscreen : VideoViewMode.Inline;
+    }
+
+    public bool IsVideoFullscreen => _videoViewMode == VideoViewMode.Fullscreen;
+
+    public bool IsVideoWindowMaximized => _videoViewMode == VideoViewMode.Window;
+
+    public bool ShowInlineVideo => Player.HasVideo && _videoViewMode == VideoViewMode.Inline;
+
+    public string MaximizeVideoTooltip => IsVideoWindowMaximized
+        ? "Restore inline video (Esc / T)"
+        : "Maximize in window (T)";
+
+    public string FullscreenVideoTooltip => IsVideoFullscreen
+        ? "Exit fullscreen (Esc / F)"
+        : "Enter fullscreen (F)";
 
     public string CacheFolderPath
     {
@@ -234,84 +463,6 @@ public partial class MainWindowViewModel
         _ => $"{bytes / 1073741824d:0.00} GiB"
     };
 
-    public string InviteLink => CurrentRoom switch
-    {
-        { IsHost: true } when HasInternetCode => $"playroom://join/internet/{InternetCode}",
-        { ConnectionKind: RoomConnectionKind.HostingOnLan } room => $"playroom://join/lan/{room.LanAddress}",
-        { IsHost: true } room => $"playroom://join/local/{room.JoinCode}",
-        _ => ""
-    };
-
-    public bool JoinForm
-    {
-        get => _joinForm;
-        set => SetProperty(ref _joinForm, value);
-    }
-
-    public bool InternetJoin
-    {
-        get => _internetJoin;
-        set => SetProperty(ref _internetJoin, value);
-    }
-
-    public string JoinInput
-    {
-        get => _joinInput;
-        set
-        {
-            if (SetProperty(ref _joinInput, value))
-            {
-                if (value.StartsWith("playroom://join/", StringComparison.OrdinalIgnoreCase))
-                    InternetJoin = value.StartsWith("playroom://join/internet/", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-    }
-
-    private async Task JoinInputAsync()
-    {
-        if (IsConnecting || IsUserInRoom) return;
-        var input = JoinInput.Trim();
-        var explicitLocal = false;
-        var internet = InternetJoin;
-        if (input.StartsWith("playroom:", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!Uri.TryCreate(input, UriKind.Absolute, out var invite) || invite.Host != "join" ||
-                invite.Segments.Length != 3 || invite.UserInfo.Length != 0 || invite.Query.Length != 0 ||
-                invite.Fragment.Length != 0 || invite.Port != -1 ||
-                invite.Segments[1] is not ("local/" or "lan/" or "internet/"))
-            {
-                ShowStatusError("This invite is incomplete. Ask the host for a new link.");
-                return;
-            }
-            internet = invite.Segments[1] == "internet/";
-            explicitLocal = invite.Segments[1] == "local/";
-            input = invite.Segments[2];
-        }
-
-        if (internet)
-        {
-            if (!HasSignalingService)
-            {
-                ShowStatusError("Save the host’s signaling server in Settings before joining.");
-                return;
-            }
-
-            InternetJoinDraft = input;
-            await StartSignalingAsync();
-        }
-        else if (input.Contains('.') || input.Contains(':') ||
-            input.Equals("localhost", StringComparison.OrdinalIgnoreCase))
-        {
-            LanAddressDraft = input;
-            await JoinByAddressAsync();
-        }
-        else
-        {
-            JoinCodeDraft = input;
-            await JoinByCodeAsync(allowOnline: !explicitLocal);
-        }
-    }
-
     public string LinkDraft
     {
         get => _linkDraft;
@@ -320,6 +471,8 @@ public partial class MainWindowViewModel
             if (!SetProperty(ref _linkDraft, value)) return;
             OnPropertyChanged(nameof(IsSearchQueryDraft));
             OnPropertyChanged(nameof(ShowImportFormat));
+            OnPropertyChanged(nameof(ShowImportAction));
+            OnPropertyChanged(nameof(CanRunImportAction));
             OnPropertyChanged(nameof(ImportLabel));
         }
     }
@@ -347,15 +500,57 @@ public partial class MainWindowViewModel
         }
     }
 
-    public bool ShowImportFormat => !IsSearchQueryDraft;
+    // only show the format/resolution picker when a direct media link is pasted (not Jellyfin static streams)
+    public bool ShowImportFormat => !string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft && !IsJellyfinDraft;
+
+    // hide the action button when the bar is empty unless link tools still need setup
+    public bool ShowImportAction => !string.IsNullOrWhiteSpace(LinkDraft) || NeedsTool;
+
+    // direct web/YouTube links can still queue while downloading, whereas search, Jellyfin, and setup wait until idle
+    public bool CanRunImportAction => !IsSearching &&
+        (!IsImporting || (!string.IsNullOrWhiteSpace(LinkDraft) && !IsSearchQueryDraft && !IsJellyfinDraft));
 
     public string LinkStatus
     {
         get => _linkStatus;
-        private set => SetProperty(ref _linkStatus, value);
+        private set
+        {
+            if (SetProperty(ref _linkStatus, value)) OnPropertyChanged(nameof(LinkStatusDisplay));
+        }
     }
 
+    public double LinkProgress => _linkProgress ?? 0;
+
+    public bool IsLinkProgressIndeterminate => IsImporting && _linkProgress is null;
+
+    public int QueuedImportCount => _pendingImports.Count;
+
+    public string LinkStatusDisplay => _pendingImports.Count > 0 && !string.IsNullOrEmpty(LinkStatus)
+        ? $"{LinkStatus}  (+{_pendingImports.Count} queued)"
+        : LinkStatus;
+
     public bool IsImporting => _import != null;
+
+    private void SetLinkProgress(double? value)
+    {
+        if (_linkProgress == value) return;
+        _linkProgress = value;
+        OnPropertyChanged(nameof(LinkProgress));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+    }
+
+    private void NotifyPendingImportsChanged()
+    {
+        OnPropertyChanged(nameof(QueuedImportCount));
+        OnPropertyChanged(nameof(LinkStatusDisplay));
+    }
+
+    private void ClearPendingImports()
+    {
+        if (_pendingImports.Count == 0) return;
+        while (_pendingImports.TryDequeue(out var pending)) pending.Result.TrySetResult(false);
+        NotifyPendingImportsChanged();
+    }
     public string[] VideoQualities { get; } = LinkImport.Qualities.Select(q => $"{q}p").ToArray();
     public string VideoQuality
     {
@@ -392,6 +587,7 @@ public partial class MainWindowViewModel
     private bool? _needsTool;
     public bool NeedsTool => _needsTool ??= LinkImport.NeedsSetup;
     public string ImportLabel => IsSearchQueryDraft ? "Search"
+        : IsJellyfinDraft ? "Add link"
         : NeedsTool ? "Set up links"
         : AudioOnly ? "Add audio"
         : "Add link";
@@ -403,14 +599,19 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(CacheDetails));
     }
 
-    private void CancelImport() => _import?.Cancel();
+    private void CancelImport()
+    {
+        ClearPendingImports();
+        _import?.Cancel();
+    }
 
     private async Task<bool> ImportAsync(QueueTrackViewModel? replace = null, string? urlOverride = null,
         bool? audioOnlyOverride = null)
     {
-        if (IsImporting || !CanAddMedia || CurrentRoom == null) return false;
+        if (!CanAddMedia || CurrentRoom == null) return false;
         if (replace == null && urlOverride == null && IsSearchQueryDraft)
         {
+            if (IsImporting) return false;
             var query = LinkDraft.Trim();
             LinkDraft = "";
             SearchText = query;
@@ -418,27 +619,189 @@ public partial class MainWindowViewModel
             await SearchAsync();
             return false;
         }
-        var room = CurrentRoom;
+
+        if (replace != null)
+        {
+            if (IsImporting) return false;
+            return await RunSingleImportAsync(replace, urlOverride, audioOnlyOverride);
+        }
+
+        var draft = urlOverride ?? LinkDraft;
+        if (string.IsNullOrWhiteSpace(draft))
+        {
+            if (IsImporting || !NeedsTool) return false;
+            return await RunSingleImportAsync(null, urlOverride, audioOnlyOverride);
+        }
+
+        if (JellyfinLink.TryParse(draft, _settings.JellyfinServers, out _))
+        {
+            if (IsImporting) return false;
+            return await RunSingleImportAsync(null, urlOverride, audioOnlyOverride);
+        }
+
+        if (IsSearching) return false;
+        MediaLink link;
+        try
+        {
+            link = MediaLink.Parse(draft);
+        }
+        catch (InvalidDataException ex)
+        {
+            ShowStatusError(ex.Message);
+            return false;
+        }
+
+        var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
+        var useAudioOnly = audioOnlyOverride ?? AudioOnly;
+        if (urlOverride == null && LinkDraft == draft) LinkDraft = "";
+        ClearStatusError();
+
+        var pending = new PendingLinkImport(link, quality, useAudioOnly,
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+        _pendingImports.Enqueue(pending);
+        NotifyPendingImportsChanged();
+        if (_import == null)
+        {
+            _ = DrainPendingImportsAsync(CurrentRoom);
+        }
+
+        return await pending.Result.Task;
+    }
+
+    private async Task DrainPendingImportsAsync(RoomViewModel room)
+    {
         using var import = new CancellationTokenSource();
         _import = import;
+        SetLinkProgress(null);
         OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(CanRunImportAction));
         OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+        PendingLinkImport? lastPending = null;
+        var lastResult = false;
+        try
+        {
+            while (!import.IsCancellationRequested && ReferenceEquals(CurrentRoom, room) && CanAddMedia &&
+                   _pendingImports.TryDequeue(out var current))
+            {
+                if (lastPending != null)
+                {
+                    lastPending.Result.TrySetResult(lastResult);
+                    lastPending = null;
+                }
+
+                NotifyPendingImportsChanged();
+                lastPending = current;
+                lastResult = await PrepareAndAddLinkAsync(current.Link, current.Quality, current.AudioOnly,
+                    replace: null, room, import);
+                if (_pendingImports.Count > 0)
+                {
+                    current.Result.TrySetResult(lastResult);
+                    lastPending = null;
+                }
+            }
+        }
+        finally
+        {
+            ClearPendingImports();
+            _import = null;
+            SetLinkProgress(null);
+            LinkStatus = "";
+            OnPropertyChanged(nameof(IsImporting));
+            OnPropertyChanged(nameof(CanRunImportAction));
+            OnPropertyChanged(nameof(IsDownloading));
+            OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+            OnPropertyChanged(nameof(CacheDetails));
+            lastPending?.Result.TrySetResult(lastResult);
+        }
+    }
+
+    private async Task<bool> RunSingleImportAsync(QueueTrackViewModel? replace, string? urlOverride,
+        bool? audioOnlyOverride)
+    {
+        var room = CurrentRoom!;
+        using var import = new CancellationTokenSource();
+        _import = import;
+        SetLinkProgress(null);
+        OnPropertyChanged(nameof(IsImporting));
+        OnPropertyChanged(nameof(CanRunImportAction));
+        OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
         ClearStatusError();
-        LocalTrack? track = null;
         try
         {
             var link = replace != null ? OriginalLink(replace) : null;
             var draft = urlOverride ?? LinkDraft;
+            if (replace == null && !string.IsNullOrWhiteSpace(draft))
+            {
+                if (await TryImportJellyfinAsync(draft, room, import.Token) is { } jellyfinAdded)
+                {
+                    if (jellyfinAdded && urlOverride == null && LinkDraft == draft) LinkDraft = "";
+                    return jellyfinAdded;
+                }
+            }
+
             var quality = LinkImport.Qualities[Array.IndexOf(VideoQualities, VideoQuality)];
             if (replace == null && !string.IsNullOrWhiteSpace(draft)) link = MediaLink.Parse(draft);
-            if (NeedsTool) await SetupAsync(import.Token);
+            if (LinkPreparer is null && NeedsTool) await SetupAsync(import.Token);
             if (link == null) return false;
             var useAudioOnly = replace == null && (audioOnlyOverride ?? AudioOnly);
-            LinkStatus = useAudioOnly ? $"Preparing {link.Provider} audio…" : $"Preparing {link.Provider}…";
-            track = await LinkImport.PrepareAsync(link, quality, new Progress<string>(message =>
+            var added = await PrepareAndAddLinkAsync(link, quality, useAudioOnly, replace, room, import);
+            if (added && replace == null && urlOverride == null && LinkDraft == draft) LinkDraft = "";
+            return added;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or
+            UnauthorizedAccessException or OperationCanceledException or JsonException or Win32Exception)
+        {
+            RefreshLinkTools();
+            if (!import.IsCancellationRequested)
+                ShowStatusError(ex is InvalidDataException ? ex.Message :
+                    "Could not prepare this link. Check your connection, yt-dlp installation and available disk space.");
+            return false;
+        }
+        finally
+        {
+            var shouldDrain = !import.IsCancellationRequested && _pendingImports.Count > 0 &&
+                ReferenceEquals(CurrentRoom, room) && CanAddMedia;
+            _import = null;
+            SetLinkProgress(null);
+            LinkStatus = "";
+            if (shouldDrain)
             {
-                if (_import == import) LinkStatus = message;
-            }), import.Token, audioOnly: useAudioOnly);
+                _ = DrainPendingImportsAsync(room);
+            }
+            else
+            {
+                ClearPendingImports();
+                OnPropertyChanged(nameof(IsImporting));
+                OnPropertyChanged(nameof(CanRunImportAction));
+                OnPropertyChanged(nameof(IsDownloading));
+                OnPropertyChanged(nameof(IsLinkProgressIndeterminate));
+                OnPropertyChanged(nameof(CacheDetails));
+            }
+        }
+    }
+
+    private async Task<bool> PrepareAndAddLinkAsync(MediaLink link, int quality, bool useAudioOnly,
+        QueueTrackViewModel? replace, RoomViewModel room, CancellationTokenSource import)
+    {
+        LocalTrack? track = null;
+        try
+        {
+            if (LinkPreparer is null && NeedsTool) await SetupAsync(import.Token);
+            SetLinkProgress(null);
+            LinkStatus = useAudioOnly ? $"Preparing {link.Provider} audio…" : $"Preparing {link.Provider}…";
+            var progress = new Progress<ImportProgress>(update =>
+            {
+                if (_import == import)
+                {
+                    LinkStatus = update.Message;
+                    SetLinkProgress(update.Percent);
+                }
+            });
+            track = LinkPreparer is not null
+                ? await LinkPreparer(link, quality, progress, import.Token, useAudioOnly)
+                : await LinkImport.PrepareAsync(link, quality, progress, import.Token, audioOnly: useAudioOnly);
             if (import.IsCancellationRequested || !ReferenceEquals(CurrentRoom, room) || !CanAddMedia) return false;
             if (replace != null && (!CanChangeQuality || !ReferenceEquals(replace, Player.CurrentTrack))) return false;
 
@@ -459,7 +822,6 @@ public partial class MainWindowViewModel
                 }
             }
             track = null;
-            if (replace == null && urlOverride == null && LinkDraft == draft) LinkDraft = "";
             return true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or
@@ -474,10 +836,6 @@ public partial class MainWindowViewModel
         finally
         {
             LinkImport.Discard(track?.Import);
-            _import = null;
-            LinkStatus = "";
-            OnPropertyChanged(nameof(IsImporting));
-            OnPropertyChanged(nameof(IsDownloading));
             OnPropertyChanged(nameof(CacheDetails));
         }
     }

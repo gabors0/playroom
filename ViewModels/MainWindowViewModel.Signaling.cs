@@ -3,6 +3,8 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using CommunityToolkit.Mvvm.Input;
+using playroom.Models;
 using playroom.Services;
 
 namespace playroom.ViewModels;
@@ -19,7 +21,10 @@ public partial class MainWindowViewModel
     private string _serviceFeedback = "";
     private string _copyInternetCodeText = "Copy code";
 
+    private readonly RelayCommand _resetSignalingUrlCommand;
+
     public ICommand SaveSignalingUrlCommand { get; }
+    public ICommand ResetSignalingUrlCommand => _resetSignalingUrlCommand;
     public ICommand StartSignalingCommand { get; }
     public ICommand StopSignalingCommand { get; }
 
@@ -31,6 +36,7 @@ public partial class MainWindowViewModel
             if (SetProperty(ref _signalingUrlDraft, value))
             {
                 ServiceFeedback = "";
+                _resetSignalingUrlCommand.NotifyCanExecuteChanged();
             }
         }
     }
@@ -54,6 +60,10 @@ public partial class MainWindowViewModel
     }
 
     public bool HasSignalingService => !string.IsNullOrWhiteSpace(_settings.SignalingUrl);
+    private bool CanResetSignalingUrl =>
+        !string.Equals(SignalingUrlDraft, AppSettings.DefaultSignalingUrl, StringComparison.Ordinal) ||
+        !string.Equals(_settings.SignalingUrl, AppSettings.DefaultSignalingUrl, StringComparison.Ordinal) ||
+        _settings.SignalingDisabled;
     public bool CanOfferInternetCode => HasSignalingService && CurrentRoom?.IsHost == true;
     public bool IsSignaling => _openingSignal is not null || _signal is not null;
     public string InternetCode => _signal?.Code ?? "";
@@ -81,20 +91,44 @@ public partial class MainWindowViewModel
             if (_settings.SignalingUrl != url)
             {
                 StopSignaling();
-                SaveSettings(_settings with { SignalingUrl = url });
+                SaveSettings(_settings with { SignalingUrl = url, SignalingDisabled = url.Length == 0 });
             }
             else if (SettingsUnsaved) SaveSettings(_settings);
 
             SignalingUrlDraft = url;
             ServiceFeedback = SettingsUnsaved ? "Changed for this session only." :
                 url.Length == 0 ? "Online invites disabled." : "Signaling server saved.";
-            OnPropertyChanged(nameof(HasSignalingService));
-            OnPropertyChanged(nameof(CanOfferInternetCode));
+            NotifySignalingService();
         }
         catch (InvalidDataException ex)
         {
             ServiceFeedback = ex.Message;
         }
+    }
+
+    // restores the built-in signaling server and saves the preference
+    private void ResetSignalingUrl()
+    {
+        var url = AppSettings.DefaultSignalingUrl;
+        if (_settings.SignalingUrl != url || _settings.SignalingDisabled)
+        {
+            StopSignaling();
+            SaveSettings(_settings with { SignalingUrl = url, SignalingDisabled = false });
+        }
+        else if (SettingsUnsaved) SaveSettings(_settings);
+
+        SignalingUrlDraft = url;
+        ServiceFeedback = SettingsUnsaved ? "Changed for this session only." : "Default signaling server restored.";
+        NotifySignalingService();
+    }
+
+    private void NotifySignalingService()
+    {
+        // without a server the local options are the only way to host
+        IsLocalHostingOpen = !HasSignalingService;
+        OnPropertyChanged(nameof(HasSignalingService));
+        OnPropertyChanged(nameof(CanOfferInternetCode));
+        _resetSignalingUrlCommand.NotifyCanExecuteChanged();
     }
 
     private async Task StartSignalingAsync()
@@ -119,7 +153,7 @@ public partial class MainWindowViewModel
             if (!hosting)
             {
                 var room = await RoomSession.JoinInternetAsync(UserName, JoinPasswordDraft, _settings.SignalingUrl,
-                    InternetJoinDraft, opening.Token);
+                    InternetJoinDraft, opening.Token, color: NameColor);
                 if (opening.IsCancellationRequested)
                 {
                     room.Dispose();
@@ -147,8 +181,9 @@ public partial class MainWindowViewModel
             if (!opening.IsCancellationRequested)
             {
                 SignalingStatus = "";
-                ShowStatusError(ex is InvalidDataException ? ex.Message :
-                    "Could not connect. Check the signaling server address and room capacity.");
+                ShowStatusError(ex is InvalidDataException ? ex.Message : CanOfferInternetCode
+                    ? "Could not create an invite code. Check your connection and try again."
+                    : "Could not connect. Check the signaling server address and room capacity.");
             }
         }
         finally
@@ -178,7 +213,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (SignalingClient.IsConnectionError(ex))
         {
-            ended = "Signaling connection lost. Connect again to retry.";
+            ended = "The invite code stopped working. Create another to invite more people.";
         }
         finally
         {
@@ -213,7 +248,8 @@ public partial class MainWindowViewModel
     {
         OnPropertyChanged(nameof(IsSignaling));
         OnPropertyChanged(nameof(InternetCode));
-        OnPropertyChanged(nameof(InviteLink));
         OnPropertyChanged(nameof(HasInternetCode));
+        OnPropertyChanged(nameof(RoomSummary));
+        OnPropertyChanged(nameof(StatusText));
     }
 }

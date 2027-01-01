@@ -18,7 +18,7 @@ internal sealed class HostedRoom
 
     private readonly Dictionary<Guid, RoomMember> _members = new();
     private readonly Dictionary<Guid, Guid> _tokens = new();
-    private readonly Dictionary<Guid, (RoomRole Role, long Expires)> _returning = new();
+    private readonly Dictionary<Guid, (RoomRole Role, NameColor Color, long Expires)> _returning = new();
     private readonly List<RoomTrack> _queue = new();
     private readonly HashSet<Guid> _buffering = new();
     private readonly Func<long> _clock;
@@ -29,10 +29,14 @@ internal sealed class HostedRoom
     private bool _pausedForBuffer;
     private long _autoPauseBlockedUntilMs;
 
+    // role for people who join from now on; anyone already here or reconnecting keeps theirs
+    public RoomRole NewMemberRole { get; set; } = RoomRole.Guest;
+
     public Guid OwnerId { get; } = Guid.NewGuid();
     public string Code { get; }
 
-    public HostedRoom(string ownerName, string roomName, string password, Func<long>? clock = null)
+    public HostedRoom(string ownerName, string roomName, string password, Func<long>? clock = null,
+        NameColor ownerColor = NameColor.Auto)
     {
         if (!ValidName(ownerName) || roomName.Length > 80 || password.Length > 128)
         {
@@ -43,7 +47,8 @@ internal sealed class HostedRoom
         _name = string.IsNullOrWhiteSpace(roomName) ? $"{ownerName}'s room" : roomName.Trim();
         _password = password;
         Code = RandomNumberGenerator.GetString(Alphabet, 7).Insert(4, "-");
-        _members.Add(OwnerId, new RoomMember(OwnerId, ownerName.Trim(), RoomRole.Owner));
+        _members.Add(OwnerId, new RoomMember(OwnerId, ownerName.Trim(), RoomRole.Owner,
+            NameColors.Resolve(ownerColor, [])));
     }
 
     private static bool ValidName(string name) =>
@@ -82,7 +87,8 @@ internal sealed class HostedRoom
             return new(Error: "Use a display name between 1 and 48 characters.");
         }
 
-        var role = RoomRole.Guest;
+        var role = NewMemberRole.CanBeAssigned() ? NewMemberRole : RoomRole.Guest;
+        var color = request.Color;
         if (request.ReconnectToken is { } ticket)
         {
             if (!_returning.Remove(ticket, out var previous) || previous.Expires <= _clock())
@@ -91,6 +97,7 @@ internal sealed class HostedRoom
             }
 
             role = previous.Role;
+            if (color == NameColor.Auto) color = previous.Color;
         }
         else if (request.Password != _password)
         {
@@ -98,7 +105,8 @@ internal sealed class HostedRoom
         }
 
         var name = request.Name.Trim();
-        _members.Add(id, new RoomMember(id, name, role));
+        _members.Add(id, new RoomMember(id, name, role,
+            NameColors.Resolve(color, _members.Values.Select(m => m.Color))));
         _tokens.Add(id, Guid.NewGuid());
         return MembershipChanged(request.ReconnectToken is null ? $"{name} joined the room." : $"{name} reconnected.");
     }
@@ -120,7 +128,7 @@ internal sealed class HostedRoom
                 _returning.Remove(_returning.MinBy(pair => pair.Value.Expires).Key);
             }
 
-            _returning[token] = (member.Role, now + 30_000);
+            _returning[token] = (member.Role, member.Color, now + 30_000);
         }
 
         var update = MembershipChanged(kicked ? $"{member.Name} was removed by the owner." :
@@ -180,7 +188,7 @@ internal sealed class HostedRoom
                     return new(Error: "Messages must contain between 1 and 2000 characters.");
                 }
 
-                return new(Message: new(member.Name, command.Text.Trim(), DateTimeOffset.UtcNow));
+                return new(Message: new(member.Name, command.Text.Trim(), DateTimeOffset.UtcNow, Color: member.Color));
 
             case RoomAction.Rename:
                 if (command.Text is null || !ValidName(command.Text))
@@ -191,9 +199,17 @@ internal sealed class HostedRoom
                 _members[sender] = member with { Name = command.Text.Trim() };
                 return MembershipChanged($"{member.Name} is now {_members[sender].Name}.");
 
+            case RoomAction.SetColor:
+                _members[sender] = member with
+                {
+                    Color = NameColors.Resolve(command.Color ?? NameColor.Auto,
+                        _members.Values.Where(m => m.Id != sender).Select(m => m.Color))
+                };
+                return new(Members: [.. _members.Values]);
+
             case RoomAction.SetRole when role.CanManageMembers():
                 if (!_members.TryGetValue(command.Target, out var target) || target.Role.CanManageMembers() ||
-                    command.Role is not (RoomRole.Guest or RoomRole.Member or RoomRole.Admin))
+                    command.Role?.CanBeAssigned() != true)
                 {
                     return new(Error: "That role cannot be assigned.");
                 }

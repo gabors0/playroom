@@ -20,6 +20,8 @@ public partial class MainWindowViewModel
     private CancellationTokenSource? _joining;
     private string _joinPasswordDraft = string.Empty;
     private string _hostAddress = RoomAddress.ThisComputer;
+    private bool _isLocalHostingOpen;
+    private bool _isConnectionDetailsOpen;
     private const int LocalBufferReportCooldownMs = 3000;
     private const int BufferReportRetryIntervalMs = 1500;
 
@@ -45,6 +47,21 @@ public partial class MainWindowViewModel
             }
 
             OnPropertyChanged(nameof(PauseOnBuffer));
+        }
+    }
+
+    public RoomRole[] NewMemberRoles { get; } = RoomRoleExtensions.Assignable;
+
+    // what people joining this host's rooms can do; remembered for the next room
+    public RoomRole? NewMemberRole
+    {
+        get => _settings.NewMemberRole;
+        set
+        {
+            if (value is not { } role || !role.CanBeAssigned() || role == _settings.NewMemberRole) return;
+            SaveSettings(_settings with { NewMemberRole = role });
+            _session?.SetNewMemberRole(role);
+            OnPropertyChanged(nameof(NewMemberRole));
         }
     }
 
@@ -99,6 +116,24 @@ public partial class MainWindowViewModel
         set => SetProperty(ref _hostPort, value);
     }
 
+    // the join screen's LAN and same-computer options; folded away while online rooms are available
+    public bool IsLocalHostingOpen
+    {
+        get => _isLocalHostingOpen;
+        set => SetProperty(ref _isLocalHostingOpen, value);
+    }
+
+    // local code, address and password of the current room
+    public bool IsConnectionDetailsOpen
+    {
+        get => _isConnectionDetailsOpen;
+        set => SetProperty(ref _isConnectionDetailsOpen, value);
+    }
+
+    public string RoomSummary => CurrentRoom is { IsHost: true } room && HasInternetCode
+        ? room.ConnectionKind == RoomConnectionKind.HostingOnLan ? "Hosting online and on LAN" : "Hosting online"
+        : CurrentRoom?.ConnectionSummary ?? "";
+
     private void RefreshNetworks()
     {
         ClearStatusError();
@@ -116,9 +151,26 @@ public partial class MainWindowViewModel
     private void StartSoloPlayback()
     {
         var room = new RoomViewModel("Local session", RoomConnectionKind.Local, "", "", false);
-        room.AddMember(new RoomMemberViewModel(UserName, RoomRole.Owner, isLocal: true));
+        room.AddMember(new RoomMemberViewModel(UserName, RoomRole.Owner, isLocal: true) { Color = NameColor });
         CurrentRoom = room;
         ClearRoomForms();
+    }
+
+    // the common path: open a room and its invite code in one step
+    private async Task CreateOnlineRoomAsync()
+    {
+        if (IsUserInRoom || IsConnecting)
+        {
+            return;
+        }
+
+        if (HasSignalingService) HostAddress = RoomAddress.ThisComputer;
+        CreateRoom();
+        if (!CanOfferInternetCode) return;
+
+        // the invite code is what guests need, so keep the local details out of the way
+        IsConnectionDetailsOpen = false;
+        await StartSignalingAsync();
     }
 
     private void CreateRoom()
@@ -132,8 +184,10 @@ public partial class MainWindowViewModel
         {
             var endpoint = IsLanHosting ? RoomAddress.Parse($"{HostAddress}:{HostPort.Trim()}") :
                 new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort);
-            EnterRoom(RoomSession.Create(UserName, NewRoomNameDraft, NewRoomPasswordDraft,
-                endpoint.Port, endpoint.Address));
+            var session = RoomSession.Create(UserName, NewRoomNameDraft, NewRoomPasswordDraft,
+                endpoint.Port, endpoint.Address, NameColor);
+            session.SetNewMemberRole(_settings.NewMemberRole);
+            EnterRoom(session);
         }
         catch (SocketException)
         {
@@ -188,7 +242,7 @@ public partial class MainWindowViewModel
             try
             {
                 var endpoint = new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort);
-                var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, endpoint, joining.Token);
+                var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, code, endpoint, joining.Token, color: NameColor);
                 if (joining.IsCancellationRequested)
                 {
                     session.Dispose();
@@ -237,7 +291,7 @@ public partial class MainWindowViewModel
                 await Task.Run(WebRtcRoomTransport.EnsureAvailable, joining.Token);
                 if (joining.IsCancellationRequested) return;
                 var room = await RoomSession.JoinInternetAsync(UserName, JoinPasswordDraft, _settings.SignalingUrl,
-                    code, joining.Token);
+                    code, joining.Token, color: NameColor);
                 if (joining.IsCancellationRequested)
                 {
                     room.Dispose();
@@ -287,7 +341,7 @@ public partial class MainWindowViewModel
         try
         {
             var endpoint = RoomAddress.Parse(LanAddressDraft);
-            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, null, endpoint, joining.Token);
+            var session = await RoomSession.JoinAsync(UserName, JoinPasswordDraft, null, endpoint, joining.Token, color: NameColor);
             if (joining.IsCancellationRequested)
             {
                 session.Dispose();
@@ -327,6 +381,7 @@ public partial class MainWindowViewModel
         CurrentRoom = new RoomViewModel(welcome.RoomName, session.Kind, joinCode,
             session.Endpoint?.ToString() ?? "", welcome.HasPassword);
 
+        IsConnectionDetailsOpen = CurrentRoom.IsHost;
         ClearRoomForms();
         HostAddress = RoomAddress.ThisComputer;
         AddRoomChatMessage(reconnected ? $"Reconnected to {CurrentRoom.Name}." : CurrentRoom.IsHost
@@ -465,7 +520,7 @@ public partial class MainWindowViewModel
     internal void ApplyChatMessage(RoomMessage message)
     {
         ChatMessages.Add(new ChatMessageViewModel(message.Sender, message.Body,
-            message.SentAt.LocalDateTime.ToShortTimeString(), message.System));
+            message.SentAt.LocalDateTime.ToShortTimeString(), message.System, message.Color));
         if (ChatMessages.Count > 500)
         {
             ChatMessages.RemoveAt(0);
@@ -497,6 +552,7 @@ public partial class MainWindowViewModel
             {
                 existing.Name = member.Name;
                 existing.Role = member.Role;
+                existing.Color = member.Color;
                 continue;
             }
 
@@ -505,11 +561,12 @@ public partial class MainWindowViewModel
                 room.IsHost && !local
                     ? role => session.Request(new(RoomAction.SetRole, member.Id, Role: role))
                     : null,
-                room.IsHost && !local ? () => session.Request(new(RoomAction.Kick, member.Id)) : null);
+                room.IsHost && !local ? () => session.Request(new(RoomAction.Kick, member.Id)) : null) { Color = member.Color };
             _members.Add(member.Id, view);
             room.AddMember(view);
         }
 
+        OnPropertyChanged(nameof(ShownNameColor));
         OnPropertyChanged(nameof(CanControlPlayback));
         OnPropertyChanged(nameof(CanAddMedia));
         OnPropertyChanged(nameof(CanEditQueue));
@@ -714,7 +771,7 @@ public partial class MainWindowViewModel
         RoomSession? next;
         try
         {
-            next = await previous.ReconnectAsync(UserName, joining.Token);
+            next = await previous.ReconnectAsync(UserName, joining.Token, NameColor);
         }
         finally
         {

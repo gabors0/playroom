@@ -68,6 +68,7 @@ public sealed class RoomViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(LocalMember));
         OnPropertyChanged(nameof(HasLocalMember));
+        OnPropertyChanged(nameof(ShowLocalRole));
         OnPropertyChanged(nameof(LocalRoleText));
         OnPropertyChanged(nameof(LocalRolePermissions));
         OnPropertyChanged(nameof(LocalRoleSummary));
@@ -102,6 +103,11 @@ public sealed class RoomViewModel : ViewModelBase
         ? $"Your role: {local.RoleText} · {local.RolePermissions}"
         : "";
 
+    // the owner can do everything, so only other members need their permissions spelled out
+    public bool ShowLocalRole => HasLocalMember && !IsHost;
+
+    public bool HasConnectionDetails => IsHost || HasJoinCode || HasLanAddress;
+
     public bool HasJoinCode => JoinCode.Length > 0;
 
     public bool HasLanAddress => LanAddress.Length > 0;
@@ -115,10 +121,10 @@ public sealed class RoomViewModel : ViewModelBase
     public string ConnectionSummary => ConnectionKind switch
     {
         RoomConnectionKind.Local => "Local playback only",
-        RoomConnectionKind.HostingOnLan => "Hosting on LAN · Share the address below",
+        RoomConnectionKind.HostingOnLan => "Hosting on LAN",
         RoomConnectionKind.JoinedOnLan => "Connected over LAN · Encrypted",
         RoomConnectionKind.JoinedOverWebRtc => "Connected directly to the host · WebRTC",
-        RoomConnectionKind.Hosting => "Hosting on this computer · Assign roles below",
+        RoomConnectionKind.Hosting => "Hosting on this computer",
         RoomConnectionKind.JoinedWithCode => "Connected by code on this computer",
         _ => "Connected on this computer",
     };
@@ -132,7 +138,7 @@ public sealed class RoomViewModel : ViewModelBase
         RoomConnectionKind.HostingOnLan => $"Hosting {Name} · {LanAddress}",
         RoomConnectionKind.JoinedOnLan => $"Connected to {Name} · LAN",
         RoomConnectionKind.JoinedOverWebRtc => $"Connected to {Name} · WebRTC",
-        RoomConnectionKind.Hosting => $"Hosting {Name} · {JoinCode}",
+        RoomConnectionKind.Hosting => $"Hosting {Name} · This computer only",
         _ => $"Connected to {Name}",
     };
 
@@ -162,7 +168,7 @@ public sealed class RoomMemberViewModel : ViewModelBase
 
     public ICommand? RemoveCommand { get; }
 
-    public RoomRole[] AvailableRoles { get; } = [RoomRole.Guest, RoomRole.Member, RoomRole.Admin];
+    public RoomRole[] AvailableRoles { get; } = RoomRoleExtensions.Assignable;
 
     public RoomRole? SelectedRole
     {
@@ -189,6 +195,14 @@ public sealed class RoomMemberViewModel : ViewModelBase
                 OnPropertyChanged(nameof(Initial));
             }
         }
+    }
+
+    private NameColor _color;
+
+    public NameColor Color
+    {
+        get => _color;
+        set => SetProperty(ref _color, value);
     }
 
     private RoomRole _role;

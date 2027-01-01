@@ -4,19 +4,19 @@ namespace playroom.Models;
 
 /// <summary>First message on a new connection. Passwords never appear in room state.</summary>
 internal sealed record JoinRequest(string Name, string Password, string? Code, int Protocol = 0,
-    Guid? ReconnectToken = null);
+    Guid? ReconnectToken = null, NameColor Color = NameColor.Auto);
 
 /// <summary>Actions a member can request. The connection determines the sender.</summary>
 internal enum RoomAction
 {
     Chat, Rename, SetRole, Add, Remove, Clear, Play, Pause, Resume, Previous, Next, Seek, Ended, Failed,
-    MoveUp, MoveDown, Kick, ReplaceVideo, SetPauseOnBuffer, SetBuffering
+    MoveUp, MoveDown, Kick, ReplaceVideo, SetPauseOnBuffer, SetBuffering, SetColor
 }
 
 /// <summary>One request to the host. Target identifies a member or queue entry.</summary>
 internal sealed record RoomCommand(RoomAction Action, Guid Target = default, string? Text = null,
     long PositionMs = 0, RoomRole? Role = null, MediaOffer[]? Tracks = null, string? DisplayTitle = null,
-    bool? Flag = null);
+    bool? Flag = null, NameColor? Color = null);
 
 /// <summary>Non-secret Jellyfin identity shared in a room so matching clients can stream directly.</summary>
 internal sealed record JellyfinRef(string ServerId, string ItemId, string? MediaSourceId = null,
@@ -53,7 +53,7 @@ internal sealed record RoomPacket(RoomCommand? Command = null, RoomUpdate? Updat
 internal sealed record RoomTrack(Guid Id, MediaOffer File, Guid UploaderId, string AddedBy);
 
 /// <summary>Identity and permissions assigned by the host.</summary>
-internal sealed record RoomMember(Guid Id, string Name, RoomRole Role);
+internal sealed record RoomMember(Guid Id, string Name, RoomRole Role, NameColor Color = NameColor.Auto);
 
 /// <summary>Queue item and position to play at a specific time on the host's monotonic clock.</summary>
 internal sealed record Playback(Guid TrackId, bool Playing, long PositionMs, long AtMs)
@@ -64,7 +64,8 @@ internal sealed record Playback(Guid TrackId, bool Playing, long PositionMs, lon
 }
 
 /// <summary>Host-stamped chat or membership event.</summary>
-internal sealed record RoomMessage(string Sender, string Body, DateTimeOffset SentAt, bool System = false);
+internal sealed record RoomMessage(string Sender, string Body, DateTimeOffset SentAt, bool System = false,
+    NameColor Color = NameColor.Auto);
 
 /// <summary>Connection details returned only on successful admission.</summary>
 internal sealed record Welcome(Guid MemberId, string RoomName, string Code, bool HasPassword, int Protocol = 0,

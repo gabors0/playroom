@@ -67,6 +67,20 @@ internal static class SettingsChecks
                   settings.Load() is { SignalingUrl: AppSettings.DefaultSignalingUrl, SignalingDisabled: false },
                 "resetting a custom signaling server restores and persists the default");
         }
+        Check(settings.Load().NewMemberRole == RoomRole.Admin, "new people join as Admin unless the host picks another role");
+        foreach (var unusable in new[] { 0, 42 })
+        {
+            File.WriteAllText(path, $$"""{"NewMemberRole":{{unusable}}}""");
+            Check(settings.Load().NewMemberRole == RoomRole.Admin, $"saved role {unusable} cannot be handed out");
+        }
+        using (var vm = new MainWindowViewModel(() => { }, null, settings))
+        {
+            vm.NewMemberRole = RoomRole.Owner;
+            Check(vm.NewMemberRole == RoomRole.Admin, "ownership is never a default role");
+            vm.NewMemberRole = RoomRole.Guest;
+            Check(settings.Load().NewMemberRole == RoomRole.Guest, "default role is remembered");
+        }
+
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "truncated preferences recover without crashing");
         File.WriteAllText(path, """
@@ -103,7 +117,7 @@ internal static class SettingsChecks
             "AMOLED black theme, custom accent, opacity, AudioOnly, and Doki fields normalize and persist");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.AppVersionLabel == "v0.6.1" && !vm.AppVersionLabel.Contains('+'),
+            Check(vm.AppVersionLabel == "v0.7.0" && !vm.AppVersionLabel.Contains('+'),
                 $"app version label reads assembly version without metadata suffix (got {vm.AppVersionLabel})");
             Check(vm.AudioOnly && vm.ImportFormat == "Audio only", "AudioOnly preference loads into the format picker");
             vm.ImportFormat = "1080p";

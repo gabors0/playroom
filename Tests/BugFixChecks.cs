@@ -39,7 +39,7 @@ internal static class BugFixChecks
         await CheckAccessibilityAndTruncationTooltipsAsync(directory);
         await CheckHiddenVideoScreenStopsTimerAsync(directory);
         CheckSystemAccentRefreshNotifiesProperties(directory);
-        await CheckJellyfinCardUsesCardBackgroundAsync(directory);
+        await CheckJellyfinServerListAsync(directory);
         await CheckWebRtcConcurrentControlAndFileFlowControlAsync();
         await CheckNonLeftClickOnSeekSliderIgnoredAsync(directory);
         await CheckQueuedLinkDrainsAfterSingleImportAsync(directory);
@@ -64,6 +64,69 @@ internal static class BugFixChecks
         await CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(directory);
         await CheckFullscreenTabCannotFocusHiddenUiAsync(directory);
         await CheckSpacePauseAfterClickingVideoAndSubtitlePersistenceAsync(directory);
+        await CheckCreateRoomDefaultsToOnlineAsync(directory);
+    }
+
+    // the main button goes online, a dead service still leaves a usable room, and no service falls back to local hosting
+    private static async Task CheckCreateRoomDefaultsToOnlineAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "create-online.json"));
+        using var vm = new MainWindowViewModel(() => { }, new TestMediaPlayer(), settings);
+        vm.SignalingUrlDraft = "http://127.0.0.1:1";
+        vm.SaveSignalingUrlCommand.Execute(null);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            Button Named(string name) => window.GetVisualDescendants().OfType<Button>()
+                .First(b => b.Name == name && b.FindAncestorOfType<TabControl>()?.Name == "WideTabControl");
+            void Layout()
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+
+            Layout();
+            var create = Named("CreateRoomButton");
+            Check(create.IsEffectivelyVisible && ReferenceEquals(create.Command, vm.CreateOnlineRoomCommand) &&
+                  !vm.IsLocalHostingOpen, "Create room is the online path and local hosting starts folded");
+
+            var tip = window.GetVisualDescendants().OfType<InfoTip>().First(t => t.IsEffectivelyVisible);
+            Check(Equals(ToolTip.GetTip(tip), tip.Text) && !string.IsNullOrEmpty(tip.Text), "info tip carries its text");
+            tip.Focus(NavigationMethod.Tab);
+            Check(ToolTip.GetIsOpen(tip), "keyboard focus opens an info tip");
+            create.Focus(NavigationMethod.Tab);
+            Check(!ToolTip.GetIsOpen(tip), "leaving an info tip closes it");
+
+            var chevron = window.GetVisualDescendants().OfType<ToggleButton>()
+                .First(t => t.Classes.Contains("fold") && t.IsEffectivelyVisible)
+                .GetVisualDescendants().OfType<PathIcon>().Single();
+            var folded = chevron.Data;
+            vm.IsLocalHostingOpen = true;
+            Layout();
+            Check(folded is not null && !Equals(chevron.Data, folded), "an open fold turns its chevron");
+            vm.IsLocalHostingOpen = false;
+
+            await ((IAsyncRelayCommand)vm.CreateOnlineRoomCommand).ExecuteAsync(null);
+            Layout();
+            Check(vm.CurrentRoom is { IsHost: true } && !vm.IsSignaling && vm.HasStatusError &&
+                  Named("CreateInviteButton").IsEffectivelyVisible,
+                "an unreachable service keeps the room and offers the invite code again");
+            vm.LeaveRoomCommand.Execute(null);
+
+            vm.SignalingUrlDraft = "";
+            vm.SaveSignalingUrlCommand.Execute(null);
+            Layout();
+            Check(vm.IsLocalHostingOpen && !create.IsEffectivelyVisible, "local hosting unfolds without a service");
+            await ((IAsyncRelayCommand)vm.CreateOnlineRoomCommand).ExecuteAsync(null);
+            Check(vm.CurrentRoom is { IsHost: true } && !vm.IsSignaling && !vm.HasStatusError && vm.IsConnectionDetailsOpen,
+                "without a service a room opens locally with its details shown");
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent
@@ -879,8 +942,8 @@ internal static class BugFixChecks
             $"RefreshSystemAccent raised PropertyChanged for all system accent properties ({string.Join(", ", changed)})");
     }
 
-    // bug 14: Jellyfin server cards use PlayroomCardBackground so they do not double-stack PlayroomSurfaceBackground
-    private static async Task CheckJellyfinCardUsesCardBackgroundAsync(DirectoryInfo directory)
+    // bug 14: saved Jellyfin servers are plain evenly spaced rows that stack no surface over a background image
+    private static async Task CheckJellyfinServerListAsync(DirectoryInfo directory)
     {
         var settingsPath = Path.Combine(directory.FullName, "bug14-jellyfin-card.json");
         var settings = new JsonSettingsService(settingsPath);
@@ -889,6 +952,7 @@ internal static class BugFixChecks
             JellyfinServers =
             [
                 new JellyfinServerProfile("srv1", "Home Jellyfin", "http://192.168.1.50:8096", "u1", "Alice", "tok123"),
+                new JellyfinServerProfile("srv2", "Cloud", "https://media.example.com", "u2", "Bob", "tok456"),
             ],
         });
 
@@ -904,12 +968,32 @@ internal static class BugFixChecks
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
 
-            var card = window.GetVisualDescendants().OfType<Border>()
-                .Single(b => b.Name == "JellyfinServerCard" && b.IsEffectivelyVisible);
-            var cardBrush = (ISolidColorBrush)window.FindResource("PlayroomCardBackground")!;
-            var surfaceBrush = (ISolidColorBrush)window.FindResource("PlayroomSurfaceBackground")!;
-            Check(card.Background is ISolidColorBrush actual && actual.Color == cardBrush.Color && actual.Color != surfaceBrush.Color,
-                $"Jellyfin server card uses PlayroomCardBackground ({(card.Background as ISolidColorBrush)?.Color}) instead of stacking PlayroomSurfaceBackground ({surfaceBrush.Color})");
+            var list = window.GetVisualDescendants().OfType<ItemsControl>()
+                .Single(c => c.Name == "JellyfinServerList" && c.IsEffectivelyVisible);
+            var form = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "JellyfinSignInForm" &&
+                p.GetVisualParent() == list.GetVisualParent());
+            Check(!list.GetVisualDescendants().OfType<Border>().Any(b => b.TemplatedParent is null && b.Background is not null),
+                "Jellyfin server rows add no surface of their own");
+            Check(vm.JellyfinServers[0].Subtitle == "Alice · http://192.168.1.50:8096" &&
+                  vm.JellyfinServers[1].Subtitle == "Bob · media.example.com", "server rows only shorten https addresses");
+            Check(!form.IsVisible, "the sign-in form folds away once a server is saved");
+
+            vm.IsAddingJellyfinServer = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var rows = list.GetVisualDescendants().OfType<Grid>().Where(g => g.DataContext is JellyfinServerItemViewModel).ToArray();
+            double Top(Control control) => control.TranslatePoint(default, window)!.Value.Y;
+            var fold = ((Panel)list.GetVisualParent()!).Children.OfType<ToggleButton>().Single();
+            var gaps = new[]
+            {
+                Top(rows[1]) - Top(rows[0]) - rows[0].Bounds.Height,
+                Top(fold) - Top(rows[1]) - rows[1].Bounds.Height,
+                Top(form) - Top(fold) - fold.Bounds.Height,
+            };
+            Check(form.IsVisible && gaps.All(gap => Math.Abs(gap - 8) < 1),
+                $"Jellyfin rows, fold and form are evenly spaced ({string.Join(", ", gaps.Select(g => g.ToString("F0")))})");
+            foreach (var server in vm.JellyfinServers.ToArray()) server.RemoveCommand.Execute(null);
+            Check(vm.ShowJellyfinSignIn && !vm.IsAddingJellyfinServer, "removing the last server brings the form back");
 
             vm.ClearCustomBackgroundCommand.Execute(null);
         }
@@ -1590,6 +1674,8 @@ internal static class BugFixChecks
         host.UserName = "Owner";
         host.CreateRoomCommand.Execute(null);
         Check(host.CurrentRoom?.IsHost == true, "Bug 29 host room created");
+        // changed after the room opened, so this also proves the live room picks it up
+        host.NewMemberRole = RoomRole.Member;
 
         client.UserName = "MemberOne";
         client.JoinCodeDraft = host.CurrentRoom!.JoinCode;
@@ -1597,10 +1683,9 @@ internal static class BugFixChecks
         await Until(() => host.CurrentRoom.Members.Count == 2 && client.CurrentRoom?.Members.Count == 2,
             "Bug 29 client joined room");
 
-        // promote client to Member so they can open Search and start an import
         var memberEntry = host.CurrentRoom.Members.Single(m => !m.IsLocal);
-        memberEntry.SelectedRole = RoomRole.Member;
-        await Until(() => client.CanAddMedia, "Bug 29 client promoted to Member");
+        Check(memberEntry.Role == RoomRole.Member && client.CanAddMedia && !client.CanControlPlayback,
+            "Bug 29 client joined with the role picked in the open room");
 
         var importCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.LinkPreparer = async (_, _, _, token, _) =>
@@ -2094,6 +2179,7 @@ internal static class BugFixChecks
             using var host = new MainWindowViewModel(() => { }, new TestMediaPlayer(),
                 new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen-keys-host.json")));
             host.UserName = "Host";
+            host.NewMemberRole = RoomRole.Guest;
             host.CreateRoomCommand.Execute(null);
             await host.AddLocalFilesAsync([video1]);
 

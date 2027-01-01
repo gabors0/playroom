@@ -45,6 +45,8 @@ internal static class Program
                 using var vm = new MainWindowViewModel(() => { }, _engine,
                     new JsonSettingsService(Path.Combine(directory.FullName, "settings.json")));
                 _vm = vm;
+                // most checks start from a restricted listener and promote them step by step
+                if (args is not ["--preview", ..]) vm.NewMemberRole = RoomRole.Guest;
                 _window = new MainWindow { DataContext = vm };
                 _window.Show();
                 if (args.Length == 0 || args is ["--lan"] or ["--smoke"])
@@ -60,6 +62,7 @@ internal static class Program
                     await JellyfinChecks.RunAsync(directory);
                     ThemeAccentChecks.Run();
                     SettingsChecks.Run(directory);
+                    await NameColorChecks.RunAsync(directory);
                     await BugFixChecks.RunAsync(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);
                     LanChecks.CheckAddresses();
@@ -77,6 +80,10 @@ internal static class Program
                 else if (args is ["--bug-fixes"])
                 {
                     await BugFixChecks.RunAsync(directory);
+                }
+                else if (args is ["--name-colors"])
+                {
+                    await NameColorChecks.RunAsync(directory);
                 }
                 else if (args is ["--os-media"])
                 {
@@ -109,8 +116,15 @@ internal static class Program
                 }
                 else if (args is ["--preview", var folder, ..])
                 {
-                    await ExperienceChecks.PreviewAsync(vm, _window, CreateSilence(directory), folder,
-                        args.Length == 3 ? args[2] : null);
+                    if (args is [_, _, "--webrtc", var previewWorker])
+                    {
+                        await ExperienceChecks.PreviewRoomSetupAsync(vm, _window, folder, previewWorker);
+                    }
+                    else
+                    {
+                        await ExperienceChecks.PreviewAsync(vm, _window, CreateSilence(directory), folder,
+                            args.Length == 3 ? args[2] : null);
+                    }
                 }
                 else if (args is ["--links", var url, ..])
                 {

@@ -179,6 +179,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 NotifyLocalModePrompt();
                 OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
+                OnPropertyChanged(nameof(RoomSummary));
+                OnPropertyChanged(nameof(ShownNameColor));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
                 OnPropertyChanged(nameof(IsReconnectingInRoom));
@@ -253,6 +255,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public string StatusText => IsConnecting
         ? CurrentRoom is null ? "Joining room…" : $"Reconnecting to {CurrentRoom.Name}…"
+        // an online host shares the invite code, so never show the local-only code next to it
+        : CurrentRoom is { IsHost: true } hosted && IsSignaling
+            ? HasInternetCode ? $"Hosting {hosted.Name} · {InternetCode}" : $"Hosting {hosted.Name} · Creating invite code…"
         : CurrentRoom?.StatusText ?? "Disconnected";
 
     // join and create form fields
@@ -410,6 +415,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ICommand SaveUserNameCommand => _saveUserNameCommand;
 
     public ICommand CreateRoomCommand { get; }
+    public ICommand CreateOnlineRoomCommand { get; }
 
     public ICommand JoinWithCodeCommand { get; }
 
@@ -502,6 +508,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _settingsService = settingsService;
         _settings = _settingsService.Load();
         _signalingUrlDraft = _settings.SignalingUrl ?? "";
+        _isLocalHostingOpen = !HasSignalingService;
         _userName = string.IsNullOrWhiteSpace(_settings.UserName) ? "Guest" : _settings.UserName;
         _settings = _settings with { UserName = _userName };
         _themePreference = _settings.Theme;
@@ -592,6 +599,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ConfirmLocalModeCommand = new RelayCommand(ConfirmLocalMode);
         CancelLocalModeCommand = new RelayCommand(CancelLocalMode);
         CreateRoomCommand = new RelayCommand(CreateRoom);
+        CreateOnlineRoomCommand = new AsyncRelayCommand(CreateOnlineRoomAsync);
         JoinWithCodeCommand = new AsyncRelayCommand(() => JoinByCodeAsync());
         JoinLocalCommand = new AsyncRelayCommand(JoinByAddressAsync);
         RefreshNetworksCommand = new RelayCommand(RefreshNetworks);
@@ -1092,12 +1100,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 public sealed class ChatMessageViewModel : ViewModelBase
 {
     // stores display data for one chat message
-    public ChatMessageViewModel(string senderName, string body, string sentAtText, bool isSystem = false)
+    public ChatMessageViewModel(string senderName, string body, string sentAtText, bool isSystem = false,
+        NameColor color = NameColor.Auto)
     {
         SenderName = senderName;
         Body = body;
         SentAtText = sentAtText;
         IsSystem = isSystem;
+        Color = color;
     }
 
     public string SenderName { get; }
@@ -1107,4 +1117,7 @@ public sealed class ChatMessageViewModel : ViewModelBase
     public string SentAtText { get; }
 
     public bool IsSystem { get; }
+
+    // the sender's color when the message was sent
+    public NameColor Color { get; }
 }

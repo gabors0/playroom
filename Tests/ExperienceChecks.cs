@@ -396,6 +396,24 @@ internal static class ExperienceChecks
             $"Playback denial names required role ({playDenied})");
         Check(memberDenied.Contains("role") && memberDenied.Contains("Owner") && memberDenied.Contains("members"),
             $"Member management denial names required role ({memberDenied})");
+
+        // the default role applies to new arrivals only
+        RoomRole RoleOf(Guid id) => hosted.Snapshot(id).Members!.Single(m => m.Id == id).Role;
+        hosted.NewMemberRole = RoomRole.Admin;
+        var friend = Guid.NewGuid();
+        hosted.Join(friend, new JoinRequest("Friend", "", null, RoomSession.Protocol));
+        Check(RoleOf(friend) == RoomRole.Admin && RoleOf(guestId) == RoomRole.Guest,
+            "changing the default role leaves people already here alone");
+        var ticket = hosted.Snapshot(friend).Welcome!.ReconnectToken;
+        hosted.NewMemberRole = RoomRole.Guest;
+        hosted.Leave(friend, _ => false, interrupted: true);
+        var returned = Guid.NewGuid();
+        hosted.Join(returned, new JoinRequest("Friend", "", null, RoomSession.Protocol, ticket));
+        Check(RoleOf(returned) == RoomRole.Admin, "reconnecting keeps the earlier role");
+        hosted.NewMemberRole = RoomRole.Owner;
+        var stranger = Guid.NewGuid();
+        hosted.Join(stranger, new JoinRequest("Stranger", "", null, RoomSession.Protocol));
+        Check(RoleOf(stranger) == RoomRole.Guest, "nobody joins as Owner");
     }
 
     private static async Task CheckBackgroundSurfacesAsync(DirectoryInfo directory)
@@ -1168,7 +1186,8 @@ internal static class ExperienceChecks
             await SaveAsync("expanded-idle");
         }
         vm.LeaveRoomCommand.Execute(null);
-        await PreviewSyncDetailsAsync(vm, sample ?? audio, folder, SaveAsync);
+        await PreviewNamesAsync(vm, window, audio, SaveAsync);
+        await PreviewSyncDetailsAsync(vm, window, sample ?? audio, folder, SaveAsync);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
         vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
         window.Width = 560;
@@ -1178,8 +1197,116 @@ internal static class ExperienceChecks
         await SaveAsync("solo");
     }
 
+    // the join screen and an online room, with the code coming from a local Worker
+    public static async Task PreviewRoomSetupAsync(MainWindowViewModel vm, MainWindow window, string folder, string service)
+    {
+        Directory.CreateDirectory(folder);
+        async Task SaveAsync(string name)
+        {
+            await Task.Delay(350);
+            using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("No frame");
+            frame.Save(Path.Combine(folder, name + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        }
+
+        vm.SignalingUrlDraft = service;
+        vm.SaveSignalingUrlCommand.Execute(null);
+        foreach (var (name, width, height) in new[] { ("wide", 960, 560), ("compact", 560, 650), ("smallest", 520, 440) })
+        {
+            window.Width = width;
+            window.Height = height;
+            vm.ThemePreference = name == "wide" ? ThemePreference.Light : ThemePreference.Dark;
+            await SaveAsync($"setup-{name}");
+            vm.IsLocalHostingOpen = true;
+            await SaveAsync($"setup-{name}-local");
+            window.GetVisualDescendants().OfType<InfoTip>().First(t => t.IsEffectivelyVisible).Focus(NavigationMethod.Tab);
+            await SaveAsync($"setup-{name}-tip");
+            vm.IsLocalHostingOpen = false;
+            vm.NewRoomNameDraft = "Movie night";
+            vm.NewRoomPasswordDraft = "popcorn";
+            await ((IAsyncRelayCommand)vm.CreateOnlineRoomCommand).ExecuteAsync(null);
+            Check(vm.HasInternetCode, $"{name} preview has an invite code");
+            await SaveAsync($"online-{name}");
+            vm.IsConnectionDetailsOpen = true;
+            await SaveAsync($"online-{name}-details");
+            vm.StopSignalingCommand.Execute(null);
+            await SaveAsync($"online-{name}-stopped");
+            vm.LeaveRoomCommand.Execute(null);
+        }
+
+        // tall enough to show every settings section at once
+        window.Width = 960;
+        window.Height = 1400;
+        vm.SelectedDokiTheme = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
+        await SaveAsync("setup-doki");
+        window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+        await SaveAsync("settings");
+
+        // the same page for someone with saved Jellyfin servers
+        var saved = new JsonSettingsService(Path.Combine(folder, "jellyfin-preview.json"));
+        saved.Save(new AppSettings("Alex", Theme: ThemePreference.Dark, JellyfinServers:
+        [
+            new("one", "Living room", "https://media.example.com", "u1", "alex", "token"),
+            new("two", "Attic", "http://192.168.1.10:8096", "u2", "alex", "token"),
+        ]));
+        using var signedIn = new MainWindowViewModel(() => { }, null, saved);
+        window.DataContext = signedIn;
+        await SaveAsync("settings-jellyfin");
+        signedIn.IsAddingJellyfinServer = true;
+        await SaveAsync("settings-jellyfin-add");
+        window.DataContext = vm;
+    }
+
+    // a small room with automatic name colors in the member list, chat and activity label, then the color picker
+    private static async Task PreviewNamesAsync(MainWindowViewModel vm, MainWindow window, string audio,
+        Func<string, Task> saveAsync)
+    {
+        vm.CreateRoomCommand.Execute(null);
+        await vm.AddLocalFilesAsync([audio]);
+        var port = int.Parse(vm.CurrentRoom!.LanAddress.Split(':')[1]);
+        var friends = new List<RoomSession>();
+        foreach (var name in new[] { "Mara", "Theo", "Ines", "Jonas", "Priya", "Sam", "Lena" })
+        {
+            var friend = await RoomSession.JoinAsync(name, "", null, port, CancellationToken.None);
+            friend.Start();
+            friend.Request(new(RoomAction.Chat, Text: $"hi, it's {name}"));
+            friends.Add(friend);
+        }
+
+        await Until(() => vm.CurrentRoom.Members.Count == 8 && vm.ChatMessages.Count(m => !m.IsSystem) == 7, "preview friends joined");
+        vm.ChatDraft = "popcorn's ready";
+        vm.SendChatMessageCommand.Execute(null);
+        var tabs = window.FindControl<TabControl>("WideTabControl")!;
+        var themes = new (string Name, Action Apply)[]
+        {
+            ("light", () => vm.ThemePreference = ThemePreference.Light),
+            ("dark", () => vm.ThemePreference = ThemePreference.Dark),
+            ("doki", () => vm.SelectedDokiTheme =
+                vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase))),
+        };
+        foreach (var (theme, apply) in themes)
+        {
+            apply();
+            tabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
+            friends[1].Request(new(vm.Player.IsPlaying ? RoomAction.Pause : RoomAction.Play, vm.Queue[0].Id));
+            await saveAsync($"names-room-{theme}");
+            tabs.SelectedItem = window.FindControl<TabItem>("WideChatTab");
+            await saveAsync($"names-chat-{theme}");
+            tabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+            await Task.Delay(100);
+            var picker = window.GetVisualDescendants().OfType<Button>()
+                .First(b => b.Name == "NameColorButton" && b.IsEffectivelyVisible);
+            picker.Flyout!.ShowAt(picker);
+            await saveAsync($"names-picker-{theme}");
+            picker.Flyout.Hide();
+        }
+
+        tabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
+        friends.ForEach(f => f.Dispose());
+        vm.LeaveRoomCommand.Execute(null);
+    }
+
     // joins a real room as a guest, then fills the two minutes before it with made-up numbers for the charts
-    private static async Task PreviewSyncDetailsAsync(MainWindowViewModel vm, string media, string folder,
+    private static async Task PreviewSyncDetailsAsync(MainWindowViewModel vm, MainWindow window, string media, string folder,
         Func<string, Task> saveAsync)
     {
         using var engine = new LibVlcMediaPlayer();
@@ -1236,6 +1363,10 @@ internal static class ExperienceChecks
         vm.SyncDetails.Charts[0].HoverTick = vm.SyncDetails.History.Samples[60].TickMs;
         await saveAsync("sync-hover");
         vm.SyncDetails.Charts[0].HoverTick = null;
+        var rows = window.FindControl<Border>("SyncDetailsPanel")!.GetVisualDescendants().OfType<ScrollViewer>().First();
+        rows.ScrollToEnd();
+        await saveAsync("sync-rows");
+        rows.ScrollToHome();
         if (vm.Player.HasVideo)
         {
             vm.ShowVideoLarge = true;

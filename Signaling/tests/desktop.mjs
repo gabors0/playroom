@@ -5,7 +5,9 @@ import { runtime } from "./runtime.mjs";
 const server = runtime();
 try {
     const url = await server.ready;
-    const args = process.argv[2]
+    const args = process.argv[2] === "--preview"
+        ? ["--preview", process.argv[3], "--webrtc", url.origin]
+        : process.argv[2]
         ? ["--links", process.argv[2], "--webrtc", url.origin]
         : ["--signaling", url.origin];
     const child = spawn("dotnet", ["run", "--project", "../Tests/playroom.Integration.csproj",

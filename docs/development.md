@@ -64,7 +64,15 @@ This runs the headless test harness on a separate copy of the checked files. It 
 
 ## Packages
 
-The [Package workflow](../.github/workflows/package.yml) builds an AppImage with VLC included (glibc 2.39 or newer, x64) and a portable Windows x64 zip with the Visual C++ runtime included. Start it manually to get both as downloads, or push a `v*` tag to publish them as a GitHub pre-release. Add `.github/release-notes/<tag>.md` before tagging to use it as the release notes, otherwise the release is described as a test build. `Packaging/build-appimage.sh` builds the AppImage on Ubuntu 24.04.
+The [Package workflow](../.github/workflows/package.yml) builds an AppImage with VLC included (glibc 2.39 or newer, x64) and, for Windows x64, an installer and a portable zip with the Visual C++ runtime included. Start it manually to get all three as downloads, or push a `v*` tag to publish them as a GitHub pre-release. Add `.github/release-notes/<tag>.md` before tagging to use it as the release notes, otherwise the release is described as a test build. The tag has to match `<Version>` in `playroom.csproj` (`v0.8` or `v0.8.0` for `0.8.0`), since the app compares the two to find updates. `Packaging/build-appimage.sh` builds the AppImage on Ubuntu 24.04.
+
+`Packaging/playroom.iss` builds the installer with [Inno Setup 6](https://jrsoftware.org/isinfo.php) from a published `win-x64` folder that includes the Visual C++ runtime. It installs for the current user without an admin prompt, or for everyone if chosen. A newer installer updates the existing copy in place and closes the app if it is running. Settings and caches in `%LOCALAPPDATA%\playroom` are kept, also after uninstalling. Never change its `AppId`, because updates use it to find the installed copy. The installer is not signed, so Windows SmartScreen may warn about it.
+
+To check an installer on Windows, run the following. It installs, updates a running copy and uninstalls silently, and refuses to start if playroom is already installed.
+
+```powershell
+pwsh -File Tests/Test-Installer.ps1 playroom-win-x64-setup.exe
+```
 
 ## Project layout
 

@@ -6,7 +6,7 @@ Watch videos and listen to music with friends, in sync, in a private room. A des
 
 **[Download the latest version](https://github.com/gabors0/playroom/releases)**
 
-- **Windows** (64-bit): extract the whole zip, then run `playroom.exe`.
+- **Windows** (64-bit): run the installer, or extract the whole zip and run `playroom.exe` without installing.
 - **Linux** (64-bit, glibc 2.39 or newer): make the AppImage executable, then run it.
 
 playroom is still a pre-release. The interface will keep changing until 1.0, so use the same version as your friends when you can.

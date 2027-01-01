@@ -1,4 +1,4 @@
-# builds and checks the AppImage and the portable Windows zip, and publishes v* tags as pre-releases
+# builds and checks the AppImage, the Windows installer and the portable zip, and publishes v* tags as pre-releases
 name: Package
 
 on:
@@ -81,6 +81,18 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # the app compares its own version with the newest tag to offer updates
+      - name: Check that the tag matches the app version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw playroom.csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
+          # v0.5 also stands for 0.5.0
+          $short = $version -replace '^(\d+\.\d+)\.0(?=-|$)', '$1'
+          if ($env:GITHUB_REF_NAME -notin "v$version", "v$short") {
+              throw "Tag $env:GITHUB_REF_NAME does not match version $version in playroom.csproj"
+          }
+
       # no smoke test here yet: Windows runners have no audio device for VLC to play to
       - name: Publish and check
         shell: pwsh
@@ -103,10 +115,28 @@ jobs:
           Rename-Item $app playroom
           Compress-Archive (Join-Path $app.Parent playroom) playroom-win-x64.zip
 
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $app = Get-Item "$env:RUNNER_TEMP/playroom-preflight-*/playroom"
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" /Qp "/DPublishDir=$app" "/O$PWD" Packaging/playroom.iss
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
+
+      - name: Install, update and uninstall
+        shell: pwsh
+        run: ./Tests/Test-Installer.ps1 playroom-win-x64-setup.exe
+
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         with:
           path: playroom-win-x64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          path: playroom-win-x64-setup.exe
           archive: false
           if-no-files-found: error
           retention-days: 7
@@ -141,7 +171,8 @@ jobs:
           else
             printf 'Test build. ' > notes.md
           fi
-          printf '%s\n' "**Windows:** extract the whole zip, then run \`playroom.exe\`. **Linux:** make the AppImage executable, then run it." >> notes.md
-          gh release create "$GITHUB_REF_NAME" files/playroom-linux-x64.AppImage files/playroom-win-x64.zip \
+          printf '%s\n' "**Windows:** run \`playroom-win-x64-setup.exe\`, or extract the whole zip and run \`playroom.exe\` without installing. **Linux:** make the AppImage executable, then run it." >> notes.md
+          gh release create "$GITHUB_REF_NAME" files/playroom-win-x64-setup.exe \
+            files/playroom-win-x64.zip files/playroom-linux-x64.AppImage \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "playroom $GITHUB_REF_NAME" \
             --notes-file notes.md

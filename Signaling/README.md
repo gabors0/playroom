@@ -24,12 +24,12 @@ pnpm run check
 ```
 
 - The Worker tests start isolated local Miniflare runtimes. They exercise the HTTP API, simultaneous host claims, pending guests, routing and room isolation, invalid messages, capacity, alarms and disconnects.
-- The desktop test starts a temporary local Worker and runs the .NET integration project. It needs the .NET 10 SDK, LibVLC, the [WebRTC runtime dependencies](../README.md#requirements) and port 48392 free for a local room. It covers the signaling protocol, password checks, mixed local and remote membership, large queue updates, role changes, playback across two processes, upload relay, forced reconnect and teardown.
+- The desktop test starts a temporary local Worker and runs the .NET integration project. It needs the .NET 10 SDK, LibVLC, the [WebRTC runtime dependencies](../docs/development.md#requirements) and port 48392 free for a local room. It covers the signaling protocol, password checks, mixed local and remote membership, large queue updates, role changes, playback across two processes, upload relay, forced reconnect and teardown.
 - The last command builds a Wrangler deployment bundle in the ignored `dist/` directory using `--dry-run`. All three checks run without Cloudflare account credentials.
 
 To render the join screen, an online room and Settings as PNG files, run `node tests/desktop.mjs --preview "<output-directory>"`.
 
-For an optional live video test, run `pnpm run test:desktop "<public-video-url>"` with the [link tools](../README.md#share-a-video-or-song) installed. This uses the local Worker for signaling and contacts the provider for the video. It runs the video scenario in place of the general desktop checks.
+For an optional live video test, run `pnpm run test:desktop "<public-video-url>"` with the [link tools](../docs/guide.md#share-a-video-or-song) installed. This uses the local Worker for signaling and contacts the provider for the video. It runs the video scenario in place of the general desktop checks.
 
 ## Deployment
 

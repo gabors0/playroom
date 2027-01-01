@@ -1224,18 +1224,15 @@
                 <!-- members and room playback option -->
                 <Grid Grid.Row="3"
                       ColumnDefinitions="*,Auto"
+                      RowDefinitions="Auto,Auto"
                       ColumnSpacing="8"
+                      RowSpacing="4"
                       Margin="0 8 0 4">
                     <StackPanel Grid.Column="0"
                                 Spacing="2"
                                 VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="2">
-                            <TextBlock Text="{Binding CurrentRoom.MemberCountText}"
-                                       FontWeight="SemiBold"
-                                       VerticalAlignment="Center" />
-                            <views:InfoTip IsVisible="{Binding CurrentRoom.IsHost}"
-                                           Text="New people join as Guests, who can only listen and chat. Change someone’s role below to let them add tracks or control playback." />
-                        </StackPanel>
+                        <TextBlock Text="{Binding CurrentRoom.MemberCountText}"
+                                   FontWeight="SemiBold" />
                         <TextBlock Text="{Binding CurrentRoom.LocalRoleSummary}"
                                    IsVisible="{Binding CurrentRoom.ShowLocalRole}"
                                    Classes="muted"
@@ -1259,6 +1256,45 @@
                                       OffContent=""
                                       VerticalAlignment="Center" />
                     </StackPanel>
+                    <!-- host: default for the role menus below -->
+                    <TextBlock Grid.Row="1"
+                               Text="New people join as"
+                               IsVisible="{Binding CurrentRoom.IsHost}"
+                               Classes="muted"
+                               FontSize="12"
+                               VerticalAlignment="Center" />
+                    <ComboBox x:Name="NewMemberRolePicker"
+                              Grid.Row="1"
+                              Grid.Column="1"
+                              IsVisible="{Binding CurrentRoom.IsHost}"
+                              ItemsSource="{Binding NewMemberRoles}"
+                              SelectedItem="{Binding NewMemberRole, Mode=TwoWay}"
+                              HorizontalAlignment="Right"
+                              MinWidth="110" MinHeight="28" FontSize="12"
+                              AutomationProperties.Name="New people join as"
+                              ToolTip.Tip="Applies to people who join from now on. Change anyone already here in the list below. In public rooms, pick Guest.">
+                            <ComboBox.SelectionBoxItemTemplate>
+                                <DataTemplate x:DataType="models:RoomRole">
+                                    <TextBlock Text="{Binding}"
+                                               VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </ComboBox.SelectionBoxItemTemplate>
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:RoomRole">
+                                    <StackPanel Spacing="1"
+                                                MaxWidth="240"
+                                                Margin="0 2">
+                                        <TextBlock Text="{Binding}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="12" />
+                                        <TextBlock Text="{Binding ., Converter={x:Static views:RoomRoleConverters.PermissionsSummary}}"
+                                                   Classes="muted"
+                                                   FontSize="11"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                    </ComboBox>
                 </Grid>
                 <ListBox x:Name="RoomMembersListBox"
                          Grid.Row="4"

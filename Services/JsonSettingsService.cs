@@ -102,6 +102,7 @@ public sealed class JsonSettingsService
                 JellyfinServers = NormalizeJellyfinServers(stored.JellyfinServers),
                 JellyfinDeviceId = AudioMetadataReader.IsValidJellyfinId(stored.JellyfinDeviceId?.Trim(), 64)
                     ? stored.JellyfinDeviceId!.Trim() : "",
+                NewMemberRole = stored.NewMemberRole.CanBeAssigned() ? stored.NewMemberRole : RoomRole.Admin,
                 SubtitleScale = stored.SubtitleScale <= 0
                     ? AppSettings.DefaultSubtitleScale
                     : Math.Clamp(stored.SubtitleScale, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale),

@@ -29,6 +29,9 @@ internal sealed class HostedRoom
     private bool _pausedForBuffer;
     private long _autoPauseBlockedUntilMs;
 
+    // role for people who join from now on; anyone already here or reconnecting keeps theirs
+    public RoomRole NewMemberRole { get; set; } = RoomRole.Guest;
+
     public Guid OwnerId { get; } = Guid.NewGuid();
     public string Code { get; }
 
@@ -82,7 +85,7 @@ internal sealed class HostedRoom
             return new(Error: "Use a display name between 1 and 48 characters.");
         }
 
-        var role = RoomRole.Guest;
+        var role = NewMemberRole.CanBeAssigned() ? NewMemberRole : RoomRole.Guest;
         if (request.ReconnectToken is { } ticket)
         {
             if (!_returning.Remove(ticket, out var previous) || previous.Expires <= _clock())
@@ -193,7 +196,7 @@ internal sealed class HostedRoom
 
             case RoomAction.SetRole when role.CanManageMembers():
                 if (!_members.TryGetValue(command.Target, out var target) || target.Role.CanManageMembers() ||
-                    command.Role is not (RoomRole.Guest or RoomRole.Member or RoomRole.Admin))
+                    command.Role?.CanBeAssigned() != true)
                 {
                     return new(Error: "That role cannot be assigned.");
                 }

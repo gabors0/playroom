@@ -81,6 +81,12 @@ internal sealed class RoomSession : IDisposable
 
     public bool IsHost => _host is not null;
 
+    // only the host admits people, so clients ignore this
+    public void SetNewMemberRole(RoomRole role)
+    {
+        if (_host is not null) _host.NewMemberRole = role;
+    }
+
     public static RoomSession Create(string name, string room, string password, int port = RoomAddress.DefaultPort,
         IPAddress? address = null)
     {

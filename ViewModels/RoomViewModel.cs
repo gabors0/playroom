@@ -168,7 +168,7 @@ public sealed class RoomMemberViewModel : ViewModelBase
 
     public ICommand? RemoveCommand { get; }
 
-    public RoomRole[] AvailableRoles { get; } = [RoomRole.Guest, RoomRole.Member, RoomRole.Admin];
+    public RoomRole[] AvailableRoles { get; } = RoomRoleExtensions.Assignable;
 
     public RoomRole? SelectedRole
     {

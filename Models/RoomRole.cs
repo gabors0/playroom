@@ -33,6 +33,11 @@ public static class RoomRoleExtensions
 {
     private static readonly RoomRole[] AllRoles = Enum.GetValues<RoomRole>();
 
+    // roles the owner can hand out, from least to most trusted
+    public static readonly RoomRole[] Assignable = [RoomRole.Guest, RoomRole.Member, RoomRole.Admin];
+
+    public static bool CanBeAssigned(this RoomRole role) => Array.IndexOf(Assignable, role) >= 0;
+
     // only the owner can assign member roles
     public static bool CanManageMembers(this RoomRole role) => role is RoomRole.Owner;
 

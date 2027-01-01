@@ -45,6 +45,8 @@ internal static class Program
                 using var vm = new MainWindowViewModel(() => { }, _engine,
                     new JsonSettingsService(Path.Combine(directory.FullName, "settings.json")));
                 _vm = vm;
+                // most checks start from a restricted listener and promote them step by step
+                if (args is not ["--preview", ..]) vm.NewMemberRole = RoomRole.Guest;
                 _window = new MainWindow { DataContext = vm };
                 _window.Show();
                 if (args.Length == 0 || args is ["--lan"] or ["--smoke"])

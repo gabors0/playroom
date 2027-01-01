@@ -50,6 +50,21 @@ public partial class MainWindowViewModel
         }
     }
 
+    public RoomRole[] NewMemberRoles { get; } = RoomRoleExtensions.Assignable;
+
+    // what people joining this host's rooms can do; remembered for the next room
+    public RoomRole? NewMemberRole
+    {
+        get => _settings.NewMemberRole;
+        set
+        {
+            if (value is not { } role || !role.CanBeAssigned() || role == _settings.NewMemberRole) return;
+            SaveSettings(_settings with { NewMemberRole = role });
+            _session?.SetNewMemberRole(role);
+            OnPropertyChanged(nameof(NewMemberRole));
+        }
+    }
+
     public bool IsWaitingForBuffer => _isWaitingForBuffer;
 
     public string WaitingForBufferText
@@ -169,8 +184,10 @@ public partial class MainWindowViewModel
         {
             var endpoint = IsLanHosting ? RoomAddress.Parse($"{HostAddress}:{HostPort.Trim()}") :
                 new IPEndPoint(IPAddress.Loopback, RoomAddress.DefaultPort);
-            EnterRoom(RoomSession.Create(UserName, NewRoomNameDraft, NewRoomPasswordDraft,
-                endpoint.Port, endpoint.Address));
+            var session = RoomSession.Create(UserName, NewRoomNameDraft, NewRoomPasswordDraft,
+                endpoint.Port, endpoint.Address);
+            session.SetNewMemberRole(_settings.NewMemberRole);
+            EnterRoom(session);
         }
         catch (SocketException)
         {

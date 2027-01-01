@@ -1653,6 +1653,8 @@ internal static class BugFixChecks
         host.UserName = "Owner";
         host.CreateRoomCommand.Execute(null);
         Check(host.CurrentRoom?.IsHost == true, "Bug 29 host room created");
+        // changed after the room opened, so this also proves the live room picks it up
+        host.NewMemberRole = RoomRole.Member;
 
         client.UserName = "MemberOne";
         client.JoinCodeDraft = host.CurrentRoom!.JoinCode;
@@ -1660,10 +1662,9 @@ internal static class BugFixChecks
         await Until(() => host.CurrentRoom.Members.Count == 2 && client.CurrentRoom?.Members.Count == 2,
             "Bug 29 client joined room");
 
-        // promote client to Member so they can open Search and start an import
         var memberEntry = host.CurrentRoom.Members.Single(m => !m.IsLocal);
-        memberEntry.SelectedRole = RoomRole.Member;
-        await Until(() => client.CanAddMedia, "Bug 29 client promoted to Member");
+        Check(memberEntry.Role == RoomRole.Member && client.CanAddMedia && !client.CanControlPlayback,
+            "Bug 29 client joined with the role picked in the open room");
 
         var importCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.LinkPreparer = async (_, _, _, token, _) =>
@@ -2157,6 +2158,7 @@ internal static class BugFixChecks
             using var host = new MainWindowViewModel(() => { }, new TestMediaPlayer(),
                 new JsonSettingsService(Path.Combine(directory.FullName, "fullscreen-keys-host.json")));
             host.UserName = "Host";
+            host.NewMemberRole = RoomRole.Guest;
             host.CreateRoomCommand.Execute(null);
             await host.AddLocalFilesAsync([video1]);
 

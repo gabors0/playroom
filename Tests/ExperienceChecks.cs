@@ -396,6 +396,24 @@ internal static class ExperienceChecks
             $"Playback denial names required role ({playDenied})");
         Check(memberDenied.Contains("role") && memberDenied.Contains("Owner") && memberDenied.Contains("members"),
             $"Member management denial names required role ({memberDenied})");
+
+        // the default role applies to new arrivals only
+        RoomRole RoleOf(Guid id) => hosted.Snapshot(id).Members!.Single(m => m.Id == id).Role;
+        hosted.NewMemberRole = RoomRole.Admin;
+        var friend = Guid.NewGuid();
+        hosted.Join(friend, new JoinRequest("Friend", "", null, RoomSession.Protocol));
+        Check(RoleOf(friend) == RoomRole.Admin && RoleOf(guestId) == RoomRole.Guest,
+            "changing the default role leaves people already here alone");
+        var ticket = hosted.Snapshot(friend).Welcome!.ReconnectToken;
+        hosted.NewMemberRole = RoomRole.Guest;
+        hosted.Leave(friend, _ => false, interrupted: true);
+        var returned = Guid.NewGuid();
+        hosted.Join(returned, new JoinRequest("Friend", "", null, RoomSession.Protocol, ticket));
+        Check(RoleOf(returned) == RoomRole.Admin, "reconnecting keeps the earlier role");
+        hosted.NewMemberRole = RoomRole.Owner;
+        var stranger = Guid.NewGuid();
+        hosted.Join(stranger, new JoinRequest("Stranger", "", null, RoomSession.Protocol));
+        Check(RoleOf(stranger) == RoomRole.Guest, "nobody joins as Owner");
     }
 
     private static async Task CheckBackgroundSurfacesAsync(DirectoryInfo directory)

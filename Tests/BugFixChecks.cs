@@ -64,6 +64,69 @@ internal static class BugFixChecks
         await CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(directory);
         await CheckFullscreenTabCannotFocusHiddenUiAsync(directory);
         await CheckSpacePauseAfterClickingVideoAndSubtitlePersistenceAsync(directory);
+        await CheckCreateRoomDefaultsToOnlineAsync(directory);
+    }
+
+    // the main button goes online, a dead service still leaves a usable room, and no service falls back to local hosting
+    private static async Task CheckCreateRoomDefaultsToOnlineAsync(DirectoryInfo directory)
+    {
+        var settings = new JsonSettingsService(Path.Combine(directory.FullName, "create-online.json"));
+        using var vm = new MainWindowViewModel(() => { }, new TestMediaPlayer(), settings);
+        vm.SignalingUrlDraft = "http://127.0.0.1:1";
+        vm.SaveSignalingUrlCommand.Execute(null);
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 560 };
+        window.Show();
+        try
+        {
+            Button Named(string name) => window.GetVisualDescendants().OfType<Button>()
+                .First(b => b.Name == name && b.FindAncestorOfType<TabControl>()?.Name == "WideTabControl");
+            void Layout()
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+
+            Layout();
+            var create = Named("CreateRoomButton");
+            Check(create.IsEffectivelyVisible && ReferenceEquals(create.Command, vm.CreateOnlineRoomCommand) &&
+                  !vm.IsLocalHostingOpen, "Create room is the online path and local hosting starts folded");
+
+            var tip = window.GetVisualDescendants().OfType<InfoTip>().First(t => t.IsEffectivelyVisible);
+            Check(Equals(ToolTip.GetTip(tip), tip.Text) && !string.IsNullOrEmpty(tip.Text), "info tip carries its text");
+            tip.Focus(NavigationMethod.Tab);
+            Check(ToolTip.GetIsOpen(tip), "keyboard focus opens an info tip");
+            create.Focus(NavigationMethod.Tab);
+            Check(!ToolTip.GetIsOpen(tip), "leaving an info tip closes it");
+
+            var chevron = window.GetVisualDescendants().OfType<ToggleButton>()
+                .First(t => t.Classes.Contains("fold") && t.IsEffectivelyVisible)
+                .GetVisualDescendants().OfType<PathIcon>().Single();
+            var folded = chevron.Data;
+            vm.IsLocalHostingOpen = true;
+            Layout();
+            Check(folded is not null && !Equals(chevron.Data, folded), "an open fold turns its chevron");
+            vm.IsLocalHostingOpen = false;
+
+            await ((IAsyncRelayCommand)vm.CreateOnlineRoomCommand).ExecuteAsync(null);
+            Layout();
+            Check(vm.CurrentRoom is { IsHost: true } && !vm.IsSignaling && vm.HasStatusError &&
+                  Named("CreateInviteButton").IsEffectivelyVisible,
+                "an unreachable service keeps the room and offers the invite code again");
+            vm.LeaveRoomCommand.Execute(null);
+
+            vm.SignalingUrlDraft = "";
+            vm.SaveSignalingUrlCommand.Execute(null);
+            Layout();
+            Check(vm.IsLocalHostingOpen && !create.IsEffectivelyVisible, "local hosting unfolds without a service");
+            await ((IAsyncRelayCommand)vm.CreateOnlineRoomCommand).ExecuteAsync(null);
+            Check(vm.CurrentRoom is { IsHost: true } && !vm.IsSignaling && !vm.HasStatusError && vm.IsConnectionDetailsOpen,
+                "without a service a room opens locally with its details shown");
+            vm.LeaveRoomCommand.Execute(null);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     // bug 1: removing explicit GroupName keeps wide and compact SettingsView radio buttons independent

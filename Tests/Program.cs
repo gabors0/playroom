@@ -109,8 +109,15 @@ internal static class Program
                 }
                 else if (args is ["--preview", var folder, ..])
                 {
-                    await ExperienceChecks.PreviewAsync(vm, _window, CreateSilence(directory), folder,
-                        args.Length == 3 ? args[2] : null);
+                    if (args is [_, _, "--webrtc", var previewWorker])
+                    {
+                        await ExperienceChecks.PreviewRoomSetupAsync(vm, _window, folder, previewWorker);
+                    }
+                    else
+                    {
+                        await ExperienceChecks.PreviewAsync(vm, _window, CreateSilence(directory), folder,
+                            args.Length == 3 ? args[2] : null);
+                    }
                 }
                 else if (args is ["--links", var url, ..])
                 {

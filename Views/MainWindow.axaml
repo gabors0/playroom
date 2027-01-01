@@ -170,9 +170,74 @@
                 </Animation>
             </Style.Animations>
         </Style>
+        <!-- keeps longer explanations one hover, tap or Tab away -->
+        <Style Selector="Button.infoTip">
+            <Setter Property="Theme" Value="{DynamicResource BorderlessButton}" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+            <Setter Property="Padding" Value="5" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- the one action a screen is for; text stays readable on every accent -->
+        <Style Selector="Button.main">
+            <Setter Property="Theme" Value="{DynamicResource SolidButton}" />
+        </Style>
+        <Style Selector="Button.main:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PlayroomAccent}" />
+            <Setter Property="Foreground" Value="{DynamicResource PlayroomOnAccent}" />
+        </Style>
+        <Style Selector="Button.main:pointerover:not(:disabled)">
+            <Setter Property="Opacity" Value="0.88" />
+        </Style>
+        <Style Selector="Button.main:pressed:not(:disabled)">
+            <Setter Property="Opacity" Value="0.76" />
+        </Style>
+        <!-- secondary options that stay folded away until someone needs them -->
+        <Style Selector="ToggleButton.fold">
+            <Setter Property="Theme" Value="{DynamicResource FoldToggle}" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="0 4" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="ContentTemplate">
+                <DataTemplate x:DataType="x:String">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Classes="foldChevron" Width="10" Height="10"
+                                  Classes.open="{Binding $parent[ToggleButton].IsChecked, FallbackValue=False}"
+                                  VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ToggleButton.fold:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+        </Style>
+        <Style Selector="PathIcon.foldChevron">
+            <Setter Property="Data" Value="{DynamicResource ChevronRightRegular}" />
+        </Style>
+        <Style Selector="PathIcon.foldChevron.open">
+            <Setter Property="Data" Value="{DynamicResource ChevronDownRegular}" />
+        </Style>
     </Window.Styles>
 
     <Window.Resources>
+        <!-- plain text toggle, without Semi's filled button states -->
+        <ControlTheme x:Key="FoldToggle" TargetType="ToggleButton">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter x:Name="PART_ContentPresenter"
+                                      Background="Transparent"
+                                      Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      Padding="{TemplateBinding Padding}" />
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
         <StreamGeometry x:Key="BufferingSpinnerArc">M12,2 A10,10 0 1,1 2,12 L4.5,12 A7.5,7.5 0 1,0 12,4.5 Z</StreamGeometry>
         <!-- icon, member name and action of a playback activity label -->
         <DataTemplate x:Key="ActivityContent" x:DataType="vm:PlaybackActivityViewModel">
@@ -768,29 +833,108 @@
             </Panel>
         </DataTemplate>
 
-        <!-- user not in room -->
+        <!-- user not in room: an online room first, local and LAN options folded below -->
         <DataTemplate x:Key="RoomJoinView" x:DataType="vm:MainWindowViewModel">
             <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
                 <Grid Margin="12"
                       MaxWidth="560"
                       VerticalAlignment="Center"
-                      RowDefinitions="Auto,Auto,Auto">
-                    <TextBlock Grid.Row="0"
-                               Text="Welcome!"
-                               HorizontalAlignment="Center"
-                               FontSize="24"
-                               FontWeight="SemiBold"
-                               Margin="0 0 0 20" />
-
-                    <WrapPanel Grid.Row="1" HorizontalAlignment="Center">
-                        <StackPanel Width="252" Margin="10 8"
+                      RowDefinitions="Auto,Auto">
+                    <WrapPanel Grid.Row="0" HorizontalAlignment="Center">
+                        <StackPanel Width="252" Margin="10 12"
+                                    IsEnabled="{Binding !IsConnecting}"
                                     VerticalAlignment="Top"
                                     Spacing="8">
-                            <TextBlock Text="Join a room"
-                                       FontSize="18"
-                                       FontWeight="SemiBold"
-                                       HorizontalAlignment="Left" />
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <TextBlock Text="Create a room"
+                                           FontSize="18"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center" />
+                                <views:InfoTip IsVisible="{Binding HasSignalingService}"
+                                               Text="You get an invite code to share with friends. They connect directly to you, so they can see your IP address." />
+                            </StackPanel>
+                            <TextBox Text="{Binding NewRoomNameDraft, Mode=TwoWay}"
+                                     MaxLength="80"
+                                     PlaceholderText="Room name (optional)"
+                                     MinHeight="34">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter"
+                                                Command="{Binding CreateOnlineRoomCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <TextBox Text="{Binding NewRoomPasswordDraft, Mode=TwoWay}"
+                                     MaxLength="128"
+                                     PlaceholderText="Password (optional)"
+                                     PasswordChar="•"
+                                     Classes="revealPasswordButton"
+                                     MinHeight="34">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter"
+                                                Command="{Binding CreateOnlineRoomCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button x:Name="CreateRoomButton"
+                                    Content="Create room"
+                                    Classes="Primary main"
+                                    IsVisible="{Binding HasSignalingService}"
+                                    Command="{Binding CreateOnlineRoomCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    MinHeight="34" />
+                            <TextBlock IsVisible="{Binding !HasSignalingService}"
+                                       Text="Online rooms are off. Add a signaling server in Settings to turn them on."
+                                       TextWrapping="Wrap" FontSize="12" Classes="muted" />
+
+                            <ToggleButton Classes="fold"
+                                          IsVisible="{Binding HasSignalingService}"
+                                          IsChecked="{Binding IsLocalHostingOpen, Mode=TwoWay}"
+                                          Content="Host on LAN or this computer" />
+                            <StackPanel IsVisible="{Binding IsLocalHostingOpen}" Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto,Auto">
+                                    <ComboBox ItemsSource="{Binding HostAddresses}"
+                                              SelectedItem="{Binding HostAddress, Mode=TwoWay}"
+                                              AutomationProperties.Name="Host on"
+                                              ToolTip.Tip="Pick your LAN address to host for other devices on your network. Anyone who can reach it can join unless you set a password."
+                                              HorizontalAlignment="Stretch" MinHeight="34" />
+                                    <TextBox Grid.Column="1" Text="{Binding HostPort, Mode=TwoWay}"
+                                             IsVisible="{Binding IsLanHosting}" Width="72" MaxLength="5"
+                                             Margin="6 0 0 0"
+                                             PlaceholderText="Port" ToolTip.Tip="TCP port" MinHeight="34">
+                                        <TextBox.KeyBindings>
+                                            <KeyBinding Gesture="Enter"
+                                                        Command="{Binding CreateRoomCommand}" />
+                                        </TextBox.KeyBindings>
+                                    </TextBox>
+                                    <Button Grid.Column="2" Padding="8" Margin="4 0 0 0"
+                                            MinHeight="0" MinWidth="0" Theme="{DynamicResource BorderlessButton}"
+                                            Command="{Binding RefreshNetworksCommand}"
+                                            AutomationProperties.Name="Refresh LAN addresses"
+                                            ToolTip.Tip="Refresh LAN addresses">
+                                        <PathIcon Width="16" Height="16" Data="{StaticResource RefreshRegular}" />
+                                    </Button>
+                                </Grid>
+                                <Button Content="Create local room"
+                                        Command="{Binding CreateRoomCommand}"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Center"
+                                        MinHeight="34" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Width="252" Margin="10 12"
+                                    VerticalAlignment="Top"
+                                    Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <TextBlock Text="Join a room"
+                                           FontSize="18"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center" />
+                                <views:InfoTip IsVisible="{Binding HasSignalingService}"
+                                               Text="Checks this computer for the code first, then joins online. Online rooms connect directly, so the host can see your IP address." />
+                                <views:InfoTip IsVisible="{Binding !HasSignalingService}"
+                                               Text="Only finds rooms on this computer. Add a signaling server in Settings to join online." />
+                            </StackPanel>
 
                             <StackPanel IsVisible="{Binding IsConnecting}" Spacing="5">
                                 <ProgressBar Height="3" IsIndeterminate="{Binding IsConnecting}" />
@@ -804,13 +948,6 @@
                                         HorizontalAlignment="Left" />
                             </StackPanel>
 
-                            <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
-                                     IsEnabled="{Binding !IsConnecting}"
-                                     PlaceholderText="Password (if required)"
-                                     PasswordChar="•"
-                                     MaxLength="128"
-                                     Classes="revealPasswordButton"
-                                     MinHeight="34" />
                             <TextBox Text="{Binding JoinCodeDraft, Mode=TwoWay}"
                                      IsEnabled="{Binding !IsConnecting}"
                                      PlaceholderText="Invite code · J7K2-MP9"
@@ -821,106 +958,51 @@
                                                 Command="{Binding JoinWithCodeCommand}" />
                                 </TextBox.KeyBindings>
                             </TextBox>
-                            <Button Content="Join with code"
+                            <TextBox Text="{Binding JoinPasswordDraft, Mode=TwoWay}"
+                                     IsEnabled="{Binding !IsConnecting}"
+                                     PlaceholderText="Password (if required)"
+                                     PasswordChar="•"
+                                     MaxLength="128"
+                                     Classes="revealPasswordButton"
+                                     MinHeight="34">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter"
+                                                Command="{Binding JoinWithCodeCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+                            <Button Content="Join room"
                                     IsEnabled="{Binding !IsConnecting}"
                                     Command="{Binding JoinWithCodeCommand}"
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Center"
                                     MinHeight="34" />
-                            <TextBlock IsVisible="{Binding HasSignalingService}" Classes="muted" FontSize="12"
-                                       TextWrapping="Wrap"
-                                       Text="Checks this computer first, then joins online. Direct connections share your IP address with the host." />
-                            <TextBlock IsVisible="{Binding !HasSignalingService}" Classes="muted" FontSize="12"
-                                       TextWrapping="Wrap"
-                                       Text="Local rooms only. Add a signaling server in Settings to join online." />
 
-                            <Border Height="1"
-                                    Background="{DynamicResource SemiColorBorder}"
-                                    Margin="0 6" />
-
-                            <TextBox Text="{Binding LanAddressDraft, Mode=TwoWay}"
-                                     IsEnabled="{Binding !IsConnecting}"
-                                     PlaceholderText="IP address · 192.168.1.24:48392"
-                                     MaxLength="64"
-                                     MinHeight="34">
-                                <TextBox.KeyBindings>
-                                    <KeyBinding Gesture="Enter"
-                                                Command="{Binding JoinLocalCommand}" />
-                                </TextBox.KeyBindings>
-                            </TextBox>
-                            <Button Content="Join by address"
-                                    IsEnabled="{Binding !IsConnecting}"
-                                    Command="{Binding JoinLocalCommand}"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"
-                                    MinHeight="34" />
-                        </StackPanel>
-
-                        <StackPanel Width="252" Margin="10 8"
-                                    IsEnabled="{Binding !IsConnecting}"
-                                    VerticalAlignment="Top"
-                                    Spacing="8">
-                            <TextBlock Text="Create a room"
-                                       FontSize="18"
-                                       FontWeight="SemiBold" />
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                <TextBlock Text="Host on" FontSize="12" Classes="muted"
-                                           FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Content="Refresh" FontSize="12" Padding="6 2"
-                                        MinHeight="0" Theme="{DynamicResource BorderlessButton}"
-                                        Command="{Binding RefreshNetworksCommand}"
-                                        ToolTip.Tip="Refresh LAN addresses" />
-                            </Grid>
-                            <Grid ColumnDefinitions="*,Auto">
-                                <ComboBox ItemsSource="{Binding HostAddresses}"
-                                          SelectedItem="{Binding HostAddress, Mode=TwoWay}"
-                                          HorizontalAlignment="Stretch" MinHeight="34" />
-                                <TextBox Grid.Column="1" Text="{Binding HostPort, Mode=TwoWay}"
-                                         IsVisible="{Binding IsLanHosting}" Width="72" MaxLength="5"
-                                         Margin="6 0 0 0"
-                                         PlaceholderText="Port" ToolTip.Tip="TCP port" MinHeight="34">
+                            <ToggleButton x:Name="JoinByAddressFold"
+                                          Classes="fold"
+                                          Content="Join by IP address" />
+                            <StackPanel IsVisible="{Binding #JoinByAddressFold.IsChecked}" Spacing="8">
+                                <TextBox Text="{Binding LanAddressDraft, Mode=TwoWay}"
+                                         IsEnabled="{Binding !IsConnecting}"
+                                         PlaceholderText="192.168.1.24:48392"
+                                         AutomationProperties.Name="IP address"
+                                         MaxLength="64"
+                                         MinHeight="34">
                                     <TextBox.KeyBindings>
                                         <KeyBinding Gesture="Enter"
-                                                    Command="{Binding CreateRoomCommand}" />
+                                                    Command="{Binding JoinLocalCommand}" />
                                     </TextBox.KeyBindings>
                                 </TextBox>
-                            </Grid>
-                            <TextBox Text="{Binding NewRoomNameDraft, Mode=TwoWay}"
-                                     MaxLength="80"
-                                     PlaceholderText="Room name (optional)"
-                                     MinHeight="34">
-                                <TextBox.KeyBindings>
-                                    <KeyBinding Gesture="Enter"
-                                                Command="{Binding CreateRoomCommand}" />
-                                </TextBox.KeyBindings>
-                            </TextBox>
-                            <TextBox Text="{Binding NewRoomPasswordDraft, Mode=TwoWay}"
-                                     MaxLength="128"
-                                     PlaceholderText="Password (optional)"
-                                     PasswordChar="•"
-                                     Classes="revealPasswordButton"
-                                     MinHeight="34">
-                                <TextBox.KeyBindings>
-                                    <KeyBinding Gesture="Enter"
-                                                Command="{Binding CreateRoomCommand}" />
-                                </TextBox.KeyBindings>
-                            </TextBox>
-                            <Button Content="Create room"
-                                    Classes="Primary"
-                                    Command="{Binding CreateRoomCommand}"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"
-                                    MinHeight="34" />
-                            <TextBlock IsVisible="{Binding !IsLanHosting}"
-                                       Text="For a second device, select your LAN address above. For another copy on this computer, share the local code."
-                                       TextWrapping="Wrap" FontSize="12" Classes="muted" />
-                            <TextBlock IsVisible="{Binding IsLanHosting}"
-                                       Text="Anyone who can reach this address can join unless you set a password. Use a trusted network."
-                                       TextWrapping="Wrap" FontSize="12" Classes="muted" />
+                                <Button Content="Join by address"
+                                        IsEnabled="{Binding !IsConnecting}"
+                                        Command="{Binding JoinLocalCommand}"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Center"
+                                        MinHeight="34" />
+                            </StackPanel>
                         </StackPanel>
                     </WrapPanel>
 
-                    <StackPanel Grid.Row="2"
+                    <StackPanel Grid.Row="1"
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Center"
                                 Spacing="6"
@@ -957,7 +1039,7 @@
                            TextTrimming="CharacterEllipsis"
                            ToolTip.Tip="{Binding CurrentRoom.Name}" />
                 <TextBlock Grid.Row="1"
-                           Text="{Binding CurrentRoom.ConnectionSummary}"
+                           Text="{Binding RoomSummary}"
                            IsVisible="{Binding !IsConnecting}"
                            TextWrapping="Wrap"
                            Classes="muted"
@@ -966,18 +1048,74 @@
                 <TextBlock Grid.Row="1" Text="Connection lost. Reconnecting…"
                            IsVisible="{Binding IsConnecting}" TextWrapping="Wrap" />
 
-                <!-- invite details -->
+                <!-- online invite: the one thing a host needs to hand out -->
                 <Border Grid.Row="2"
+                        IsVisible="{Binding CurrentRoom.HasConnectionDetails}"
                         BorderBrush="{DynamicResource SemiColorBorder}"
                         BorderThickness="0 1"
                         Padding="0 10"
                         Margin="0 4 0 0">
+                    <StackPanel Spacing="8">
+                    <StackPanel IsVisible="{Binding CanOfferInternetCode}" Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <TextBlock Text="Invite code" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <views:InfoTip Text="Friends enter this code under Join a room. They connect directly to you, so they can see your IP address." />
+                        </StackPanel>
+                        <Button x:Name="CreateInviteButton"
+                                Content="Create invite code"
+                                Classes="Primary main"
+                                IsVisible="{Binding !IsSignaling}"
+                                Command="{Binding StartSignalingCommand}"
+                                HorizontalAlignment="Left" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12"
+                              IsVisible="{Binding IsSignaling}">
+                            <SelectableTextBlock x:Name="InviteCodeText"
+                                                 Text="{Binding InternetCode}"
+                                                 IsVisible="{Binding HasInternetCode}"
+                                                 FontFamily="monospace"
+                                                 FontSize="24"
+                                                 FontWeight="SemiBold"
+                                                 VerticalAlignment="Center" />
+                            <ProgressBar Height="3" VerticalAlignment="Center"
+                                         IsVisible="{Binding !HasInternetCode}"
+                                         IsIndeterminate="{Binding !HasInternetCode}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                <Button x:Name="CopyInviteButton"
+                                        Content="{Binding CopyInternetCodeText}"
+                                        Classes="Primary main"
+                                        IsVisible="{Binding HasInternetCode}"
+                                        Click="OnCopyInternetCodeClick"
+                                        MinWidth="96" />
+                                <Button Content="Stop"
+                                        Command="{Binding StopSignalingCommand}"
+                                        ToolTip.Tip="Stop accepting new people. Everyone here stays connected, but needs a new code if they drop out." />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel IsVisible="{Binding IsSignaling}" Spacing="4">
+                            <TextBlock Text="{Binding SignalingStatus}"
+                                       Classes="muted"
+                                       FontSize="12"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="Friends also need the room password."
+                                       IsVisible="{Binding CurrentRoom.HasPassword}"
+                                       Classes="muted"
+                                       FontSize="12"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- local code, address and password -->
+                    <ToggleButton Classes="fold"
+                                  IsChecked="{Binding IsConnectionDetailsOpen, Mode=TwoWay}"
+                                  Content="Connection details" />
                     <Grid ColumnDefinitions="Auto,*,Auto"
-                          RowDefinitions="Auto,Auto,Auto,Auto"
+                          RowDefinitions="Auto,Auto,Auto"
+                          IsVisible="{Binding IsConnectionDetailsOpen}"
                           ColumnSpacing="12">
                         <Label Grid.Row="0" Grid.Column="0"
-                               Content="Room code"
+                               Content="Local code"
                                Classes="muted"
+                               ToolTip.Tip="Only works for other copies of playroom on this computer"
                                IsVisible="{Binding CurrentRoom.HasJoinCode}"
                                VerticalAlignment="Center"
                                MinHeight="28"
@@ -999,7 +1137,7 @@
                                 MinHeight="0"
                                 MinWidth="0"
                                 VerticalAlignment="Center"
-                                ToolTip.Tip="Copy room code">
+                                ToolTip.Tip="Copy local code">
                             <Panel>
                                 <PathIcon Width="14" Height="14"
                                           Data="{StaticResource CopyRegular}"
@@ -1014,12 +1152,14 @@
                         <Label Grid.Row="1" Grid.Column="0"
                                Content="Address"
                                Classes="muted"
+                               IsVisible="{Binding CurrentRoom.HasLanAddress}"
                                VerticalAlignment="Center"
                                MinHeight="28"
                                VerticalContentAlignment="Center"
                                Padding="0" />
                         <SelectableTextBlock Grid.Row="1" Grid.Column="1"
                                              Text="{Binding CurrentRoom.LanAddressText}"
+                                             IsVisible="{Binding CurrentRoom.HasLanAddress}"
                                              TextWrapping="Wrap" FontSize="12"
                                              FontFamily="monospace"
                                              VerticalAlignment="Center" />
@@ -1055,34 +1195,8 @@
                                    Grid.ColumnSpan="2"
                                    Text="{Binding CurrentRoom.PasswordText}"
                                    VerticalAlignment="Center" />
-                        <!-- online invite: explanation on the left, code and actions on the right -->
-                        <StackPanel Grid.Row="3" Grid.ColumnSpan="3" IsVisible="{Binding CanOfferInternetCode}"
-                                    Spacing="10" Margin="0 8 0 0">
-                            <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                                <StackPanel Spacing="4" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding SignalingStatus}" IsVisible="{Binding IsSignaling}"
-                                               FontSize="12" TextWrapping="Wrap" />
-                                    <TextBlock Text="Direct connections share your IP address with invitees. Stopping the code keeps current listeners connected."
-                                               TextWrapping="Wrap" FontSize="12" Classes="muted" />
-                                </StackPanel>
-                                <Button Grid.Column="1" Content="Create invite code" IsVisible="{Binding !IsSignaling}"
-                                        Command="{Binding StartSignalingCommand}" VerticalAlignment="Center"
-                                        MinHeight="28" FontSize="12" />
-                                <StackPanel Grid.Column="1" IsVisible="{Binding IsSignaling}" Orientation="Horizontal"
-                                            Spacing="6" VerticalAlignment="Center">
-                                    <SelectableTextBlock Text="{Binding InternetCode}" FontFamily="monospace"
-                                                         IsVisible="{Binding HasInternetCode}" Margin="0 0 4 0"
-                                                         FontWeight="SemiBold" VerticalAlignment="Center" />
-                                    <Button IsVisible="{Binding HasInternetCode}"
-                                            Content="{Binding CopyInternetCodeText}" Click="OnCopyInternetCodeClick"
-                                            MinHeight="28" Padding="8 2" FontSize="12" />
-                                    <Button Content="Stop" Command="{Binding StopSignalingCommand}"
-                                            MinHeight="28" Padding="8 2" FontSize="12" />
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
                     </Grid>
+                    </StackPanel>
                 </Border>
 
                 <!-- members and room playback option -->
@@ -1093,10 +1207,15 @@
                     <StackPanel Grid.Column="0"
                                 Spacing="2"
                                 VerticalAlignment="Center">
-                        <TextBlock Text="{Binding CurrentRoom.MemberCountText}"
-                                   FontWeight="SemiBold" />
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <TextBlock Text="{Binding CurrentRoom.MemberCountText}"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <views:InfoTip IsVisible="{Binding CurrentRoom.IsHost}"
+                                           Text="New people join as Guests, who can only listen and chat. Change someone’s role below to let them add tracks or control playback." />
+                        </StackPanel>
                         <TextBlock Text="{Binding CurrentRoom.LocalRoleSummary}"
-                                   IsVisible="{Binding CurrentRoom.HasLocalMember}"
+                                   IsVisible="{Binding CurrentRoom.ShowLocalRole}"
                                    Classes="muted"
                                    FontSize="12"
                                    TextWrapping="Wrap" />
@@ -1260,12 +1379,8 @@
                                               OnContent=""
                                               OffContent=""
                                               VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1"
-                                           Text="Hide room and chat UI to use as a local player"
-                                           Classes="muted"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           VerticalAlignment="Center" />
+                                <views:InfoTip Grid.Column="1" HorizontalAlignment="Left"
+                                               Text="Hide room and chat UI to use as a local player" />
                             </Grid>
                         </Grid>
 
@@ -1286,12 +1401,8 @@
                                               OnContent=""
                                               OffContent=""
                                               VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1"
-                                           Text="Show codec, bitrate, or resolution next to the title in the status bar"
-                                           Classes="muted"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           VerticalAlignment="Center" />
+                                <views:InfoTip Grid.Column="1" HorizontalAlignment="Left"
+                                               Text="Show codec, bitrate, or resolution next to the title in the status bar" />
                             </Grid>
                         </Grid>
 
@@ -1311,7 +1422,7 @@
                                         <ColumnDefinition Width="*" MaxWidth="320" />
                                     </Grid.ColumnDefinitions>
                                     <Grid Grid.Column="0"
-                                          ColumnDefinitions="*,Auto,Auto"
+                                          ColumnDefinitions="*,Auto,Auto,Auto"
                                           ColumnSpacing="8">
                                         <Slider Grid.Column="0"
                                                 Minimum="50"
@@ -1336,12 +1447,10 @@
                                                 MinHeight="0"
                                                 FontSize="11"
                                                 VerticalAlignment="Center" />
+                                        <views:InfoTip Grid.Column="3"
+                                                       Text="Scales text captions (SRT, WebVTT) from the next video start. Styled ASS tracks keep their own size." />
                                     </Grid>
                                 </Grid>
-                                <TextBlock Text="Scales text captions (SRT, WebVTT) from the next video start. Styled ASS tracks keep their own size."
-                                           Classes="muted"
-                                           FontSize="12"
-                                           TextWrapping="Wrap" />
                             </StackPanel>
                         </Grid>
 
@@ -1632,6 +1741,8 @@
                                                 IsVisible="{Binding !IsDokiArtworkCached}"
                                                 IsEnabled="{Binding CanDownloadDokiArtwork}"
                                                 Command="{Binding DownloadDokiArtworkCommand}" />
+                                        <views:InfoTip IsVisible="{Binding !IsDokiArtworkCached}"
+                                                       Text="Artwork is not bundled. Downloading fetches one PNG from doki-theme/doki-theme-assets and caches it locally." />
                                         <Button Content="Cancel"
                                                 IsVisible="{Binding IsDownloadingArtwork}"
                                                 Command="{Binding CancelArtworkDownloadCommand}" />
@@ -1647,11 +1758,6 @@
                                                IsVisible="{Binding HasArtworkStatus}"
                                                Classes="muted"
                                                FontSize="12"
-                                               TextWrapping="Wrap" />
-                                    <TextBlock Text="Artwork is not bundled. Downloading fetches one PNG from doki-theme/doki-theme-assets and caches it locally."
-                                               IsVisible="{Binding !IsDokiArtworkCached}"
-                                               Classes="muted"
-                                               FontSize="11"
                                                TextWrapping="Wrap" />
                                 </StackPanel>
 
@@ -1709,10 +1815,11 @@
 
                     <!-- signaling server -->
                     <StackPanel Spacing="6" IsVisible="{Binding !IsLocalMode}">
-                        <TextBlock Text="Signaling server" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <StackPanel Orientation="Horizontal" Spacing="2" Margin="0 12 0 0">
+                            <TextBlock Text="Signaling server" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <views:InfoTip Text="Use the same trusted signaling server as your friends for online invites. Leave it blank to disable online invites." />
+                        </StackPanel>
                         <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
-                        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                                   Text="Use the same trusted signaling server as your friends for online invites. Leave it blank to disable online invites." />
                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                             <TextBox Text="{Binding SignalingUrlDraft, Mode=TwoWay}" MaxLength="512"
                                      PlaceholderText="https://playroom.gs0.workers.dev">
@@ -1729,10 +1836,11 @@
 
                     <!-- jellyfin -->
                     <StackPanel Spacing="8">
-                        <TextBlock Text="Jellyfin" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <StackPanel Orientation="Horizontal" Spacing="2" Margin="0 12 0 0">
+                            <TextBlock Text="Jellyfin" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <views:InfoTip Text="Sign in to a Jellyfin server to paste track, album, playlist or video links in rooms. Friends signed in to the same server stream directly; everyone else receives chunks through the room. Tokens stay on this device." />
+                        </StackPanel>
                         <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
-                        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                                   Text="Sign in to a Jellyfin server to paste track, album, playlist or video links in rooms. Friends signed in to the same server stream directly; everyone else receives chunks through the room. Tokens stay on this device." />
                         <ItemsControl ItemsSource="{Binding JellyfinServers}"
                                       IsVisible="{Binding HasJellyfinServers}">
                             <ItemsControl.ItemTemplate>
@@ -1795,15 +1903,16 @@
 
                     <!-- cache & downloads -->
                     <StackPanel Spacing="6">
-                        <TextBlock Text="Cache &amp; downloads" FontSize="16" FontWeight="SemiBold" Margin="0 12 0 0" />
+                        <StackPanel Orientation="Horizontal" Spacing="2" Margin="0 12 0 0">
+                            <TextBlock Text="Cache &amp; downloads" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <views:InfoTip Text="Clearing removes idle room cache and unused downloaded files while keeping tracks in the current queue." />
+                        </StackPanel>
                         <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
                         <TextBlock Text="{Binding CacheDetails}" FontFeatures="tnum" FontSize="13" />
                         <TextBlock Classes="muted" FontSize="11"
                                    Text="{Binding CacheFolderPath}"
                                    TextTrimming="CharacterEllipsis"
                                    ToolTip.Tip="{Binding CacheFolderPath}" />
-                        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                                   Text="Clearing removes idle room cache and unused downloaded files while keeping tracks in the current queue." />
                         <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
                             <Button Content="Open cache folder"
                                     Command="{Binding OpenCacheFolderCommand}" />
@@ -1819,13 +1928,16 @@
                     </StackPanel>
 
                     <!-- keyboard shortcuts -->
-                    <TextBlock Text="Keyboard shortcuts"
-                               FontSize="16"
-                               FontWeight="SemiBold"
-                               Margin="0 12 0 0" />
+                    <ToggleButton x:Name="ShortcutsFold"
+                                  Classes="fold"
+                                  Content="Keyboard shortcuts"
+                                  FontSize="16"
+                                  Foreground="{DynamicResource SemiColorText0}"
+                                  Margin="0 12 0 0" />
                     <Border Height="1"
                             Background="{DynamicResource SemiColorBorder}" />
-                    <Grid ColumnDefinitions="Auto,*"
+                    <Grid IsVisible="{Binding #ShortcutsFold.IsChecked}"
+                          ColumnDefinitions="Auto,*"
                           RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                           ColumnSpacing="16"
                           RowSpacing="8">

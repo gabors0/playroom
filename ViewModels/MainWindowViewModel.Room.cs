@@ -20,6 +20,8 @@ public partial class MainWindowViewModel
     private CancellationTokenSource? _joining;
     private string _joinPasswordDraft = string.Empty;
     private string _hostAddress = RoomAddress.ThisComputer;
+    private bool _isLocalHostingOpen;
+    private bool _isConnectionDetailsOpen;
     private const int LocalBufferReportCooldownMs = 3000;
     private const int BufferReportRetryIntervalMs = 1500;
 
@@ -99,6 +101,24 @@ public partial class MainWindowViewModel
         set => SetProperty(ref _hostPort, value);
     }
 
+    // the join screen's LAN and same-computer options; folded away while online rooms are available
+    public bool IsLocalHostingOpen
+    {
+        get => _isLocalHostingOpen;
+        set => SetProperty(ref _isLocalHostingOpen, value);
+    }
+
+    // local code, address and password of the current room
+    public bool IsConnectionDetailsOpen
+    {
+        get => _isConnectionDetailsOpen;
+        set => SetProperty(ref _isConnectionDetailsOpen, value);
+    }
+
+    public string RoomSummary => CurrentRoom is { IsHost: true } room && HasInternetCode
+        ? room.ConnectionKind == RoomConnectionKind.HostingOnLan ? "Hosting online and on LAN" : "Hosting online"
+        : CurrentRoom?.ConnectionSummary ?? "";
+
     private void RefreshNetworks()
     {
         ClearStatusError();
@@ -119,6 +139,23 @@ public partial class MainWindowViewModel
         room.AddMember(new RoomMemberViewModel(UserName, RoomRole.Owner, isLocal: true));
         CurrentRoom = room;
         ClearRoomForms();
+    }
+
+    // the common path: open a room and its invite code in one step
+    private async Task CreateOnlineRoomAsync()
+    {
+        if (IsUserInRoom || IsConnecting)
+        {
+            return;
+        }
+
+        if (HasSignalingService) HostAddress = RoomAddress.ThisComputer;
+        CreateRoom();
+        if (!CanOfferInternetCode) return;
+
+        // the invite code is what guests need, so keep the local details out of the way
+        IsConnectionDetailsOpen = false;
+        await StartSignalingAsync();
     }
 
     private void CreateRoom()
@@ -327,6 +364,7 @@ public partial class MainWindowViewModel
         CurrentRoom = new RoomViewModel(welcome.RoomName, session.Kind, joinCode,
             session.Endpoint?.ToString() ?? "", welcome.HasPassword);
 
+        IsConnectionDetailsOpen = CurrentRoom.IsHost;
         ClearRoomForms();
         HostAddress = RoomAddress.ThisComputer;
         AddRoomChatMessage(reconnected ? $"Reconnected to {CurrentRoom.Name}." : CurrentRoom.IsHost

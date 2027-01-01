@@ -98,9 +98,7 @@ public partial class MainWindowViewModel
             SignalingUrlDraft = url;
             ServiceFeedback = SettingsUnsaved ? "Changed for this session only." :
                 url.Length == 0 ? "Online invites disabled." : "Signaling server saved.";
-            OnPropertyChanged(nameof(HasSignalingService));
-            OnPropertyChanged(nameof(CanOfferInternetCode));
-            _resetSignalingUrlCommand.NotifyCanExecuteChanged();
+            NotifySignalingService();
         }
         catch (InvalidDataException ex)
         {
@@ -121,6 +119,13 @@ public partial class MainWindowViewModel
 
         SignalingUrlDraft = url;
         ServiceFeedback = SettingsUnsaved ? "Changed for this session only." : "Default signaling server restored.";
+        NotifySignalingService();
+    }
+
+    private void NotifySignalingService()
+    {
+        // without a server the local options are the only way to host
+        IsLocalHostingOpen = !HasSignalingService;
         OnPropertyChanged(nameof(HasSignalingService));
         OnPropertyChanged(nameof(CanOfferInternetCode));
         _resetSignalingUrlCommand.NotifyCanExecuteChanged();
@@ -176,8 +181,9 @@ public partial class MainWindowViewModel
             if (!opening.IsCancellationRequested)
             {
                 SignalingStatus = "";
-                ShowStatusError(ex is InvalidDataException ? ex.Message :
-                    "Could not connect. Check the signaling server address and room capacity.");
+                ShowStatusError(ex is InvalidDataException ? ex.Message : CanOfferInternetCode
+                    ? "Could not create an invite code. Check your connection and try again."
+                    : "Could not connect. Check the signaling server address and room capacity.");
             }
         }
         finally
@@ -207,7 +213,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (SignalingClient.IsConnectionError(ex))
         {
-            ended = "Signaling connection lost. Connect again to retry.";
+            ended = "The invite code stopped working. Create another to invite more people.";
         }
         finally
         {
@@ -243,5 +249,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsSignaling));
         OnPropertyChanged(nameof(InternetCode));
         OnPropertyChanged(nameof(HasInternetCode));
+        OnPropertyChanged(nameof(RoomSummary));
+        OnPropertyChanged(nameof(StatusText));
     }
 }

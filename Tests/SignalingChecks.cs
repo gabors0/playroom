@@ -99,12 +99,28 @@ internal static class SignalingChecks
         host.LeaveRoomCommand.Execute(null);
         Check(!host.IsSignaling && host.InternetCode == "", "leaving clears the host code");
         await Until(() => !guest.IsUserInRoom && guest.StatusError.Contains("host"), "host closes WebRTC room");
+        await CheckOneStepRoomAsync(host);
         Check(!File.ReadAllText(path).Contains(code) && new JsonSettingsService(path).Load().SignalingUrl == service,
             "settings retain only the service address");
         guest.SignalingUrlDraft = "";
         guest.SaveSignalingUrlCommand.Execute(null);
         Check(!guest.HasSignalingService, "service can be disabled");
         Console.WriteLine("PASS: WebRTC admission with the local Cloudflare Worker");
+    }
+
+    // creating a room hands out the online code straight away and never advertises the local one beside it
+    private static async Task CheckOneStepRoomAsync(MainWindowViewModel host)
+    {
+        await ((IAsyncRelayCommand)host.CreateOnlineRoomCommand).ExecuteAsync(null);
+        var room = host.CurrentRoom!;
+        Check(room.IsHost && host.HasInternetCode && !host.IsConnectionDetailsOpen,
+            "one command creates a room with an invite code");
+        Check(host.RoomSummary == "Hosting online" && host.StatusText.Contains(host.InternetCode) &&
+              !host.StatusText.Contains(room.JoinCode), "status shows the invite code instead of the local code");
+        host.StopSignalingCommand.Execute(null);
+        Check(host.CurrentRoom == room && host.RoomSummary == room.ConnectionSummary && !host.HasInternetCode,
+            "stopping the invite keeps the room");
+        host.LeaveRoomCommand.Execute(null);
     }
 
     private static async Task CheckConcurrentJoinsAsync(MainWindowViewModel host, MainWindowViewModel guest,

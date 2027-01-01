@@ -8,8 +8,8 @@ There is one app. Creating a room makes your instance the **host**. Joining a ro
 
 ## Features (current)
 
-- **Create a room** on this computer (the default) or select a specific LAN address and port. Passwords are optional.
-- **Join a room** by invite or local code, or by LAN address (default port `48392`).
+- **Create a room** online in one click and share the invite code it gives you, or unfold **Host on LAN or this computer** for a local room. Passwords are optional.
+- **Join a room** by invite or local code, or unfold **Join by IP address** for a LAN address (default port `48392`).
 - **Internet rooms** use temporary codes. WebRTC and local or LAN guests can watch, listen, chat and share the same queue together.
 - **Classic desktop layout** puts the **Queue** on the left (with inline [public link](#share-a-video-or-song) input, an in-app video player with in-window maximize (`T`) and fullscreen (`F`) toggles, and YouTube search in the same box) and **Room / Chat / Settings** tabs on the right.
 - **Clear queue** asks for confirmation before removing all items. Choose **Cancel** or press `Esc` to keep playing.
@@ -69,23 +69,23 @@ playroom never plays, downloads or rebroadcasts Spotify audio. Albums, playlists
 ### Watch or listen on two computers
 
 1. Use the same Phase 9 build on both computers, connected to a trusted LAN. Turn off **Local mode** in Settings if the Room tab is hidden.
-2. On the host, choose your private IPv4 address under **Create a room**. Use **Refresh** after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create room**.
-3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, enter the address and password under **Join a room**, then join. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
+2. On the host, unfold **Host on LAN or this computer** under **Create a room** and choose your private IPv4 address. Use the refresh button after changing networks. Keep port `48392` or choose a free TCP port. Set a room password to restrict access and select **Create local room**.
+3. Share the displayed address, for example `192.168.1.24:48392`. On the second computer, unfold **Join by IP address** under **Join a room**, enter the password and address, then select **Join by address**. LAN connections are encrypted with TLS and pin the host's certificate for automatic reconnection.
 4. Add a video or audio file with **Ctrl+O** and start playback. Right-click an item to move it up or down. The owner can assign roles or remove a member in the Room tab. A removed member can manually join again as a Guest.
 
 The host listens on the selected address only. Supported LAN ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`. If joining fails, check the selected interface and port, whether the network allows devices to communicate, and the host's private-network firewall settings. No port forwarding is needed.
 
 ### Watch or listen on one computer
 
-Open two copies of playroom. Leave **Host on** set to **This computer only** and create a room. In the second copy, enter the short code or `127.0.0.1:48392` under **Join a room** (plus the password if required) and join. Loopback messages are unencrypted. Use a room-specific password on a trusted computer.
+Open two copies of playroom. Unfold **Host on LAN or this computer**, leave it set to **This computer only** and select **Create local room**. In the second copy, enter the local code under **Join a room**, or `127.0.0.1:48392` under **Join by IP address** (plus the password if required), and join. Loopback messages are unencrypted. Use a room-specific password on a trusted computer.
 
 Rooms support up to 16 clients and 250 queue entries. Chat is live only. When a connection drops, the client retries for up to 25 seconds using a one-use, in-memory return ticket. On LAN it also checks the same host certificate. Leaving as host closes the room. A new room at the same address needs a fresh join.
 
 ### Watch or listen over the internet
 
 1. By default playroom uses `https://playroom.gs0.workers.dev`. To use your own [HTTPS Worker deployment](Signaling/README.md#deployment) or the [local Worker](Signaling/README.md#local-development), save the same address under **Settings → Signaling server** on both copies of playroom. Older profiles with a blank address pick up the default. Clearing the address and selecting **Save** disables online invites across restarts.
-2. The host can leave **Host on** set to **This computer only**. Set a room-specific password if desired, create the room, then select **Create invite code**. Share this temporary code privately.
-3. The guest enters the invite code and optional password under **Join a room** and selects **Join with code**. playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
+2. The host sets a room-specific password if desired and selects **Create room**. The room opens with a temporary invite code. Select **Copy code** and share it privately. If the signaling server cannot be reached, the room stays open and **Create invite code** tries again. A LAN room can also get a code with **Create invite code**.
+3. The guest enters the invite code and optional password under **Join a room** and selects **Join room**. playroom checks for a local room first and then connects online. The room status shows **WebRTC** after admission.
 4. **Stop** retires the invite. Existing connections keep working. New joins and automatic reconnects require an active code, which expires after four hours. Leaving as host closes the whole room.
 
 Direct connections reveal network addresses to the other peer and the signaling service during setup. Use a trusted service and share codes only with people you trust. The app exchanges the room password, names, chat, queue, clock samples and original media over WebRTC after setup. It sends none of those to the Worker.

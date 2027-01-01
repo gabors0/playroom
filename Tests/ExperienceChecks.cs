@@ -1178,6 +1178,51 @@ internal static class ExperienceChecks
         await SaveAsync("solo");
     }
 
+    // the join screen and an online room, with the code coming from a local Worker
+    public static async Task PreviewRoomSetupAsync(MainWindowViewModel vm, MainWindow window, string folder, string service)
+    {
+        Directory.CreateDirectory(folder);
+        async Task SaveAsync(string name)
+        {
+            await Task.Delay(350);
+            using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("No frame");
+            frame.Save(Path.Combine(folder, name + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        }
+
+        vm.SignalingUrlDraft = service;
+        vm.SaveSignalingUrlCommand.Execute(null);
+        foreach (var (name, width, height) in new[] { ("wide", 960, 560), ("compact", 560, 650), ("smallest", 520, 440) })
+        {
+            window.Width = width;
+            window.Height = height;
+            vm.ThemePreference = name == "wide" ? ThemePreference.Light : ThemePreference.Dark;
+            await SaveAsync($"setup-{name}");
+            vm.IsLocalHostingOpen = true;
+            await SaveAsync($"setup-{name}-local");
+            window.GetVisualDescendants().OfType<InfoTip>().First(t => t.IsEffectivelyVisible).Focus(NavigationMethod.Tab);
+            await SaveAsync($"setup-{name}-tip");
+            vm.IsLocalHostingOpen = false;
+            vm.NewRoomNameDraft = "Movie night";
+            vm.NewRoomPasswordDraft = "popcorn";
+            await ((IAsyncRelayCommand)vm.CreateOnlineRoomCommand).ExecuteAsync(null);
+            Check(vm.HasInternetCode, $"{name} preview has an invite code");
+            await SaveAsync($"online-{name}");
+            vm.IsConnectionDetailsOpen = true;
+            await SaveAsync($"online-{name}-details");
+            vm.StopSignalingCommand.Execute(null);
+            await SaveAsync($"online-{name}-stopped");
+            vm.LeaveRoomCommand.Execute(null);
+        }
+
+        // tall enough to show every settings section at once
+        window.Width = 960;
+        window.Height = 1400;
+        vm.SelectedDokiTheme = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
+        await SaveAsync("setup-doki");
+        window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+        await SaveAsync("settings");
+    }
+
     // joins a real room as a guest, then fills the two minutes before it with made-up numbers for the charts
     private static async Task PreviewSyncDetailsAsync(MainWindowViewModel vm, string media, string folder,
         Func<string, Task> saveAsync)

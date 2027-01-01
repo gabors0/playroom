@@ -1,6 +1,6 @@
 # AGENTS.md
 
-playroom is an Avalonia desktop app (.NET 10) for watching and listening to media together in sync, in private rooms. The same app runs as either the host or a client. For what it does, see [README.md](README.md). For architecture and roadmap questions, see [project_plan.md](project_plan.md). Read the plan only when a task needs it.
+playroom is an Avalonia desktop app (.NET 10) for watching and listening to media together in sync, in private rooms. The same app runs as either the host or a client. For what it does, see [README.md](README.md) and [docs/guide.md](docs/guide.md). For building, testing and the project layout, see [docs/development.md](docs/development.md). For architecture and roadmap questions, see [project_plan.md](project_plan.md). Read the plan only when a task needs it.
 
 ## Current state
 
@@ -24,7 +24,7 @@ dotnet run
 Run `dotnet run --project Tests/playroom.Integration.csproj` with port 48392 available for the two-process headless LibVLC integration test.
 Append `-- --lan` on a trusted network to include a temporary LAN room and a second process connecting via the machine's own private IPv4 address.
 
-For packaging checks, use PowerShell 7.4+ to run `pwsh -File Tests/Test-Publish.ps1`. Add `-SmokeTest` to exercise the local x64 target. See the [README](README.md#check-the-files-before-packaging) for build variants.
+For packaging checks, use PowerShell 7.4+ to run `pwsh -File Tests/Test-Publish.ps1`. Add `-SmokeTest` to exercise the local x64 target. See [docs/development.md](docs/development.md#check-the-files-before-packaging) for build variants.
 
 For signaling or WebRTC changes, see [Signaling/README.md](Signaling/README.md). From `Signaling/`, run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm test`, `pnpm run test:desktop` and `pnpm run check`. These checks use a local runtime, direct WebRTC connections and a deployment dry run.
 

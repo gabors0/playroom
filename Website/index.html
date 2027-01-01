@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>playroom: watch and listen together</title>
+<meta name="description" content="A desktop app for Windows and Linux that plays videos and music in sync with your friends, in a private room.">
+<meta property="og:title" content="playroom">
+<meta property="og:description" content="Watch videos and listen to music with friends, in sync, in a private room.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="playroom.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face {
+    font-family: Gabarito;
+    src: url(fonts/gabarito.woff2) format("woff2");
+    font-weight: 400 900;
+    font-display: swap;
+  }
+
+  :root {
+    color-scheme: dark;
+    scrollbar-color: #666 var(--paper);
+    --pink: #FF3287;
+    --yellow: #FECA01;
+    --blue: #03B6FE;
+    --ink: #fff;
+    --paper: #000;
+    /* rendered size of the 256-unit logo. the empty middle is 120 units tall, so at
+       256/120 of the screen height its corners meet the top and bottom edges.
+       the vw limit keeps some pink in view on screens narrower than 5:4 */
+    --logo: min(213.4svh, 171vw);
+    --edge: clamp(1.5rem, 6vw, 7rem);
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font: 400 1.1875rem/1.5 Gabarito, system-ui, sans-serif;
+  }
+
+  a { color: inherit; text-underline-offset: .18em; }
+  a:hover { text-decoration-thickness: .14em; }
+  ::selection { background: var(--yellow); color: var(--paper); }
+  /* the black gap keeps the ring visible over the logo's colors */
+  :focus-visible {
+    outline: 3px solid var(--ink);
+    outline-offset: 4px;
+    box-shadow: 0 0 0 4px var(--paper);
+  }
+
+  .logo {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+  }
+  .logo svg {
+    position: absolute;
+    /* the tip of the play button, unit 226, touches the right edge */
+    right: calc(var(--logo) * -.1177);
+    top: 50%;
+    width: var(--logo);
+    height: var(--logo);
+    margin-top: calc(var(--logo) / -2);
+    overflow: visible;
+  }
+
+  /* the text sits in the logo's empty middle, which is a play button.
+     it has to stay inside: white is unreadable on the yellow and blue */
+  .hero {
+    position: relative;
+    isolation: isolate;
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 2rem 1rem 0 calc(100% - var(--logo) * .387);
+  }
+  h1 {
+    font-size: calc(var(--logo) * .06);
+    font-weight: 800;
+    line-height: .9;
+    letter-spacing: -.035em;
+    white-space: nowrap;
+  }
+
+  /* a hovered letter lifts and takes a logo color. the outer span stays still and
+     catches the pointer, so the letter can't move out from under it and flicker */
+  h1 span, h1 b { display: inline-block; }
+  h1 b {
+    font-weight: inherit;
+    pointer-events: none;
+    transition: color .4s, transform .4s cubic-bezier(.2, .9, .25, 1);
+  }
+  h1 span:nth-child(3n + 1) { --color: var(--pink); }
+  h1 span:nth-child(3n + 2) { --color: var(--yellow); }
+  h1 span:nth-child(3n) { --color: var(--blue); }
+  h1 span:hover b { color: var(--color); transform: translateY(-.06em); transition-duration: .12s; }
+  /* separate letters lose the font's kerning, so put it back */
+  h1 span:nth-child(1) { margin-right: -.009em; }
+  h1 span:nth-child(2) { margin-right: -.002em; }
+  h1 span:nth-child(3) { margin-right: -.015em; }
+  h1 span:nth-child(4) { margin-right: -.011em; }
+  h1 span:nth-child(5) { margin-right: -.016em; }
+  h1 span:nth-child(6), h1 span:nth-child(7) { margin-right: -.005em; }
+
+  .hero p {
+    max-width: 23em;
+    margin: calc(var(--logo) * .011) 0 calc(var(--logo) * .015);
+    font-size: clamp(1rem, calc(var(--logo) * .0138), 2.25rem);
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+  .downloads { display: flex; flex-wrap: wrap; gap: .6rem; }
+  /* line break before the github button, which would reach the blue otherwise */
+  .downloads::after { content: ""; order: 1; flex-basis: 100%; }
+  .downloads .source { order: 2; margin-top: -.6rem; }
+  .downloads a {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding: .6em .95em .65em;
+    border: 2px solid var(--ink);
+    border-radius: .5em;
+    background: var(--ink);
+    color: var(--paper);
+    font-size: clamp(1rem, calc(var(--logo) * .0102), 1.625rem);
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+  }
+  .downloads .source {
+    background: var(--paper);
+    color: var(--ink);
+  }
+  /* same lift as the letters, and pressing puts the button back down */
+  .downloads a {
+    transition: background-color .4s, border-color .4s, color .4s, transform .4s cubic-bezier(.2, .9, .25, 1);
+  }
+  .downloads a:nth-child(1) { --color: var(--pink); }
+  .downloads a:nth-child(2) { --color: var(--yellow); }
+  .downloads a:nth-child(3) { --color: var(--blue); }
+  .downloads a:hover {
+    background: var(--color);
+    border-color: var(--color);
+    color: var(--paper);
+    transform: translateY(-.2em);
+    transition-duration: .12s;
+  }
+  .downloads a:active { transform: none; }
+  /* covers the strip the button lifted off, so its bottom edge doesn't flicker */
+  .downloads a:hover::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: calc(.2em + 2px);
+  }
+
+  .more {
+    background: var(--paper);
+    /* keeps the columns close together on wide screens */
+    padding: clamp(4rem, 9vw, 8rem) max(var(--edge), (100% - 1326px) / 2) 2.5rem;
+  }
+  h2 {
+    font-size: clamp(2rem, 4vw, 3.5rem);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -.02em;
+  }
+  h3 { font-size: clamp(1.625rem, 2.3vw, 2.25rem); font-weight: 700; line-height: 1.15; letter-spacing: -.01em; }
+
+  .steps, .install {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: clamp(2rem, 4vw, 4.5rem);
+  }
+  .steps {
+    margin: 2.75rem 0 clamp(4.5rem, 10vw, 9rem);
+    padding: 0;
+    list-style: none;
+  }
+  .steps p { margin-top: .6rem; max-width: 34ch; text-wrap: pretty; }
+  /* one step per piece of the logo */
+  .steps li:nth-child(1) h3 { color: var(--pink); }
+  .steps li:nth-child(2) h3 { color: var(--yellow); }
+  .steps li:nth-child(3) h3 { color: var(--blue); }
+
+  .facts { grid-column: span 2; }
+  .facts div {
+    display: grid;
+    grid-template-columns: 9rem 1fr;
+    gap: .25rem 2rem;
+  }
+  .facts div + div { margin-top: 1.75rem; }
+  .facts dt { font-weight: 700; }
+  .facts dd { max-width: 62ch; text-wrap: pretty; }
+
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 2rem;
+    margin-top: clamp(4rem, 8vw, 7rem);
+  }
+  footer a { padding: .6rem 0; }
+  footer a:hover { color: var(--yellow); }
+
+  @media (max-width: 860px) {
+    .steps, .install, .facts div { grid-template-columns: 1fr; }
+    .facts { grid-column: auto; }
+    .steps p { max-width: 62ch; }
+  }
+
+  /* the play button gets small here, so keep the text low and narrow.
+     the buttons have their own background and may overlap the blue */
+  @media (max-height: 560px) and (min-aspect-ratio: 7/10), (max-width: 700px) and (min-aspect-ratio: 7/10) {
+    .hero { padding-top: 5rem; }
+    h1 { font-size: calc(var(--logo) * .05); }
+    .hero p { max-width: calc(var(--logo) * .3); }
+    .downloads a { font-size: .9375rem; }
+    /* no height to spare for the extra line */
+    .downloads::after { display: none; }
+    .downloads .source { margin-top: 0; }
+  }
+
+  /* upright phones: whole logo at the top, text below it */
+  @media (max-aspect-ratio: 7/10) {
+    :root { --logo: 127vw; }
+    .logo svg { top: -5vw; margin-top: 0; }
+    .hero {
+      min-height: 0;
+      padding: 118vw var(--edge) 1.5rem;
+    }
+    h1 { font-size: clamp(4rem, 19vw, 9rem); }
+    .hero p { margin: 1rem 0 1.5rem; font-size: clamp(1.25rem, 3vw, 1.75rem); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    h1 span:hover b, .downloads a:hover { transform: none; }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* three pieces arrive at the same moment, like everyone in a room */
+    .logo path { animation: arrive .8s cubic-bezier(.2, .9, .25, 1) backwards; }
+    .logo path:nth-of-type(1) { --from: translate(-22px, 0); }
+    .logo path:nth-of-type(2) { --from: translate(11px, -19px); }
+    .logo path:nth-of-type(3) { --from: translate(11px, 19px); }
+    @keyframes arrive { from { transform: var(--from); } }
+  }
+</style>
+</head>
+<body>
+
+<main>
+  <header class="hero">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 256 256">
+        <path fill="#FF3287" d="M36.090 138.391A11.998 11.998 0 0 1 36.090 117.609L122.001 68.008L122.001 187.992Z"/>
+        <path fill="#FECA01" d="M122.001 68.008L207.912 18.407A11.998 11.998 0 0 1 225.909 28.798L225.909 128.000Z"/>
+        <path fill="#03B6FE" d="M122.001 187.992L225.909 128.000L225.909 227.202A11.998 11.998 0 0 1 207.912 237.593Z"/>
+      </svg>
+    </div>
+    <h1 aria-label="playroom"><span aria-hidden="true"><b>p</b></span><span aria-hidden="true"><b>l</b></span><span aria-hidden="true"><b>a</b></span><span aria-hidden="true"><b>y</b></span><span aria-hidden="true"><b>r</b></span><span aria-hidden="true"><b>o</b></span><span aria-hidden="true"><b>o</b></span><span aria-hidden="true"><b>m</b></span></h1>
+    <p>Watch videos and listen to music with friends, in sync, in a private room.</p>
+    <div class="downloads">
+      <a data-asset="playroom-win-x64.zip" href="https://github.com/gabors0/playroom/releases">Get it for Windows</a>
+      <a data-asset="playroom-linux-x64.AppImage" href="https://github.com/gabors0/playroom/releases">Get it for Linux</a>
+      <a class="source" href="https://github.com/gabors0/playroom">GitHub</a>
+    </div>
+  </header>
+
+  <div class="more">
+    <h2>How a room works</h2>
+    <ol class="steps" role="list">
+      <li>
+        <h3>Create a room</h3>
+        <p>You get an invite code with it. Send the code to your friends and they join from the same app.</p>
+      </li>
+      <li>
+        <h3>Fill the queue</h3>
+        <p>Drop in video or audio files, paste a public link, or search YouTube from the queue.</p>
+      </li>
+      <li>
+        <h3>Press play</h3>
+        <p>It starts for everyone at the same moment. Pausing and seeking stay in sync too, and there’s a chat next to the video.</p>
+      </li>
+    </ol>
+
+    <section class="install">
+      <h2>Before you install</h2>
+      <dl class="facts">
+        <div>
+          <dt>Windows</dt>
+          <dd>64-bit. Extract the whole zip, then run playroom.exe.</dd>
+        </div>
+        <div>
+          <dt>Linux</dt>
+          <dd>64-bit. Make the AppImage executable, then run it.</dd>
+        </div>
+        <div>
+          <dt>Connections</dt>
+          <dd>In online rooms everyone connects directly to the host, so the host and each guest can see each other’s network address. Some strict networks block this. Rooms on your own network work too.</dd>
+        </div>
+        <div>
+          <dt>Early version</dt>
+          <dd>playroom is still a pre-release, so expect some rough edges. Use the same version as your friends when you can.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <footer>
+      <a href="https://github.com/gabors0/playroom">Source on GitHub</a>
+      <a href="https://github.com/gabors0/playroom/blob/main/LICENSE">GPL-3.0 license</a>
+      <a href="https://github.com/gabors0/playroom/releases">All releases</a>
+      <a href="https://github.com/gabors0/playroom/issues">Report a problem</a>
+    </footer>
+  </div>
+</main>
+
+<script>
+  // point the buttons at the newest files. releases are pre-releases, so github's
+  // /releases/latest links don't work. without this the buttons open the releases page
+  fetch("https://api.github.com/repos/gabors0/playroom/releases?per_page=1")
+    .then(response => response.ok ? response.json() : [])
+    .then(([release]) => {
+      for (const link of document.querySelectorAll("[data-asset]")) {
+        const asset = release?.assets.find(a => a.name === link.dataset.asset);
+        if (asset) link.href = asset.browser_download_url;
+      }
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>

@@ -55,7 +55,8 @@ public partial class MainWindowViewModel
             var trackId = update.Playback?.TrackId ?? Guid.Empty;
             var title = update.Playback is { } p ? Queue.FirstOrDefault(t => t.Id == p.TrackId)?.Title : null;
             ShowPlaybackActivity(own ? "You" : activity.Name, activity.Kind, activity.PositionMs, title,
-                paused: update.Playback is { Playing: false }, own, trackId);
+                paused: update.Playback is { Playing: false }, own, trackId,
+                _members.TryGetValue(activity.MemberId, out var member) ? member.Color : NameColor.Auto);
             return;
         }
 
@@ -71,7 +72,7 @@ public partial class MainWindowViewModel
     // solo playback has no room, so the player reports the local member's actions directly
     internal void OnSoloActivity(PlaybackActivityKind kind, long positionMs) =>
         ShowPlaybackActivity("You", kind, positionMs, Player.CurrentTrack?.Title, paused: !Player.IsPlaying,
-            own: true, trackId: Player.CurrentTrack?.Id ?? Guid.Empty);
+            own: true, trackId: Player.CurrentTrack?.Id ?? Guid.Empty, NameColor);
 
     // keeps labels in step with the player when playback resumes, switches tracks, or stops without an announced action
     private void SyncPlaybackActivityWithPlayer()
@@ -100,9 +101,9 @@ public partial class MainWindowViewModel
     }
 
     private void ShowPlaybackActivity(string name, PlaybackActivityKind kind, long positionMs, string? title,
-        bool paused, bool own, Guid trackId)
+        bool paused, bool own, Guid trackId, NameColor color)
     {
-        var item = CreatePlaybackActivity(name, kind, positionMs, title);
+        var item = CreatePlaybackActivity(name, kind, positionMs, title, color);
         if (kind == PlaybackActivityKind.Pause)
         {
             // a pause label stays until playback resumes or moves to another track
@@ -129,7 +130,8 @@ public partial class MainWindowViewModel
                 {
                     // keep the returning pause pill's timestamp in sync with the new paused position
                     _stickyPauseActivity = CreatePlaybackActivity(
-                        _stickyPauseActivity.Name, PlaybackActivityKind.Pause, positionMs, title);
+                        _stickyPauseActivity.Name, PlaybackActivityKind.Pause, positionMs, title,
+                        _stickyPauseActivity.Color);
                 }
             }
 
@@ -176,7 +178,7 @@ public partial class MainWindowViewModel
     }
 
     private static PlaybackActivityViewModel CreatePlaybackActivity(string name, PlaybackActivityKind kind,
-        long positionMs, string? title)
+        long positionMs, string? title, NameColor color)
     {
         var time = QueueTrackViewModel.FormatTime(TimeSpan.FromMilliseconds(Math.Max(0, positionMs)));
         var detail = kind switch
@@ -190,17 +192,19 @@ public partial class MainWindowViewModel
             PlaybackActivityKind.Next => "skipped to the next track",
             _ => "changed playback",
         };
-        return new PlaybackActivityViewModel(name, detail, kind);
+        return new PlaybackActivityViewModel(name, detail, kind, color);
     }
 }
 
 /// <summary>One on-screen label naming a member and the playback change they made.</summary>
 public sealed class PlaybackActivityViewModel : ViewModelBase
 {
-    internal PlaybackActivityViewModel(string name, string detail, PlaybackActivityKind kind)
+    internal PlaybackActivityViewModel(string name, string detail, PlaybackActivityKind kind,
+        NameColor color = NameColor.Auto)
     {
         Name = name;
         Detail = detail;
+        Color = color;
         IsPlay = kind is PlaybackActivityKind.Play or PlaybackActivityKind.Resume;
         IsPause = kind == PlaybackActivityKind.Pause;
         IsSeekForward = kind == PlaybackActivityKind.SeekForward;
@@ -222,6 +226,8 @@ public sealed class PlaybackActivityViewModel : ViewModelBase
     public string Name { get; }
 
     public string Detail { get; }
+
+    public NameColor Color { get; }
 
     // 0 is the left edge and 1 the right edge of the surface showing the label
     public double Anchor { get; }

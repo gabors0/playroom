@@ -180,6 +180,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(CacheDetails));
                 OnPropertyChanged(nameof(CanOfferInternetCode));
                 OnPropertyChanged(nameof(RoomSummary));
+                OnPropertyChanged(nameof(ShownNameColor));
                 OnPropertyChanged(nameof(IsInNetworkedRoom));
                 OnPropertyChanged(nameof(IsConnectedToNetworkedRoom));
                 OnPropertyChanged(nameof(IsReconnectingInRoom));
@@ -1099,12 +1100,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 public sealed class ChatMessageViewModel : ViewModelBase
 {
     // stores display data for one chat message
-    public ChatMessageViewModel(string senderName, string body, string sentAtText, bool isSystem = false)
+    public ChatMessageViewModel(string senderName, string body, string sentAtText, bool isSystem = false,
+        NameColor color = NameColor.Auto)
     {
         SenderName = senderName;
         Body = body;
         SentAtText = sentAtText;
         IsSystem = isSystem;
+        Color = color;
     }
 
     public string SenderName { get; }
@@ -1114,4 +1117,7 @@ public sealed class ChatMessageViewModel : ViewModelBase
     public string SentAtText { get; }
 
     public bool IsSystem { get; }
+
+    // the sender's color when the message was sent
+    public NameColor Color { get; }
 }

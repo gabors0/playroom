@@ -119,6 +119,9 @@
             <Setter Property="Background" Value="#CC121212" />
             <Setter Property="TextElement.Foreground" Value="White" />
         </Style>
+        <Style Selector="Border.activityPill.overVideo TextBlock.activityName">
+            <Setter Property="views:NameColorBrush.OnDark" Value="True" />
+        </Style>
         <Style Selector="Border.activityPill.overVideo PathIcon">
             <Setter Property="Foreground" Value="White" />
         </Style>
@@ -158,6 +161,17 @@
         </Style>
         <Style Selector="Border.matchRow:pointerover">
             <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.compact">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="8" />
+        </Style>
+        <!-- neutral until a name color fills it -->
+        <Style Selector="Ellipse.nameSwatch">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Fill" Value="{DynamicResource SemiColorFill2}" />
         </Style>
         <Style Selector="Border.swatchRing">
             <Setter Property="Width" Value="30" />
@@ -266,6 +280,7 @@
                     <PathIcon Data="{StaticResource NextRegular}" IsVisible="{Binding IsNext}" />
                 </Panel>
                 <TextBlock Classes="activityName"
+                           views:NameColorBrush.Color="{Binding Color}"
                            Text="{Binding Name}"
                            FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis"
@@ -1318,6 +1333,8 @@
                                   ColumnSpacing="8">
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding DisplayName}"
+                                           views:NameColorBrush.Color="{Binding Color}"
+                                           FontWeight="SemiBold"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip.Tip="{Binding DisplayName}"
                                            VerticalAlignment="Center" />
@@ -1527,6 +1544,7 @@
                                     <ColumnDefinition Width="*" MaxWidth="200" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Grid.Column="0"
                                          Text="{Binding UserNameDraft, Mode=TwoWay}"
@@ -1537,8 +1555,57 @@
                                                     Command="{Binding SaveUserNameCommand}" />
                                     </TextBox.KeyBindings>
                                 </TextBox>
-                                <Button x:Name="SaveUserNameButton"
+                                <Button x:Name="NameColorButton"
                                         Grid.Column="1"
+                                        Theme="{DynamicResource BorderlessButton}"
+                                        Padding="6"
+                                        MinWidth="0"
+                                        MinHeight="0"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="Name color"
+                                        ToolTip.Tip="Name color">
+                                    <Button.Flyout>
+                                        <Flyout Placement="Bottom" FlyoutPresenterClasses="compact">
+                                            <ItemsControl ItemsSource="{Binding NameColorOptions}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Orientation="Horizontal" Spacing="2" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:NameColorOption">
+                                                        <Border Classes="swatchRing"
+                                                                Classes.selected="{Binding IsSelected}">
+                                                            <Button Theme="{DynamicResource BorderlessButton}"
+                                                                    Padding="0"
+                                                                    MinWidth="0"
+                                                                    MinHeight="0"
+                                                                    CornerRadius="11"
+                                                                    AutomationProperties.Name="{Binding Label}"
+                                                                    ToolTip.Tip="{Binding Label}"
+                                                                    Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectNameColorCommand}"
+                                                                    CommandParameter="{Binding}">
+                                                                <Panel>
+                                                                    <Ellipse Classes="nameSwatch" views:NameColorBrush.Color="{Binding Color}" />
+                                                                    <TextBlock Text="A"
+                                                                               IsVisible="{Binding IsAuto}"
+                                                                               FontSize="12"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource SemiColorText0}"
+                                                                               HorizontalAlignment="Center"
+                                                                               VerticalAlignment="Center" />
+                                                                </Panel>
+                                                            </Button>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                    <Ellipse Classes="nameSwatch" views:NameColorBrush.Color="{Binding ShownNameColor}" />
+                                </Button>
+                                <Button x:Name="SaveUserNameButton"
+                                        Grid.Column="2"
                                         Command="{Binding SaveUserNameCommand}"
                                         Classes="Primary"
                                         ToolTip.Tip="Save username (Enter)">
@@ -1546,7 +1613,7 @@
                                               Height="16"
                                               Data="{StaticResource CheckmarkRegular}" />
                                 </Button>
-                                <TextBlock Grid.Column="2"
+                                <TextBlock Grid.Column="3"
                                            Text="Saved"
                                            IsVisible="{Binding IsUserNameSaved}"
                                            Foreground="{DynamicResource SemiColorSuccess}"
@@ -2233,6 +2300,7 @@
                                               Margin="12 3">
                                             <TextBlock Grid.Column="0"
                                                        Text="{Binding SenderName}"
+                                                       views:NameColorBrush.Color="{Binding Color}"
                                                        Classes.system="{Binding IsSystem}"
                                                        FontWeight="SemiBold"
                                                        MaxWidth="130"

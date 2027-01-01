@@ -25,7 +25,8 @@ public sealed record AppSettings(
     JellyfinServerProfile[]? JellyfinServers = null,
     string JellyfinDeviceId = "",
     int SubtitleScale = AppSettings.DefaultSubtitleScale,
-    RoomRole NewMemberRole = RoomRole.Admin)
+    RoomRole NewMemberRole = RoomRole.Admin,
+    NameColor NameColor = NameColor.Auto)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
     public const int DefaultSubtitleScale = 100;

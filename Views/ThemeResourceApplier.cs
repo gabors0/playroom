@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
+using playroom.Models;
 using playroom.Services;
 
 namespace playroom.Views;
@@ -42,6 +43,19 @@ internal static class ThemeResourceApplier
     // dark translucent backdrops used by inline and fullscreen video overlay controls
     private static readonly Color VideoOverlaySurface = Color.Parse("#121212");
     private static readonly Color VideoOverlayButtonSurface = Color.Parse("#0D1020");
+
+    // member name colors for light and dark backgrounds
+    private static readonly (NameColor Name, Color Light, Color Bright)[] NameShades =
+    [
+        (NameColor.Red, Color.Parse("#C62828"), Color.Parse("#FF8A80")),
+        (NameColor.Orange, Color.Parse("#B54708"), Color.Parse("#FFAB66")),
+        (NameColor.Yellow, Color.Parse("#856000"), Color.Parse("#FFD95E")),
+        (NameColor.Green, Color.Parse("#2A7A35"), Color.Parse("#86DB8C")),
+        (NameColor.Teal, Color.Parse("#00756D"), Color.Parse("#58DECF")),
+        (NameColor.Blue, Color.Parse("#1C5BCB"), Color.Parse("#7DB3FF")),
+        (NameColor.Purple, Color.Parse("#6B3FCC"), Color.Parse("#C0A3FF")),
+        (NameColor.Pink, Color.Parse("#B3186D"), Color.Parse("#FF8CCB")),
+    ];
 
     // active theme-scoped provider updated in place inside Application.Resources.MergedDictionaries
     private static ThemeResourceProvider? _managedResources;
@@ -139,6 +153,13 @@ internal static class ThemeResourceApplier
 
         ApplyPlayroomSurfaces(resources, activeThemeResources, input, effectiveIsDark,
             baseWindowColor, toolbarBaseColor, cardBaseColor);
+
+        foreach (var (name, light, bright) in NameShades)
+        {
+            SetBrush(resources, NameColorBrush.ResourceKey(name), ThemeAccentResolver.EnsureContrast(
+                effectiveIsDark ? bright : light, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor));
+            SetBrush(resources, NameColorBrush.ResourceKey(name, onDark: true), bright);
+        }
 
         // keep disabled seek slider tracks visible against PlayroomToolbarBackground across all themes
         var disabledTrack = WithAlpha(effectiveIsDark ? Colors.White : Colors.Black,

@@ -88,13 +88,13 @@ internal sealed class RoomSession : IDisposable
     }
 
     public static RoomSession Create(string name, string room, string password, int port = RoomAddress.DefaultPort,
-        IPAddress? address = null)
+        IPAddress? address = null, NameColor color = NameColor.Auto)
     {
         address ??= IPAddress.Loopback;
         var listener = new TcpRoomListener(address, port);
         try
         {
-            var host = new HostedRoom(name, room, password);
+            var host = new HostedRoom(name, room, password, ownerColor: color);
             return new RoomSession(host, listener, address);
         }
         catch
@@ -109,14 +109,15 @@ internal sealed class RoomSession : IDisposable
         JoinAsync(name, password, code, new IPEndPoint(IPAddress.Loopback, port), cancellation);
 
     public static async Task<RoomSession> JoinAsync(string name, string password, string? code,
-        IPEndPoint endpoint, CancellationToken cancellation, string? fingerprint = null, Guid? reconnectToken = null)
+        IPEndPoint endpoint, CancellationToken cancellation, string? fingerprint = null, Guid? reconnectToken = null,
+        NameColor color = NameColor.Auto)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(JoinTimeout);
         var server = await TcpRoomTransport.ConnectAsync(endpoint, fingerprint, timeout.Token);
         var kind = RoomAddress.IsLan(endpoint.Address) ? RoomConnectionKind.JoinedOnLan :
             code is null ? RoomConnectionKind.JoinedOnLocalhost : RoomConnectionKind.JoinedWithCode;
-        return await AdmitAsync(server, new JoinRequest(name, password, code, Protocol, reconnectToken),
+        return await AdmitAsync(server, new JoinRequest(name, password, code, Protocol, reconnectToken, color),
             kind, timeout.Token, endpoint, server.RemoteFingerprint);
     }
 
@@ -124,13 +125,13 @@ internal sealed class RoomSession : IDisposable
     internal sealed record InternetInvite(string Service, string Code);
 
     public static async Task<RoomSession> JoinInternetAsync(string name, string password, string service,
-        string code, CancellationToken cancellation, Guid? reconnectToken = null)
+        string code, CancellationToken cancellation, Guid? reconnectToken = null, NameColor color = NameColor.Auto)
     {
         await using var signal = await SignalingClient.OpenAsync(service, code, cancellation);
         var server = await WebRtcSetup.JoinAsync(signal, cancellation);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(JoinTimeout);
-        return await AdmitAsync(server, new JoinRequest(name, password, null, Protocol, reconnectToken),
+        return await AdmitAsync(server, new JoinRequest(name, password, null, Protocol, reconnectToken, color),
             RoomConnectionKind.JoinedOverWebRtc, timeout.Token, invite: new InternetInvite(service, signal.Code));
     }
 
@@ -174,7 +175,8 @@ internal sealed class RoomSession : IDisposable
         }
     }
 
-    public async Task<RoomSession?> ReconnectAsync(string name, CancellationToken cancellation)
+    public async Task<RoomSession?> ReconnectAsync(string name, CancellationToken cancellation,
+        NameColor color = NameColor.Auto)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(TimeSpan.FromSeconds(25));
@@ -186,11 +188,11 @@ internal sealed class RoomSession : IDisposable
                 if (_invite is { } invite)
                 {
                     return await JoinInternetAsync(name, "", invite.Service, invite.Code, limit.Token,
-                        Welcome.ReconnectToken);
+                        Welcome.ReconnectToken, color: color);
                 }
 
                 return await JoinAsync(name, "", Welcome.Code, Endpoint!, limit.Token, _fingerprint,
-                    Welcome.ReconnectToken);
+                    Welcome.ReconnectToken, color: color);
             }
             catch (HostIdentityChangedException)
             {

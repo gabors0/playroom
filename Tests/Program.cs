@@ -62,6 +62,7 @@ internal static class Program
                     await JellyfinChecks.RunAsync(directory);
                     ThemeAccentChecks.Run();
                     SettingsChecks.Run(directory);
+                    await NameColorChecks.RunAsync(directory);
                     await BugFixChecks.RunAsync(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);
                     LanChecks.CheckAddresses();
@@ -79,6 +80,10 @@ internal static class Program
                 else if (args is ["--bug-fixes"])
                 {
                     await BugFixChecks.RunAsync(directory);
+                }
+                else if (args is ["--name-colors"])
+                {
+                    await NameColorChecks.RunAsync(directory);
                 }
                 else if (args is ["--os-media"])
                 {

@@ -197,6 +197,14 @@ public sealed class RoomMemberViewModel : ViewModelBase
         }
     }
 
+    private NameColor _color;
+
+    public NameColor Color
+    {
+        get => _color;
+        set => SetProperty(ref _color, value);
+    }
+
     private RoomRole _role;
 
     public RoomRole Role

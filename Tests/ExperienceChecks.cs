@@ -1186,6 +1186,7 @@ internal static class ExperienceChecks
             await SaveAsync("expanded-idle");
         }
         vm.LeaveRoomCommand.Execute(null);
+        await PreviewNamesAsync(vm, window, audio, SaveAsync);
         await PreviewSyncDetailsAsync(vm, window, sample ?? audio, folder, SaveAsync);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
         vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
@@ -1239,6 +1240,55 @@ internal static class ExperienceChecks
         await SaveAsync("setup-doki");
         window.FindControl<TabControl>("WideTabControl")!.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
         await SaveAsync("settings");
+    }
+
+    // a small room with automatic name colors in the member list, chat and activity label, then the color picker
+    private static async Task PreviewNamesAsync(MainWindowViewModel vm, MainWindow window, string audio,
+        Func<string, Task> saveAsync)
+    {
+        vm.CreateRoomCommand.Execute(null);
+        await vm.AddLocalFilesAsync([audio]);
+        var port = int.Parse(vm.CurrentRoom!.LanAddress.Split(':')[1]);
+        var friends = new List<RoomSession>();
+        foreach (var name in new[] { "Mara", "Theo", "Ines", "Jonas", "Priya", "Sam", "Lena" })
+        {
+            var friend = await RoomSession.JoinAsync(name, "", null, port, CancellationToken.None);
+            friend.Start();
+            friend.Request(new(RoomAction.Chat, Text: $"hi, it's {name}"));
+            friends.Add(friend);
+        }
+
+        await Until(() => vm.CurrentRoom.Members.Count == 8 && vm.ChatMessages.Count(m => !m.IsSystem) == 7, "preview friends joined");
+        vm.ChatDraft = "popcorn's ready";
+        vm.SendChatMessageCommand.Execute(null);
+        var tabs = window.FindControl<TabControl>("WideTabControl")!;
+        var themes = new (string Name, Action Apply)[]
+        {
+            ("light", () => vm.ThemePreference = ThemePreference.Light),
+            ("dark", () => vm.ThemePreference = ThemePreference.Dark),
+            ("doki", () => vm.SelectedDokiTheme =
+                vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase))),
+        };
+        foreach (var (theme, apply) in themes)
+        {
+            apply();
+            tabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
+            friends[1].Request(new(vm.Player.IsPlaying ? RoomAction.Pause : RoomAction.Play, vm.Queue[0].Id));
+            await saveAsync($"names-room-{theme}");
+            tabs.SelectedItem = window.FindControl<TabItem>("WideChatTab");
+            await saveAsync($"names-chat-{theme}");
+            tabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+            await Task.Delay(100);
+            var picker = window.GetVisualDescendants().OfType<Button>()
+                .First(b => b.Name == "NameColorButton" && b.IsEffectivelyVisible);
+            picker.Flyout!.ShowAt(picker);
+            await saveAsync($"names-picker-{theme}");
+            picker.Flyout.Hide();
+        }
+
+        tabs.SelectedItem = window.FindControl<TabItem>("WideRoomTab");
+        friends.ForEach(f => f.Dispose());
+        vm.LeaveRoomCommand.Execute(null);
     }
 
     // joins a real room as a guest, then fills the two minutes before it with made-up numbers for the charts

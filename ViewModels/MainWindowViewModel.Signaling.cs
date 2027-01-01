@@ -153,7 +153,7 @@ public partial class MainWindowViewModel
             if (!hosting)
             {
                 var room = await RoomSession.JoinInternetAsync(UserName, JoinPasswordDraft, _settings.SignalingUrl,
-                    InternetJoinDraft, opening.Token);
+                    InternetJoinDraft, opening.Token, color: NameColor);
                 if (opening.IsCancellationRequested)
                 {
                     room.Dispose();

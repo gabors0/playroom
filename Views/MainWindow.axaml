@@ -2763,8 +2763,8 @@
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" MinWidth="72" />
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="2*" MaxWidth="560" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Grid Grid.Column="0"
                           ColumnDefinitions="Auto,*"
@@ -2792,64 +2792,7 @@
                                    VerticalAlignment="Center" />
                     </Grid>
 
-                    <Border x:Name="UpdateStatusBadge"
-                            Grid.Column="1"
-                            Margin="10 0 0 0"
-                            MaxWidth="170"
-                            IsVisible="{Binding ShowStatusBarUpdate}"
-                            Background="{DynamicResource SemiColorFill0}"
-                            BorderBrush="{DynamicResource SemiColorBorder}"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Padding="6 1"
-                            VerticalAlignment="Center">
-                        <Grid ColumnDefinitions="*,Auto"
-                              ColumnSpacing="4"
-                              VerticalAlignment="Center">
-                            <Button x:Name="UpdateStatusButton"
-                                    Grid.Column="0"
-                                    Theme="{DynamicResource BorderlessButton}"
-                                    Click="OnOpenUpdateClick"
-                                    Padding="0"
-                                    MinHeight="0"
-                                    MinWidth="0"
-                                    FontSize="11"
-                                    Cursor="Hand"
-                                    VerticalAlignment="Center"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Stretch"
-                                    ToolTip.Tip="{Binding UpdateTooltip}">
-                                <Grid ColumnDefinitions="*,Auto"
-                                      ColumnSpacing="4"
-                                      VerticalAlignment="Center">
-                                    <TextBlock Grid.Column="0"
-                                               Text="{Binding UpdateLabel}"
-                                               Foreground="{DynamicResource SemiColorLink}"
-                                               FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" />
-                                    <PathIcon Grid.Column="1"
-                                              IsVisible="{Binding UpdateOpensLink}"
-                                              Data="{StaticResource OpenRegular}"
-                                              Width="10" Height="10"
-                                              Foreground="{DynamicResource SemiColorLink}"
-                                              VerticalAlignment="Center" />
-                                </Grid>
-                            </Button>
-                            <Button Grid.Column="1"
-                                    Theme="{DynamicResource BorderlessButton}"
-                                    Content="×"
-                                    Command="{Binding DismissUpdateCommand}"
-                                    Padding="2 0"
-                                    MinHeight="0"
-                                    MinWidth="0"
-                                    FontSize="11"
-                                    VerticalAlignment="Center"
-                                    ToolTip.Tip="Dismiss update notice" />
-                        </Grid>
-                    </Border>
-
-                    <Panel Grid.Column="2"
+                    <Panel Grid.Column="1"
                            Margin="10 0 0 0"
                            VerticalAlignment="Center">
                         <TextBlock Text="{Binding Player.EngineWarning}"
@@ -2920,6 +2863,64 @@
                             </Grid>
                         </Panel>
                     </Panel>
+
+                    <Border x:Name="UpdateStatusBadge"
+                            Grid.Column="2"
+                            Margin="10 0 0 0"
+                            MaxWidth="178"
+                            IsVisible="{Binding ShowStatusBarUpdate}"
+                            Background="{DynamicResource SemiColorFill0}"
+                            BorderBrush="{DynamicResource SemiColorBorder}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            VerticalAlignment="Center">
+                        <!-- the buttons fill the badge, so all of it highlights and reacts to clicks -->
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Button x:Name="UpdateStatusButton"
+                                    Grid.Column="0"
+                                    Theme="{DynamicResource BorderlessButton}"
+                                    Click="OnOpenUpdateClick"
+                                    Padding="8 1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    CornerRadius="3 0 0 3"
+                                    FontSize="11"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Stretch"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    ToolTip.Tip="{Binding UpdateTooltip}">
+                                <Grid ColumnDefinitions="*,Auto"
+                                      VerticalAlignment="Center">
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding UpdateLabel}"
+                                               Foreground="{DynamicResource SemiColorLink}"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                    <PathIcon Grid.Column="1"
+                                              IsVisible="{Binding UpdateOpensLink}"
+                                              Data="{StaticResource OpenRegular}"
+                                              Width="10" Height="10"
+                                              Margin="4 0 0 0"
+                                              Foreground="{DynamicResource SemiColorLink}"
+                                              VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                            <Button Grid.Column="1"
+                                    Theme="{DynamicResource BorderlessButton}"
+                                    Content="×"
+                                    Command="{Binding DismissUpdateCommand}"
+                                    Padding="6 1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    CornerRadius="0 3 3 0"
+                                    FontSize="11"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Stretch"
+                                    ToolTip.Tip="Dismiss update notice" />
+                        </Grid>
+                    </Border>
                 </Grid>
             </Border>
             </Grid>

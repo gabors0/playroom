@@ -1,6 +1,7 @@
 using System.Net;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -232,6 +233,14 @@ internal static class UpdateChecks
             Check(badge.IsEffectivelyVisible && vm.UpdateLabel == "Restart to update" && !vm.UpdateOpensLink && exits == 0,
                 "a finished update offers a restart and never restarts alone");
 
+            var area = Area(badge, window);
+            Check(Math.Abs(area.Right - (window.ClientSize.Width - 10)) < 1, "the update badge sits in the right corner");
+            var inside = area.Deflate(badge.BorderThickness);
+            var parts = badge.GetVisualDescendants().OfType<Button>().Select(b => Area(b, window)).ToArray();
+            Check(parts.Length == 2 && parts.All(b => Math.Abs(b.Top - inside.Top) < 1 && Math.Abs(b.Bottom - inside.Bottom) < 1) &&
+                Math.Abs(parts[0].Left - inside.Left) < 1 && Math.Abs(parts[0].Right - parts[1].Left) < 1 &&
+                Math.Abs(parts[1].Right - inside.Right) < 1, "its two buttons fill the badge without dead space");
+
             await vm.CheckForUpdatesAsync();
             Check(fake.Installs == 1 && vm.IsUpdateReady, "checking again does not repeat the download");
 
@@ -339,6 +348,8 @@ internal static class UpdateChecks
         new(path, new HttpClient(new FakeServer(respond)));
 
     private static HttpResponseMessage Ok(byte[] body) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
+
+    private static Rect Area(Visual visual, Window window) => new(visual.TranslatePoint(default, window)!.Value, visual.Bounds.Size);
 
     private static void Layout(Window window)
     {

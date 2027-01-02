@@ -2011,6 +2011,17 @@ internal static class BugFixChecks
         }
     }
 
+    // long enough that a busy machine never hides the controls between a key press and its check
+    private static readonly TimeSpan FullscreenControlsStay = TimeSpan.FromMinutes(1);
+
+    // lets the real idle timer hide the controls now, then keeps the next reveal on screen again
+    private static async Task HideFullscreenControlsAsync(MainWindow window, Panel controls, string step)
+    {
+        window.FullscreenIdleTimeout = TimeSpan.FromMilliseconds(20);
+        await Until(() => !controls.IsVisible, step);
+        window.FullscreenIdleTimeout = FullscreenControlsStay;
+    }
+
     // fullscreen controls stay hidden on keys with no function, and reveal on functional shortcuts
     private static async Task CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(DirectoryInfo directory)
     {
@@ -2022,7 +2033,7 @@ internal static class BugFixChecks
             DataContext = vm,
             Width = 960,
             Height = 560,
-            FullscreenIdleTimeout = TimeSpan.FromMilliseconds(60),
+            FullscreenIdleTimeout = FullscreenControlsStay,
         };
         window.Show();
         try
@@ -2044,8 +2055,8 @@ internal static class BugFixChecks
             Dispatcher.UIThread.RunJobs();
             Check(vm.IsVideoFullscreen && controls.IsVisible, "entering fullscreen shows controls initially");
 
-            async Task WaitHidden(string label) =>
-                await Until(() => !controls.IsVisible, $"fullscreen controls hid before {label}");
+            Task WaitHidden(string label) =>
+                HideFullscreenControlsAsync(window, controls, $"fullscreen controls hid before {label}");
 
             void TapKey(PhysicalKey key, RawInputModifiers mods = RawInputModifiers.None)
             {
@@ -2229,7 +2240,7 @@ internal static class BugFixChecks
             DataContext = vm,
             Width = 960,
             Height = 560,
-            FullscreenIdleTimeout = TimeSpan.FromMilliseconds(60),
+            FullscreenIdleTimeout = FullscreenControlsStay,
         };
         window.Show();
         try
@@ -2305,7 +2316,7 @@ internal static class BugFixChecks
                 AssertTabStaysVisible($"{mode} controls visible");
 
                 // controls auto-hidden: Tab and Shift+Tab never reach covered controls or reveal controls
-                await Until(() => !controls.IsVisible, $"{mode}: controls auto-hid");
+                await HideFullscreenControlsAsync(window, controls, $"{mode}: controls auto-hid");
                 AssertTabStaysVisible($"{mode} controls hidden");
                 Check(!controls.IsVisible, $"{mode}: Tab/Shift+Tab kept hidden controls hidden");
 
@@ -2323,7 +2334,7 @@ internal static class BugFixChecks
             Dispatcher.UIThread.RunJobs();
             vm.VideoViewMode = VideoViewMode.Fullscreen;
             Dispatcher.UIThread.RunJobs();
-            await Until(() => !controls.IsVisible, "compact fullscreen controls auto-hid");
+            await HideFullscreenControlsAsync(window, controls, "compact fullscreen controls auto-hid");
             AssertTabStaysVisible("compact fullscreen hidden");
 
             // exiting back to inline restores main desktop controls to visible & focusable

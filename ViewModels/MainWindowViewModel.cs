@@ -534,6 +534,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 NotifyPlaybackActivitySurfaces();
             }
+            if (args.PropertyName == nameof(PlayerViewModel.NowPlayingText))
+            {
+                OnPropertyChanged(nameof(VideoOverlayTitle));
+            }
             if (args.PropertyName == nameof(PlayerViewModel.IsPlaying))
             {
                 SyncPlaybackActivityWithPlayer();

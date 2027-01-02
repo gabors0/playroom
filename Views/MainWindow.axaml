@@ -3188,6 +3188,13 @@
                         <Border x:Name="FullscreenTopBar"
                                 VerticalAlignment="Top"
                                 Padding="20 16 20 48">
+                            <Border.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                    <Binding Path="VideoOverlayTitle" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
+                                    <Binding Path="ShowStatusMediaQuality" />
+                                    <Binding Path="CanChangeQuality" />
+                                </MultiBinding>
+                            </Border.IsVisible>
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
                                     <GradientStop Offset="0" Color="#D4000000" />
@@ -3201,12 +3208,14 @@
                                 <StackPanel Grid.Column="0"
                                             Spacing="2"
                                             VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Player.NowPlayingText}"
+                                    <TextBlock x:Name="VideoOverlayTitle"
+                                               Text="{Binding VideoOverlayTitle}"
+                                               IsVisible="{Binding VideoOverlayTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                Foreground="White"
                                                FontSize="15"
                                                FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis"
-                                               ToolTip.Tip="{Binding Player.NowPlayingText}" />
+                                               ToolTip.Tip="{Binding VideoOverlayTitle}" />
                                     <TextBlock Text="{Binding Player.MediaQualityText}"
                                                IsVisible="{Binding ShowStatusMediaQuality}"
                                                Foreground="#B3FFFFFF"

@@ -579,7 +579,7 @@ internal static class ExperienceChecks
             await vm.AddLocalFilesAsync([sampleVideo]);
             await Until(() => vm.Queue.Count == 1, "video added to room queue");
             vm.PlayTrackCommand.Execute(vm.Queue[0]);
-            await Until(() => vm.Player.IsPlaying, "video started playing");
+            await Until(() => player.IsPlaying, "video started playing after room preparation");
 
             var overlay = window.FindControl<Panel>("FullscreenVideoOverlay")
                 ?? throw new InvalidOperationException("FullscreenVideoOverlay not found");
@@ -609,6 +609,10 @@ internal static class ExperienceChecks
             Check(vm.IsVideoWindowMaximized && !vm.IsVideoFullscreen && vm.ShowVideoLarge &&
                   !vm.ShowInlineVideo && window.WindowState == WindowState.Normal,
                 "in-window maximize keeps WindowState normal");
+            var topBar = window.FindControl<Border>("FullscreenTopBar")!;
+            var overlayTitle = window.FindControl<TextBlock>("VideoOverlayTitle")!;
+            var titleBar = window.FindControl<ThemeVariantScope>("TitleBarArea")!;
+            Check(!topBar.IsVisible, "in-window video leaves no empty gradient under the system title bar");
 
             // resizing and maximizing the window while in in-window mode keeps the overlay active and sized
             window.Width = 1080;
@@ -619,6 +623,15 @@ internal static class ExperienceChecks
             Check(vm.IsVideoWindowMaximized && window.WindowState == WindowState.Maximized,
                 "user can maximize the window while in in-window video mode");
 
+            window.DrawsTitleBar = true;
+            Check(titleBar.IsEffectivelyVisible && !topBar.IsVisible,
+                "playroom's title bar is the only title in windowed video");
+            vm.Player.RoomWaitingText = "Waiting for Alex";
+            Check(overlayTitle.IsEffectivelyVisible && overlayTitle.Text == "Waiting for Alex",
+                "in-window video still shows waiting messages without repeating the title");
+            vm.Player.RoomWaitingText = "";
+            Check(!topBar.IsVisible, "the gradient disappears when the waiting message clears");
+
             // switch from in-window -> fullscreen (saves Maximized pre-fullscreen state)
             vm.TheaterCommand.Execute(null);
             await Until(() => vm.IsVideoFullscreen && window.WindowState == WindowState.FullScreen &&
@@ -626,6 +639,8 @@ internal static class ExperienceChecks
                               Math.Abs(overlay.Bounds.Width - window.ClientSize.Width) <= 1 &&
                               Math.Abs(overlay.Bounds.Height - window.ClientSize.Height) <= 1,
                 "switching in-window to fullscreen enters OS fullscreen");
+            Check(!titleBar.IsVisible && overlayTitle.IsEffectivelyVisible && overlayTitle.Text == vm.Player.CurrentTrack!.DisplayTitle,
+                "fullscreen moves the video title into the overlay");
             var fullscreenScreen = window.GetVisualDescendants().OfType<VideoScreen>().Single(s => s.IsEffectivelyVisible);
             Check(vm.ShowVideoLarge && !vm.ShowInlineVideo && !ReferenceEquals(fullscreenScreen, inlineScreen),
                 "fullscreen switches to dedicated VideoScreen");
@@ -656,6 +671,7 @@ internal static class ExperienceChecks
             Check(vm.IsVideoWindowMaximized && !vm.IsVideoFullscreen && vm.ShowVideoLarge &&
                   overlay.IsEffectivelyVisible && window.WindowState == WindowState.Maximized,
                 "switching fullscreen to in-window restores prior Maximized window state");
+            Check(titleBar.IsEffectivelyVisible && !topBar.IsVisible, "returning to windowed video removes the overlay title");
 
             // Esc leaves in-window mode without changing WindowState
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);

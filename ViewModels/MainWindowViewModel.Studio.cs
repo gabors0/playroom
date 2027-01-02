@@ -184,6 +184,7 @@ public partial class MainWindowViewModel
             {
                 OnPropertyChanged(nameof(ShowVideoLarge));
                 OnPropertyChanged(nameof(IsVideoFullscreen));
+                OnPropertyChanged(nameof(VideoOverlayTitle));
                 OnPropertyChanged(nameof(IsVideoWindowMaximized));
                 OnPropertyChanged(nameof(ShowInlineVideo));
                 OnPropertyChanged(nameof(MaximizeVideoTooltip));
@@ -199,6 +200,9 @@ public partial class MainWindowViewModel
     }
 
     public bool IsVideoFullscreen => _videoViewMode == VideoViewMode.Fullscreen;
+
+    // in windowed mode the title bar already shows the track
+    public string VideoOverlayTitle => IsVideoFullscreen ? Player.NowPlayingText : Player.PlaybackStateText;
 
     public bool IsVideoWindowMaximized => _videoViewMode == VideoViewMode.Window;
 

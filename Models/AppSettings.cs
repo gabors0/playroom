@@ -27,7 +27,8 @@ public sealed record AppSettings(
     int SubtitleScale = AppSettings.DefaultSubtitleScale,
     RoomRole NewMemberRole = RoomRole.Admin,
     NameColor NameColor = NameColor.Auto,
-    bool UpdateAutomatically = true)
+    bool UpdateAutomatically = true,
+    bool SystemTitleBar = false)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
     // the logo's blue, used until another accent is picked

@@ -130,6 +130,8 @@ public partial class MainWindow : Window
         {
             _viewModel = vm;
             ApplyPalette();
+            ApplyTitleBarSetting();
+            UpdateTitleBar();
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _viewModel.ChatMessages.CollectionChanged += OnChatMessagesChanged;
             _viewModel.Player.PropertyChanged += OnPlayerPropertyChanged;
@@ -200,6 +202,8 @@ public partial class MainWindow : Window
         {
             ApplyPalette();
         }
+        if (e.PropertyName == nameof(MainWindowViewModel.UseSystemTitleBar)) ApplyTitleBarSetting();
+        if (e.PropertyName == nameof(MainWindowViewModel.ShowVideoLarge)) UpdateTitleBar();
         if (e.PropertyName == nameof(MainWindowViewModel.IsLocalMode))
         {
             ApplyLayout(ClientSize.Width >= WideLayoutBreakpoint, localModeChanged: true);
@@ -364,6 +368,7 @@ public partial class MainWindow : Window
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
+        OnTitleBarPropertyChanged(e);
         if (e.Property == WindowStateProperty &&
             e.OldValue is WindowState.FullScreen &&
             e.NewValue is not WindowState.FullScreen &&

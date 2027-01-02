@@ -1168,6 +1168,7 @@ internal static class ExperienceChecks
             frame.Save(Path.Combine(folder, name + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
         }
 
+        window.DrawsTitleBar = true;
         vm.ThemePreference = ThemePreference.Light;
         await SaveAsync("home");
         var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
@@ -1237,6 +1238,8 @@ internal static class ExperienceChecks
             await SaveAsync("expanded");
             await Until(() => !window.FindControl<Panel>("FullscreenControls")!.IsVisible, "fullscreen idle preview");
             await SaveAsync("expanded-idle");
+            vm.VideoViewMode = VideoViewMode.Window;
+            await SaveAsync("video-window");
         }
         vm.LeaveRoomCommand.Execute(null);
         await PreviewNamesAsync(vm, window, audio, SaveAsync);

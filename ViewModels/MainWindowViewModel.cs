@@ -119,7 +119,21 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // shows technical media quality readout next to the title in the status bar
+    // macOS keeps its own title bar
+    public bool CanDrawTitleBar { get; } = OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+
+    public bool UseSystemTitleBar
+    {
+        get => _settings.SystemTitleBar;
+        set
+        {
+            if (_settings.SystemTitleBar == value) return;
+            SaveSettings(_settings with { SystemTitleBar = value });
+            OnPropertyChanged();
+        }
+    }
+
+    // shows technical media quality readout in the status bar
     private bool _showMediaQuality;
 
     public bool ShowMediaQuality

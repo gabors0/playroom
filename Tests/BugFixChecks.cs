@@ -2505,7 +2505,7 @@ internal static class BugFixChecks
         }
     }
 
-    private sealed class TestMediaPlayer : IMediaPlayer
+    internal sealed class TestMediaPlayer : IMediaPlayer
     {
         public bool IsAvailable => true;
         public string? UnavailableReason => null;

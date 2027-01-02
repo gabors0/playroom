@@ -66,6 +66,7 @@ internal static class Program
                     await BugFixChecks.RunAsync(directory);
                     await ExperienceChecks.CheckThemesAsync(directory);
                     await UpdateChecks.RunAsync(directory);
+                    await TitleBarChecks.RunAsync(directory);
                     LanChecks.CheckAddresses();
                     await SyncChecks.CheckTimingAsync();
                     await StreamingChecks.RunAsync();
@@ -85,6 +86,10 @@ internal static class Program
                 else if (args is ["--updates"])
                 {
                     await UpdateChecks.RunAsync(directory);
+                }
+                else if (args is ["--title-bar"])
+                {
+                    await TitleBarChecks.RunAsync(directory);
                 }
                 else if (args is ["--name-colors"])
                 {

@@ -273,6 +273,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(SeekMaximum));
                 OnPropertyChanged(nameof(TimeText));
                 OnPropertyChanged(nameof(NowPlayingText));
+                OnPropertyChanged(nameof(PlaybackStateText));
             }
             finally
             {
@@ -346,6 +347,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 }
 
                 OnPropertyChanged(nameof(NowPlayingText));
+                OnPropertyChanged(nameof(PlaybackStateText));
             }
         }
     }
@@ -452,17 +454,21 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             if (SetProperty(ref _roomWaitingText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(NowPlayingText));
+                OnPropertyChanged(nameof(PlaybackStateText));
             }
         }
     }
 
-    public string NowPlayingText => !string.IsNullOrEmpty(_roomWaitingText) && CurrentTrack is not null
-        ? $"{_roomWaitingText} · {CurrentTrack.DisplayTitle}"
-        : IsBuffering && CurrentTrack is not null
-            ? $"Buffering · {CurrentTrack.DisplayTitle}"
-            : _pendingStart is not null
-                ? $"Preparing · {CurrentTrack?.DisplayTitle}"
-                : CurrentTrack?.DisplayTitle ?? string.Empty;
+    // what playback is waiting for, if anything; the song title is shown elsewhere
+    public string PlaybackStateText => CurrentTrack is null ? string.Empty
+        : !string.IsNullOrEmpty(_roomWaitingText) ? _roomWaitingText
+        : IsBuffering ? "Buffering"
+        : _pendingStart is not null ? "Preparing"
+        : string.Empty;
+
+    public string NowPlayingText => PlaybackStateText is { Length: > 0 } state
+        ? $"{state} · {CurrentTrack!.DisplayTitle}"
+        : CurrentTrack?.DisplayTitle ?? string.Empty;
 
     public string MediaQualityText
     {
@@ -708,6 +714,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _preparingSinceMs = state.Playing ? Environment.TickCount64 : 0;
         UpdateBufferingTimer();
         OnPropertyChanged(nameof(NowPlayingText));
+        OnPropertyChanged(nameof(PlaybackStateText));
         _ = PreparePlaybackAsync(session, state, track, resume, _pendingStart);
     }
 
@@ -725,6 +732,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
             _pendingStart = null;
             _preparingSinceMs = 0;
             OnPropertyChanged(nameof(NowPlayingText));
+            OnPropertyChanged(nameof(PlaybackStateText));
             if (!state.Playing)
             {
                 // a paused seek can warm its range without starting the decoder
@@ -769,6 +777,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
                 _preparingSinceMs = 0;
                 ResetBufferingState();
                 OnPropertyChanged(nameof(NowPlayingText));
+                OnPropertyChanged(nameof(PlaybackStateText));
                 if (!state.Playing)
                 {
                     // retry the optional prefetch on resume
@@ -804,6 +813,7 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
 
             UpdateBufferingTimer();
             OnPropertyChanged(nameof(NowPlayingText));
+            OnPropertyChanged(nameof(PlaybackStateText));
         }
     }
 

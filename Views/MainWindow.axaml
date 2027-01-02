@@ -15,6 +15,8 @@
         MinWidth="520"
         MinHeight="440"
         SizeChanged="OnWindowSizeChanged"
+        WindowDecorationsTheme="{DynamicResource NoDrawnDecorations}"
+        ExtendClientAreaTitleBarHeightHint="32"
         Title="{Binding WindowTitle}">
 
     <Design.DataContext>
@@ -255,6 +257,10 @@
     </Window.Styles>
 
     <Window.Resources>
+        <!-- playroom draws its own title bar, so Avalonia's built-in one stays empty -->
+        <ControlTheme x:Key="NoDrawnDecorations" TargetType="WindowDrawnDecorations">
+            <Setter Property="DefaultTitleBarHeight" Value="32" />
+        </ControlTheme>
         <!-- plain text toggle, without Semi's filled button states -->
         <ControlTheme x:Key="FoldToggle" TargetType="ToggleButton">
             <Setter Property="Template">
@@ -1477,7 +1483,7 @@
                                               OffContent=""
                                               VerticalAlignment="Center" />
                                 <views:InfoTip Grid.Column="1" HorizontalAlignment="Left"
-                                               Text="Show codec, bitrate, or resolution next to the title in the status bar" />
+                                               Text="Show codec, bitrate, or resolution in the status bar" />
                             </Grid>
                         </Grid>
 
@@ -1986,6 +1992,28 @@
                                 </Grid>
                             </StackPanel>
                         </Grid>
+
+                        <!-- appearance -> title bar -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16"
+                              IsVisible="{Binding CanDrawTitleBar}">
+                            <Label Grid.Column="0"
+                                   Content="Title bar"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <WrapPanel Grid.Column="1" Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
+                                <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                             Content="playroom"
+                                             ToolTip.Tip="Matches the theme, with your system's window buttons"
+                                             IsChecked="{Binding !UseSystemTitleBar}" />
+                                <RadioButton x:Name="SystemTitleBarChoice"
+                                             Theme="{DynamicResource ButtonRadioButton}"
+                                             Content="System"
+                                             ToolTip.Tip="Use the title bar and window shadow of your desktop"
+                                             IsChecked="{Binding UseSystemTitleBar}" />
+                            </WrapPanel>
+                        </Grid>
                     </StackPanel>
 
                     <!-- signaling server -->
@@ -2425,6 +2453,14 @@
                    Opacity="{DynamicResource PlayroomBgArtOpacity}"
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
         </Panel>
+        <DockPanel>
+        <!-- stays above and usable during confirmations; hidden when the system draws the title bar -->
+        <ThemeVariantScope x:Name="TitleBarArea"
+                           DockPanel.Dock="Top"
+                           IsVisible="False">
+            <views:TitleBar x:Name="AppTitleBar" />
+        </ThemeVariantScope>
+        <Panel>
         <!-- main grid: content, playback controls, status bar -->
         <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !HasPendingConfirmation}">
             <!-- hide covered desktop controls while the large video overlay is shown so Tab cannot focus them -->
@@ -2830,12 +2866,14 @@
                                   HorizontalAlignment="Right"
                                   IsVisible="{Binding !HasStatusError}"
                                   VerticalAlignment="Center">
-                                <TextBlock Grid.Column="0"
-                                           Text="{Binding Player.NowPlayingText}"
+                                <!-- the song title is in the title bar -->
+                                <TextBlock x:Name="StatusPlaybackState"
+                                           Grid.Column="0"
+                                           Text="{Binding Player.PlaybackStateText}"
                                            FontSize="12"
                                            Classes="muted"
                                            TextTrimming="CharacterEllipsis"
-                                           ToolTip.Tip="{Binding Player.NowPlayingText}"
+                                           ToolTip.Tip="{Binding Player.PlaybackStateText}"
                                            VerticalAlignment="Center" />
                                 <Border x:Name="StatusMediaQualityBadge"
                                         Grid.Column="1"
@@ -3988,6 +4026,30 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+        </Panel>
+        </Panel>
+        </DockPanel>
+
+        <!-- edge and resize handles for desktops that leave both to the app -->
+        <Border x:Name="WindowFrame"
+                IsVisible="False"
+                IsHitTestVisible="False"
+                BorderBrush="{DynamicResource SemiColorBorder}"
+                BorderThickness="1" />
+        <Panel x:Name="ResizeEdges" IsVisible="False">
+            <Panel.Styles>
+                <Style Selector="Panel > Border">
+                    <Setter Property="Background" Value="Transparent" />
+                </Style>
+            </Panel.Styles>
+            <Border Height="4" VerticalAlignment="Top" Cursor="TopSide" WindowDecorationProperties.ElementRole="ResizeN" />
+            <Border Height="4" VerticalAlignment="Bottom" Cursor="BottomSide" WindowDecorationProperties.ElementRole="ResizeS" />
+            <Border Width="4" HorizontalAlignment="Left" Cursor="LeftSide" WindowDecorationProperties.ElementRole="ResizeW" />
+            <Border Width="4" HorizontalAlignment="Right" Cursor="RightSide" WindowDecorationProperties.ElementRole="ResizeE" />
+            <Border Width="8" Height="8" HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="TopLeftCorner" WindowDecorationProperties.ElementRole="ResizeNW" />
+            <Border Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Cursor="TopRightCorner" WindowDecorationProperties.ElementRole="ResizeNE" />
+            <Border Width="8" Height="8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Cursor="BottomLeftCorner" WindowDecorationProperties.ElementRole="ResizeSW" />
+            <Border Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="BottomRightCorner" WindowDecorationProperties.ElementRole="ResizeSE" />
         </Panel>
     </Panel>
 </Window>

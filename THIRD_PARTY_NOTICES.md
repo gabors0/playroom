@@ -13,8 +13,8 @@ playroom uses the following third-party open-source projects and themes.
 
 | Project | License | Source |
 | --- | --- | --- |
-| **Avalonia UI** (`Avalonia`, `Avalonia.Desktop`, `Avalonia.Fonts.Inter`) | MIT | https://github.com/AvaloniaUI/Avalonia |
-| **Semi.Avalonia** | MIT | https://github.com/irihitech/Semi.Avalonia |
+| **Avalonia UI** (`Avalonia`, `Avalonia.Controls.ColorPicker`, `Avalonia.Desktop`, `Avalonia.Fonts.Inter`) | MIT | https://github.com/AvaloniaUI/Avalonia |
+| **Semi.Avalonia** (`Semi.Avalonia`, `Semi.Avalonia.ColorPicker`) | MIT | https://github.com/irihitech/Semi.Avalonia |
 | **CommunityToolkit.Mvvm** | MIT | https://github.com/CommunityToolkit/dotnet |
 | **LibVLCSharp** / **VideoLAN LibVLC** | LGPL-2.1-or-later | https://code.videolan.org/videolan/LibVLCSharp |
 | **TagLibSharp** | LGPL-2.1 | https://github.com/mono/taglib-sharp |

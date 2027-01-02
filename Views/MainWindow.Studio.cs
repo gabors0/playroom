@@ -73,16 +73,12 @@ public partial class MainWindow
     private void ApplyPalette()
     {
         if (_viewModel == null) return;
-        var preset = _viewModel.Preset;
         var dark = ActualThemeVariant == ThemeVariant.Dark || _viewModel.IsAmoledBlack;
-        // palette colors carry a dark-mode variant; system and custom accents override it
-        var usePaletteColor = _viewModel.AccentMode == AccentSource.Default && !_viewModel.IsDefaultPreset;
-        Color? accentOverride = _viewModel.AccentMode switch
-        {
-            AccentSource.System => ThemeAccentResolver.GetSystemAccentColor(),
-            AccentSource.Custom when ThemeAccentResolver.TryParseHexColor(_viewModel.CustomAccent, out var custom) => custom,
-            _ => null,
-        };
+        // System follows the OS between light and black; gray is only used when picked
+        var black = _viewModel.IsAmoledBlack || (dark && _viewModel.IsThemeSystem);
+        var accent = ThemeAccentResolver.TryParseHexColor(_viewModel.EffectiveAccentHex, out var picked)
+            ? picked
+            : Color.Parse(AppSettings.DefaultAccent);
 
         DokiPaletteColors? dokiPalette = _viewModel.IsDokiTheme && _viewModel.SelectedDokiTheme is { } doki
             ? new DokiPaletteColors(
@@ -98,13 +94,8 @@ public partial class MainWindow
 
         var input = new ThemePaletteInput(
             IsDark: dark,
-            IsBlack: _viewModel.IsAmoledBlack,
-            UseAccentOverride: !usePaletteColor,
-            AccentOverride: accentOverride,
-            PresetAccent: Color.Parse(preset.Accent),
-            PresetBright: Color.Parse(preset.Bright),
-            PresetInk: default,
-            PresetGlow: default,
+            IsBlack: black,
+            Accent: accent,
             HasBackgroundImage: _viewModel.HasWindowBackgroundImage,
             DokiPalette: dokiPalette,
             BackgroundOpacity: _viewModel.BackgroundOpacity);

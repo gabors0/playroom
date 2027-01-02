@@ -24,12 +24,7 @@ internal readonly record struct DokiPaletteColors(
 internal readonly record struct ThemePaletteInput(
     bool IsDark,
     bool IsBlack,
-    bool UseAccentOverride,
-    Color? AccentOverride,
-    Color PresetAccent,
-    Color PresetBright,
-    Color PresetInk = default,
-    Color PresetGlow = default,
+    Color Accent,
     bool HasBackgroundImage = false,
     DokiPaletteColors? DokiPalette = null,
     double BackgroundOpacity = 0.30);
@@ -37,9 +32,6 @@ internal readonly record struct ThemePaletteInput(
 /// <summary>Applies runtime Semi.Avalonia accent, AMOLED black, Doki palette and playroom surface resources.</summary>
 internal static class ThemeResourceApplier
 {
-    private static readonly Color StockSemiLightBlue = Color.Parse("#0064FA");
-    private static readonly Color StockSemiDarkBlue = Color.Parse("#54A9FF");
-    private static readonly Color DarkOnAccent = Color.Parse("#121522");
     // dark translucent backdrops used by inline and fullscreen video overlay controls
     private static readonly Color VideoOverlaySurface = Color.Parse("#121212");
     private static readonly Color VideoOverlayButtonSurface = Color.Parse("#0D1020");
@@ -84,57 +76,29 @@ internal static class ThemeResourceApplier
         var activeThemeResources = new Dictionary<object, object?>();
         Dictionary<object, object?>? darkOverlayResources = null;
 
-        var rawAccent = input.DokiPalette is { } dokiAccentPalette
-            ? dokiAccentPalette.Accent
-            : input.UseAccentOverride
-                ? input.AccentOverride
-                : input.IsDark ? input.PresetBright : input.PresetAccent;
+        var requestedAccent = input.DokiPalette?.Accent ?? input.Accent;
 
         // resolve surfaces first so every accent color can be verified for WCAG contrast against actual backgrounds
-        ResolveBaseSurfaces(input, rawAccent ?? (effectiveIsDark ? StockSemiDarkBlue : StockSemiLightBlue),
-            out var baseWindowColor, out var toolbarBaseColor, out var cardBaseColor);
+        ResolveBaseSurfaces(input, out var baseWindowColor, out var toolbarBaseColor, out var cardBaseColor);
 
-        Color playroomAccent;
-        Color playroomOnAccent;
-        Color playroomAccentTint;
+        // enforce at least 4.5:1 WCAG contrast on the window, toolbar and card backgrounds while preserving hue
+        var playroomAccent = effectiveIsDark
+            ? ThemeAccentResolver.EnsureContrast(
+                requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor, VideoOverlaySurface)
+            : ThemeAccentResolver.EnsureContrast(
+                requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor);
+        var playroomOnAccent = ThemeAccentResolver.ContrastingForeground(playroomAccent);
+        var playroomAccentTint = WithAlpha(playroomAccent, effectiveIsDark ? (byte)0x33 : (byte)0x1F);
 
-        if (rawAccent is { } requestedAccent)
+        ApplyAccentResources(activeThemeResources, playroomAccent, effectiveIsDark);
+
+        // keep accents readable on dark video overlays when the app window uses a Light or Light Doki palette
+        if (!effectiveIsDark)
         {
-            // enforce at least 4.5:1 WCAG contrast on the window, toolbar and card backgrounds while preserving hue
-            var accent = effectiveIsDark
-                ? ThemeAccentResolver.EnsureContrast(
-                    requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor, VideoOverlaySurface)
-                : ThemeAccentResolver.EnsureContrast(
-                    requestedAccent, 4.5, baseWindowColor, toolbarBaseColor, cardBaseColor);
-            var onAccent = ThemeAccentResolver.ContrastingForeground(accent);
-            var lightTint = WithAlpha(accent, effectiveIsDark ? (byte)0x33 : (byte)0x1F);
-
-            playroomAccent = accent;
-            playroomOnAccent = onAccent;
-            playroomAccentTint = lightTint;
-
-            ApplyAccentResources(activeThemeResources, accent, effectiveIsDark);
-
-            // keep accents readable on dark video overlays when the app window uses a Light or Light Doki palette
-            if (!effectiveIsDark)
-            {
-                var darkSeed = input.DokiPalette is { } dokiPaletteForOverlay
-                    ? dokiPaletteForOverlay.Accent
-                    : input.UseAccentOverride
-                        ? requestedAccent
-                        : input.PresetBright;
-                var darkOverlayAccent = ThemeAccentResolver.EnsureContrast(
-                    darkSeed, 4.5, VideoOverlaySurface, VideoOverlayButtonSurface);
-                darkOverlayResources = new Dictionary<object, object?>();
-                ApplyAccentResources(darkOverlayResources, darkOverlayAccent, isDark: true);
-            }
-        }
-        else
-        {
-            // default preset with no override keeps stock Semi primary blue untouched
-            playroomAccent = effectiveIsDark ? StockSemiDarkBlue : StockSemiLightBlue;
-            playroomOnAccent = effectiveIsDark ? DarkOnAccent : Colors.White;
-            playroomAccentTint = WithAlpha(playroomAccent, effectiveIsDark ? (byte)0x33 : (byte)0x1F);
+            var darkOverlayAccent = ThemeAccentResolver.EnsureContrast(
+                requestedAccent, 4.5, VideoOverlaySurface, VideoOverlayButtonSurface);
+            darkOverlayResources = new Dictionary<object, object?>();
+            ApplyAccentResources(darkOverlayResources, darkOverlayAccent, isDark: true);
         }
 
         SetBrush(resources, "PlayroomAccent", playroomAccent);
@@ -165,6 +129,15 @@ internal static class ThemeResourceApplier
         var disabledTrack = WithAlpha(effectiveIsDark ? Colors.White : Colors.Black,
             effectiveIsDark ? (byte)0x38 : (byte)0x2E);
         SetBrush(activeThemeResources, "SliderTrackDisabledBackground", disabledTrack);
+        if (input.DokiPalette is null)
+        {
+            // Semi's ButtonRadioButton keeps its stock blue text, so tint the selected option with the accent instead
+            var pill = Mix(baseWindowColor, playroomAccent, 0.2);
+            SetBrush(activeThemeResources, "RadioButtonButtonCheckedBackground", playroomAccentTint);
+            SetBrush(activeThemeResources, "RadioButtonButtonCheckedForeground",
+                ThemeAccentResolver.EnsureContrast(playroomAccent, 4.5, pill));
+        }
+
         if (!effectiveIsDark)
         {
             // Semi's ButtonRadioButton uses white for its checked background in Light mode, which blends into light surfaces
@@ -197,7 +170,7 @@ internal static class ThemeResourceApplier
         _lastInput = input;
     }
 
-    private static void ResolveBaseSurfaces(ThemePaletteInput input, Color accent,
+    private static void ResolveBaseSurfaces(ThemePaletteInput input,
         out Color baseWindowColor, out Color toolbarBaseColor, out Color cardBaseColor)
     {
         if (input.IsBlack)
@@ -214,17 +187,9 @@ internal static class ThemeResourceApplier
         }
         else
         {
-            baseWindowColor = input.IsDark
-                ? input.UseAccentOverride ? Color.Parse("#16161A") : Mix(Color.Parse("#16161A"), accent, 0.03)
-                : input.UseAccentOverride ? Colors.White : Mix(Colors.White, accent, 0.03);
-
-            toolbarBaseColor = input.IsDark
-                ? input.UseAccentOverride ? Color.Parse("#1E1E24") : Mix(Color.Parse("#1E1E24"), accent, 0.03)
-                : input.UseAccentOverride ? Color.Parse("#F7F8FA") : Mix(Color.Parse("#F7F8FA"), accent, 0.03);
-
-            cardBaseColor = input.IsDark
-                ? input.UseAccentOverride ? Color.Parse("#202027") : Mix(Color.Parse("#202027"), accent, 0.025)
-                : Colors.White;
+            baseWindowColor = input.IsDark ? Color.Parse("#16161A") : Colors.White;
+            toolbarBaseColor = input.IsDark ? Color.Parse("#1E1E24") : Color.Parse("#F7F8FA");
+            cardBaseColor = input.IsDark ? Color.Parse("#202027") : Colors.White;
         }
     }
 

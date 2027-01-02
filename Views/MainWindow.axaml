@@ -15,6 +15,8 @@
         MinWidth="520"
         MinHeight="440"
         SizeChanged="OnWindowSizeChanged"
+        WindowDecorationsTheme="{DynamicResource NoDrawnDecorations}"
+        ExtendClientAreaTitleBarHeightHint="32"
         Title="{Binding WindowTitle}">
 
     <Design.DataContext>
@@ -255,6 +257,10 @@
     </Window.Styles>
 
     <Window.Resources>
+        <!-- playroom draws its own title bar, so Avalonia's built-in one stays empty -->
+        <ControlTheme x:Key="NoDrawnDecorations" TargetType="WindowDrawnDecorations">
+            <Setter Property="DefaultTitleBarHeight" Value="32" />
+        </ControlTheme>
         <!-- plain text toggle, without Semi's filled button states -->
         <ControlTheme x:Key="FoldToggle" TargetType="ToggleButton">
             <Setter Property="Template">
@@ -1477,7 +1483,7 @@
                                               OffContent=""
                                               VerticalAlignment="Center" />
                                 <views:InfoTip Grid.Column="1" HorizontalAlignment="Left"
-                                               Text="Show codec, bitrate, or resolution next to the title in the status bar" />
+                                               Text="Show codec, bitrate, or resolution in the status bar" />
                             </Grid>
                         </Grid>
 
@@ -1678,16 +1684,16 @@
                                                  Command="{Binding SetThemeCommand}"
                                                  CommandParameter="{x:Static models:ThemePreference.Light}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
-                                                 Content="Dark"
-                                                 IsChecked="{Binding IsThemeDark, Mode=OneWay}"
-                                                 Command="{Binding SetThemeCommand}"
-                                                 CommandParameter="{x:Static models:ThemePreference.Dark}" />
-                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
                                                  Content="Black"
                                                  ToolTip.Tip="Pure black for OLED screens"
                                                  IsChecked="{Binding IsAmoledBlack, Mode=OneWay}"
                                                  Command="{Binding SetThemeCommand}"
                                                  CommandParameter="{x:Static models:ThemePreference.Black}" />
+                                    <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                                 Content="Gray"
+                                                 IsChecked="{Binding IsThemeGray, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="{x:Static models:ThemePreference.Gray}" />
                                     <RadioButton Theme="{DynamicResource ButtonRadioButton}"
                                                  Content="Doki"
                                                  ToolTip.Tip="Anime character palettes from the Doki Theme project"
@@ -1737,7 +1743,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- appearance -> accent (system, palette colors, custom hex; hidden for Doki themes) -->
+                        <!-- appearance -> accent (system, logo colors, custom hex; hidden for Doki themes) -->
                         <Grid ColumnDefinitions="100,*"
                               ColumnSpacing="16"
                               IsVisible="{Binding ShowsAccentPicker}">
@@ -1748,9 +1754,7 @@
                                    VerticalAlignment="Top"
                                    Margin="0 6 0 0" />
                             <StackPanel Grid.Column="1" Spacing="8">
-                                <!-- 18 circles at 34px wrap into two even rows of 9 -->
                                 <ItemsControl ItemsSource="{Binding AccentChoices}"
-                                              MaxWidth="306"
                                               HorizontalAlignment="Left">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
@@ -1836,21 +1840,48 @@
                                         </DataTemplate>
                                     </ItemsControl.DataTemplates>
                                 </ItemsControl>
-                                <StackPanel Orientation="Horizontal" Spacing="8"
+                                <!-- color area, hue slider and hex box all edit the same draft until Apply -->
+                                <StackPanel x:Name="CustomAccentEditor"
+                                            Spacing="8"
+                                            HorizontalAlignment="Left"
                                             IsVisible="{Binding IsCustomAccentEditorOpen}">
-                                    <TextBox Text="{Binding CustomAccentDraft, Mode=TwoWay}"
-                                             Width="104"
-                                             MaxLength="7"
-                                             FontFamily="monospace"
-                                             PlaceholderText="#0064FA">
-                                        <TextBox.KeyBindings>
-                                            <KeyBinding Gesture="Enter"
-                                                        Command="{Binding SaveCustomAccentCommand}" />
-                                        </TextBox.KeyBindings>
-                                    </TextBox>
-                                    <Button Content="Apply"
-                                            Classes="Primary"
-                                            Command="{Binding SaveCustomAccentCommand}" />
+                                    <ColorSpectrum Width="180"
+                                                   Height="180"
+                                                   HorizontalAlignment="Left"
+                                                   MinWidth="0"
+                                                   MinHeight="0"
+                                                   Shape="Box"
+                                                   Components="SaturationValue"
+                                                   AutomationProperties.Name="Accent saturation and brightness"
+                                                   HsvColor="{Binding CustomAccentDraftColor, Mode=TwoWay}" />
+                                    <ColorSlider Width="180"
+                                                 HorizontalAlignment="Left"
+                                                 ColorModel="Hsva"
+                                                 ColorComponent="Component1"
+                                                 IsAlphaVisible="False"
+                                                 AutomationProperties.Name="Accent hue"
+                                                 HsvColor="{Binding CustomAccentDraftColor, Mode=TwoWay}" />
+                                    <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                        <Border Width="32"
+                                                Height="32"
+                                                CornerRadius="4"
+                                                BorderBrush="{DynamicResource SemiColorBorder}"
+                                                BorderThickness="1"
+                                                Background="{Binding CustomAccentDraftBrush}" />
+                                        <TextBox Text="{Binding CustomAccentDraft, Mode=TwoWay}"
+                                                 Width="104"
+                                                 MaxLength="7"
+                                                 FontFamily="monospace"
+                                                 PlaceholderText="#03B6FE">
+                                            <TextBox.KeyBindings>
+                                                <KeyBinding Gesture="Enter"
+                                                            Command="{Binding SaveCustomAccentCommand}" />
+                                            </TextBox.KeyBindings>
+                                        </TextBox>
+                                        <Button Content="Apply"
+                                                Classes="Primary"
+                                                Command="{Binding SaveCustomAccentCommand}" />
+                                    </WrapPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
@@ -1960,6 +1991,28 @@
                                     </Grid>
                                 </Grid>
                             </StackPanel>
+                        </Grid>
+
+                        <!-- appearance -> title bar -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16"
+                              IsVisible="{Binding CanDrawTitleBar}">
+                            <Label Grid.Column="0"
+                                   Content="Title bar"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <WrapPanel Grid.Column="1" Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
+                                <RadioButton Theme="{DynamicResource ButtonRadioButton}"
+                                             Content="playroom"
+                                             ToolTip.Tip="Matches the theme, with your system's window buttons"
+                                             IsChecked="{Binding !UseSystemTitleBar}" />
+                                <RadioButton x:Name="SystemTitleBarChoice"
+                                             Theme="{DynamicResource ButtonRadioButton}"
+                                             Content="System"
+                                             ToolTip.Tip="Use the title bar and window shadow of your desktop"
+                                             IsChecked="{Binding UseSystemTitleBar}" />
+                            </WrapPanel>
                         </Grid>
                     </StackPanel>
 
@@ -2400,6 +2453,14 @@
                    Opacity="{DynamicResource PlayroomBgArtOpacity}"
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
         </Panel>
+        <DockPanel>
+        <!-- stays above and usable during confirmations; hidden when the system draws the title bar -->
+        <ThemeVariantScope x:Name="TitleBarArea"
+                           DockPanel.Dock="Top"
+                           IsVisible="False">
+            <views:TitleBar x:Name="AppTitleBar" />
+        </ThemeVariantScope>
+        <Panel>
         <!-- main grid: content, playback controls, status bar -->
         <Grid RowDefinitions="*,48,26" IsEnabled="{Binding !HasPendingConfirmation}">
             <!-- hide covered desktop controls while the large video overlay is shown so Tab cannot focus them -->
@@ -2805,12 +2866,14 @@
                                   HorizontalAlignment="Right"
                                   IsVisible="{Binding !HasStatusError}"
                                   VerticalAlignment="Center">
-                                <TextBlock Grid.Column="0"
-                                           Text="{Binding Player.NowPlayingText}"
+                                <!-- the song title is in the title bar -->
+                                <TextBlock x:Name="StatusPlaybackState"
+                                           Grid.Column="0"
+                                           Text="{Binding Player.PlaybackStateText}"
                                            FontSize="12"
                                            Classes="muted"
                                            TextTrimming="CharacterEllipsis"
-                                           ToolTip.Tip="{Binding Player.NowPlayingText}"
+                                           ToolTip.Tip="{Binding Player.PlaybackStateText}"
                                            VerticalAlignment="Center" />
                                 <Border x:Name="StatusMediaQualityBadge"
                                         Grid.Column="1"
@@ -3963,6 +4026,30 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+        </Panel>
+        </Panel>
+        </DockPanel>
+
+        <!-- edge and resize handles for desktops that leave both to the app -->
+        <Border x:Name="WindowFrame"
+                IsVisible="False"
+                IsHitTestVisible="False"
+                BorderBrush="{DynamicResource SemiColorBorder}"
+                BorderThickness="1" />
+        <Panel x:Name="ResizeEdges" IsVisible="False">
+            <Panel.Styles>
+                <Style Selector="Panel > Border">
+                    <Setter Property="Background" Value="Transparent" />
+                </Style>
+            </Panel.Styles>
+            <Border Height="4" VerticalAlignment="Top" Cursor="TopSide" WindowDecorationProperties.ElementRole="ResizeN" />
+            <Border Height="4" VerticalAlignment="Bottom" Cursor="BottomSide" WindowDecorationProperties.ElementRole="ResizeS" />
+            <Border Width="4" HorizontalAlignment="Left" Cursor="LeftSide" WindowDecorationProperties.ElementRole="ResizeW" />
+            <Border Width="4" HorizontalAlignment="Right" Cursor="RightSide" WindowDecorationProperties.ElementRole="ResizeE" />
+            <Border Width="8" Height="8" HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="TopLeftCorner" WindowDecorationProperties.ElementRole="ResizeNW" />
+            <Border Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Cursor="TopRightCorner" WindowDecorationProperties.ElementRole="ResizeNE" />
+            <Border Width="8" Height="8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Cursor="BottomLeftCorner" WindowDecorationProperties.ElementRole="ResizeSW" />
+            <Border Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="BottomRightCorner" WindowDecorationProperties.ElementRole="ResizeSE" />
         </Panel>
     </Panel>
 </Window>

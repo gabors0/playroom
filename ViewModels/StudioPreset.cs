@@ -15,14 +15,13 @@ public sealed class SystemAccentOption;
 /// <summary>The custom hex accent circle in the accent row.</summary>
 public sealed class CustomAccentOption;
 
-/// <summary>A named single-color palette selectable in Settings.</summary>
-public sealed class StudioPreset(string name, string accent, string bright) : ViewModelBase
+/// <summary>A named accent color selectable in Settings.</summary>
+public sealed class StudioPreset(string name, string accent) : ViewModelBase
 {
     private bool _isSelected;
 
     public string Name { get; } = name;
     public string Accent { get; } = accent;
-    public string Bright { get; } = bright;
     public IBrush Swatch { get; } = new SolidColorBrush(Color.Parse(accent));
     public IBrush CheckBrush { get; } = new SolidColorBrush(ThemeAccentResolver.ContrastingForeground(Color.Parse(accent)));
 
@@ -36,24 +35,22 @@ public sealed class StudioPreset(string name, string accent, string bright) : Vi
 /// <summary>Local appearance preferences. Theme selections stay on this device.</summary>
 public partial class MainWindowViewModel
 {
+    // the three colors in Assets/playroom.svg
     public StudioPreset[] Presets { get; } =
     [
-        new("Default", "#0064FA", "#54A9FF"),
-        new("Iris", "#6646D7", "#BDABFF"),
-        new("Lagoon", "#006E82", "#57D7E8"),
-        new("Amber", "#AC5209", "#FFBE6C"),
-        new("Graphite", "#384659", "#C3CEDE"),
-        .. ColorPresets.Create()
+        new(AppSettings.DefaultPreset, AppSettings.DefaultAccent),
+        new("Pink", "#FF3287"),
+        new("Yellow", "#FECA01"),
     ];
 
-    // the whole accent row in display order: system, palette colors, custom
+    // the whole accent row in display order: system, logo colors, custom
     private object[]? _accentChoices;
     public object[] AccentChoices => _accentChoices ??= [new SystemAccentOption(), .. Presets, new CustomAccentOption()];
 
     private StudioPreset _preset = null!;
     private ICommand? _selectPresetCommand;
 
-    // picks a palette color as the accent
+    // picks a logo color as the accent
     public ICommand SelectPresetCommand => _selectPresetCommand ??= new RelayCommand<StudioPreset>(p =>
     {
         if (p == null) return;
@@ -72,13 +69,13 @@ public partial class MainWindowViewModel
         }
     }
 
-    // accent state: a palette color (Default), the system accent, or a custom hex
+    // accent state: a logo color (Default), the system accent, or a custom hex
     private AccentSource _accentMode;
-    private string _customAccent = "#0064FA";
-    private string _customAccentDraft = "#0064FA";
+    private string _customAccent = AppSettings.DefaultAccent;
+    private string _customAccentDraft = AppSettings.DefaultAccent;
+    private HsvColor _customAccentDraftColor = Color.Parse(AppSettings.DefaultAccent).ToHsv();
     private bool _isCustomAccentEditorOpen;
 
-    public bool IsDefaultPreset => Preset.Name == "Default";
     public bool IsAmoledBlack => ThemePreference == ThemePreference.Black;
     public bool IsDokiTheme => ThemePreference == ThemePreference.Doki;
     public bool ShowsAccentPicker => !IsDokiTheme;
@@ -86,12 +83,12 @@ public partial class MainWindowViewModel
     public bool IsCustomAccentSelected => AccentMode == AccentSource.Custom;
     public bool IsSystemAccentAvailable => ThemeAccentResolver.GetSystemAccentColor() is not null;
 
-    // the system circle shows the OS accent, or the default blue when the OS has none
-    private Color SystemAccentColor => ThemeAccentResolver.GetSystemAccentColor() ?? Color.Parse("#0064FA");
+    // the system circle shows the OS accent, or the logo blue when the OS has none
+    private Color SystemAccentColor => ThemeAccentResolver.GetSystemAccentColor() ?? Color.Parse(AppSettings.DefaultAccent);
     public IBrush SystemAccentBrush => new SolidColorBrush(SystemAccentColor);
     public IBrush SystemAccentCheckBrush => new SolidColorBrush(ThemeAccentResolver.ContrastingForeground(SystemAccentColor));
 
-    public string SystemAccentTip => IsSystemAccentAvailable ? "System accent" : "System accent (unavailable here, uses default blue)";
+    public string SystemAccentTip => IsSystemAccentAvailable ? "System accent" : "System accent (unavailable here, uses playroom blue)";
 
     public string EffectiveAccentHex
     {
@@ -104,7 +101,7 @@ public partial class MainWindowViewModel
                 return $"#{system.R:X2}{system.G:X2}{system.B:X2}";
             }
 
-            return AccentMode == AccentSource.Default ? Preset.Accent : "#0064FA";
+            return AccentMode == AccentSource.Default ? Preset.Accent : AppSettings.DefaultAccent;
         }
     }
 
@@ -134,7 +131,36 @@ public partial class MainWindowViewModel
     public string CustomAccentDraft
     {
         get => _customAccentDraft;
-        set => SetProperty(ref _customAccentDraft, value);
+        set
+        {
+            if (!SetProperty(ref _customAccentDraft, value)) return;
+            // a complete hex moves the picker; half-typed text leaves it alone
+            if (ThemeAccentResolver.TryParseHexColor(value, out var color) && color != _customAccentDraftColor.ToRgb())
+            {
+                SetCustomAccentDraftColor(color.ToHsv());
+            }
+        }
+    }
+
+    // the picker's color; kept as HSV so the hue survives black, white and gray
+    public HsvColor CustomAccentDraftColor
+    {
+        get => _customAccentDraftColor;
+        set
+        {
+            if (!SetCustomAccentDraftColor(value)) return;
+            var color = value.ToRgb();
+            CustomAccentDraft = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        }
+    }
+
+    public IBrush CustomAccentDraftBrush => new SolidColorBrush(_customAccentDraftColor.ToRgb());
+
+    private bool SetCustomAccentDraftColor(HsvColor color)
+    {
+        if (!SetProperty(ref _customAccentDraftColor, color, nameof(CustomAccentDraftColor))) return false;
+        OnPropertyChanged(nameof(CustomAccentDraftBrush));
+        return true;
     }
 
     public bool IsCustomAccentEditorOpen
@@ -150,7 +176,7 @@ public partial class MainWindowViewModel
 
     public bool IsThemeSystem => ThemePreference == ThemePreference.System;
     public bool IsThemeLight => ThemePreference == ThemePreference.Light;
-    public bool IsThemeDark => ThemePreference == ThemePreference.Dark;
+    public bool IsThemeGray => ThemePreference == ThemePreference.Gray;
 
     internal void InitializeAppearanceCommands()
     {
@@ -168,7 +194,7 @@ public partial class MainWindowViewModel
     {
         if (!ThemeAccentResolver.TryParseHexColor(CustomAccentDraft, out var color))
         {
-            ShowStatusError("Enter a hex color like #0064FA.");
+            ShowStatusError("Enter a hex color like #03B6FE.");
             return;
         }
 
@@ -188,7 +214,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(ShowsAccentPicker));
         OnPropertyChanged(nameof(IsThemeSystem));
         OnPropertyChanged(nameof(IsThemeLight));
-        OnPropertyChanged(nameof(IsThemeDark));
+        OnPropertyChanged(nameof(IsThemeGray));
         OnPropertyChanged(nameof(EffectiveAccentHex));
     }
 
@@ -196,7 +222,6 @@ public partial class MainWindowViewModel
     private void OnAccentChanged()
     {
         UpdateSwatchSelections();
-        OnPropertyChanged(nameof(IsDefaultPreset));
         OnPropertyChanged(nameof(IsSystemAccentSelected));
         OnPropertyChanged(nameof(IsCustomAccentSelected));
         OnPropertyChanged(nameof(EffectiveAccentHex));

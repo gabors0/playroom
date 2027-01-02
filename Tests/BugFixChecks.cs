@@ -158,18 +158,18 @@ internal static class BugFixChecks
                 window.GetVisualDescendants().OfType<RadioButton>()
                     .Single(r => r.IsEffectivelyVisible && Equals(r.Content, label));
 
-            vm.ThemePreference = ThemePreference.Dark;
+            vm.ThemePreference = ThemePreference.Gray;
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
-            Check(FindVisibleRadio("Dark").IsChecked == true &&
+            Check(FindVisibleRadio("Gray").IsChecked == true &&
                   FindVisibleRadio("Light").IsChecked != true,
-                "Dark theme pill remains checked after wide->compact->wide switch");
+                "Gray theme pill remains checked after wide->compact->wide switch");
 
             vm.ThemePreference = ThemePreference.Doki;
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             Check(FindVisibleRadio("Doki").IsChecked == true &&
-                  FindVisibleRadio("Dark").IsChecked != true,
+                  FindVisibleRadio("Gray").IsChecked != true,
                 "Doki theme pill remains checked after switching themes");
 
             vm.Background = BackgroundSource.DokiArtwork;
@@ -230,12 +230,12 @@ internal static class BugFixChecks
                 .First(b => b.Name == "InlineSubtitleTrackButton");
 
             var lightDoki = vm.DokiThemes.First(t => !t.Dark);
-            var graphite = vm.Presets.Single(p => p.Name == "Graphite");
+            var yellow = vm.Presets.Single(p => p.Name == "Yellow");
             var bgPath = CreateTinyPng(directory, "bug2-bg.png");
 
-            // 1. Light + Graphite (dark Light-mode accent)
+            // 1. Light + Yellow (darkened on the window, bright on the overlay)
             vm.ThemePreference = ThemePreference.Light;
-            vm.SelectPresetCommand.Execute(graphite);
+            vm.SelectPresetCommand.Execute(yellow);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
 
@@ -266,7 +266,7 @@ internal static class BugFixChecks
                     $"{label}: dark overlay SemiColorBackground0 stays dark ({overlayBg0})");
             }
 
-            AssertOverlayLegible("Light + Graphite");
+            AssertOverlayLegible("Light + Yellow");
 
             // 2. Light Doki theme
             vm.SelectedDokiTheme = lightDoki;
@@ -329,7 +329,7 @@ internal static class BugFixChecks
 
             var themes = new (string Label, ThemePreference Theme, DokiTheme? Doki)[]
             {
-                ("Dark", ThemePreference.Dark, null),
+                ("Gray", ThemePreference.Gray, null),
                 ("Light", ThemePreference.Light, null),
                 ("Black", ThemePreference.Black, null),
                 ("Doki Dark", ThemePreference.Doki, vm.DokiThemes.First(t => t.Dark)),
@@ -551,6 +551,39 @@ internal static class BugFixChecks
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             AssertFitsInsideSettings("Narrow splitter 320px");
+
+            // the accent picker drags to a new color and fits the narrowest pane
+            vm.ThemePreference = ThemePreference.Black;
+            vm.ToggleCustomAccentEditorCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var editor = window.GetVisualDescendants().OfType<StackPanel>()
+                .Single(p => p.Name == "CustomAccentEditor" && p.IsEffectivelyVisible);
+            var settingsView = editor.FindAncestorOfType<ScrollViewer>()!;
+            foreach (var control in editor.Children.Concat(editor.Children.OfType<WrapPanel>().Single().Children))
+            {
+                var right = control.TranslatePoint(new Point(control.Bounds.Width, 0), settingsView)!.Value.X;
+                Check(control.Bounds is { Width: > 0, Height: > 0 } && right <= settingsView.Viewport.Width + 0.5,
+                    $"accent picker {control.GetType().Name} fits a 320px pane ({right:0.#} <= {settingsView.Viewport.Width:0.#})");
+            }
+            editor.BringIntoView();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var hue = editor.Children.OfType<ColorSlider>().Single();
+            // a quarter along, away from the thumb
+            var quarter = hue.TranslatePoint(new Point(hue.Bounds.Width / 4, hue.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(quarter, MouseButton.Left);
+            window.MouseUp(quarter, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Check(Math.Abs(vm.CustomAccentDraftColor.H - 90) < 25,
+                $"clicking the hue slider changes the draft ({vm.CustomAccentDraft}, hue {vm.CustomAccentDraftColor.H:0})");
+            var area = editor.Children.OfType<ColorSpectrum>().Single();
+            var center = area.TranslatePoint(new Point(area.Bounds.Width * .5, area.Bounds.Height * .5), window)!.Value;
+            window.MouseDown(center, MouseButton.Left);
+            window.MouseUp(center, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Check(Math.Abs(vm.CustomAccentDraftColor.S - .5) < .1 && Math.Abs(vm.CustomAccentDraftColor.V - .5) < .1,
+                $"clicking the color area changes the draft ({vm.CustomAccentDraft})");
 
             vm.ClearCustomBackgroundCommand.Execute(null);
             vm.ThemePreference = ThemePreference.System;
@@ -2011,6 +2044,17 @@ internal static class BugFixChecks
         }
     }
 
+    // long enough that a busy machine never hides the controls between a key press and its check
+    private static readonly TimeSpan FullscreenControlsStay = TimeSpan.FromMinutes(1);
+
+    // lets the real idle timer hide the controls now, then keeps the next reveal on screen again
+    private static async Task HideFullscreenControlsAsync(MainWindow window, Panel controls, string step)
+    {
+        window.FullscreenIdleTimeout = TimeSpan.FromMilliseconds(20);
+        await Until(() => !controls.IsVisible, step);
+        window.FullscreenIdleTimeout = FullscreenControlsStay;
+    }
+
     // fullscreen controls stay hidden on keys with no function, and reveal on functional shortcuts
     private static async Task CheckFullscreenControlsOnlyShowForFunctionalKeysAsync(DirectoryInfo directory)
     {
@@ -2022,7 +2066,7 @@ internal static class BugFixChecks
             DataContext = vm,
             Width = 960,
             Height = 560,
-            FullscreenIdleTimeout = TimeSpan.FromMilliseconds(60),
+            FullscreenIdleTimeout = FullscreenControlsStay,
         };
         window.Show();
         try
@@ -2044,8 +2088,8 @@ internal static class BugFixChecks
             Dispatcher.UIThread.RunJobs();
             Check(vm.IsVideoFullscreen && controls.IsVisible, "entering fullscreen shows controls initially");
 
-            async Task WaitHidden(string label) =>
-                await Until(() => !controls.IsVisible, $"fullscreen controls hid before {label}");
+            Task WaitHidden(string label) =>
+                HideFullscreenControlsAsync(window, controls, $"fullscreen controls hid before {label}");
 
             void TapKey(PhysicalKey key, RawInputModifiers mods = RawInputModifiers.None)
             {
@@ -2229,7 +2273,7 @@ internal static class BugFixChecks
             DataContext = vm,
             Width = 960,
             Height = 560,
-            FullscreenIdleTimeout = TimeSpan.FromMilliseconds(60),
+            FullscreenIdleTimeout = FullscreenControlsStay,
         };
         window.Show();
         try
@@ -2305,7 +2349,7 @@ internal static class BugFixChecks
                 AssertTabStaysVisible($"{mode} controls visible");
 
                 // controls auto-hidden: Tab and Shift+Tab never reach covered controls or reveal controls
-                await Until(() => !controls.IsVisible, $"{mode}: controls auto-hid");
+                await HideFullscreenControlsAsync(window, controls, $"{mode}: controls auto-hid");
                 AssertTabStaysVisible($"{mode} controls hidden");
                 Check(!controls.IsVisible, $"{mode}: Tab/Shift+Tab kept hidden controls hidden");
 
@@ -2323,7 +2367,7 @@ internal static class BugFixChecks
             Dispatcher.UIThread.RunJobs();
             vm.VideoViewMode = VideoViewMode.Fullscreen;
             Dispatcher.UIThread.RunJobs();
-            await Until(() => !controls.IsVisible, "compact fullscreen controls auto-hid");
+            await HideFullscreenControlsAsync(window, controls, "compact fullscreen controls auto-hid");
             AssertTabStaysVisible("compact fullscreen hidden");
 
             // exiting back to inline restores main desktop controls to visible & focusable
@@ -2461,7 +2505,7 @@ internal static class BugFixChecks
         }
     }
 
-    private sealed class TestMediaPlayer : IMediaPlayer
+    internal sealed class TestMediaPlayer : IMediaPlayer
     {
         public bool IsAvailable => true;
         public string? UnavailableReason => null;

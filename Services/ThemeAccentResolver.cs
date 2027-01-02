@@ -2,11 +2,12 @@ using System;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
+using playroom.Models;
 
 namespace playroom.Services;
 
 /// <summary>
-/// Parses, normalizes, and resolves accent colors for the Default theme.
+/// Parses, normalizes, and resolves accent colors.
 /// </summary>
 public static class ThemeAccentResolver
 {
@@ -39,7 +40,7 @@ public static class ThemeAccentResolver
     }
 
     // returns uppercase #RRGGBB when valid, or fallback otherwise
-    public static string NormalizeHex(string? input, string fallback = "#0064FA")
+    public static string NormalizeHex(string? input, string fallback = AppSettings.DefaultAccent)
     {
         return TryParseHexColor(input, out var color)
             ? $"#{color.R:X2}{color.G:X2}{color.B:X2}"

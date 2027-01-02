@@ -20,6 +20,9 @@ sealed partial class Program
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
+#pragma warning disable AVALONIA_X11_CSD // without this, Avalonia ignores custom title bars on Linux
+            .With(new X11PlatformOptions { EnableDrawnDecorations = true })
+#pragma warning restore AVALONIA_X11_CSD
 #if DEBUG
             .WithDeveloperTools()
 #endif

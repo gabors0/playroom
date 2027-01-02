@@ -43,9 +43,9 @@ internal static class ThemeAccentChecks
             "NormalizeHex adds hash and uppercases trimmed RRGGBB");
         Check(ThemeAccentResolver.NormalizeHex("#16A34A") == "#16A34A",
             "NormalizeHex preserves canonical #RRGGBB");
-        Check(ThemeAccentResolver.NormalizeHex("") == "#0064FA",
+        Check(ThemeAccentResolver.NormalizeHex("") == "#03B6FE",
             "NormalizeHex falls back to default on empty input");
-        Check(ThemeAccentResolver.NormalizeHex("blue") == "#0064FA",
+        Check(ThemeAccentResolver.NormalizeHex("blue") == "#03B6FE",
             "NormalizeHex falls back to default on invalid input");
         Check(ThemeAccentResolver.NormalizeHex("#fff", "#6646D7") == "#6646D7",
             "NormalizeHex honors explicit fallback on invalid input");

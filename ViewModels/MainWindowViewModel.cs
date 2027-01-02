@@ -119,7 +119,21 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // shows technical media quality readout next to the title in the status bar
+    // macOS keeps its own title bar
+    public bool CanDrawTitleBar { get; } = OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+
+    public bool UseSystemTitleBar
+    {
+        get => _settings.SystemTitleBar;
+        set
+        {
+            if (_settings.SystemTitleBar == value) return;
+            SaveSettings(_settings with { SystemTitleBar = value });
+            OnPropertyChanged();
+        }
+    }
+
+    // shows technical media quality readout in the status bar
     private bool _showMediaQuality;
 
     public bool ShowMediaQuality
@@ -827,7 +841,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // switches avalonia between system, light, dark, and black themes
+    // switches avalonia between system, light, gray, and black themes
     private void ApplyTheme(ThemePreference preference)
     {
         if (Application.Current is null)
@@ -843,7 +857,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Application.Current.RequestedThemeVariant = preference switch
         {
-            ThemePreference.Dark or ThemePreference.Black => ThemeVariant.Dark,
+            ThemePreference.Gray or ThemePreference.Black => ThemeVariant.Dark,
             ThemePreference.Light => ThemeVariant.Light,
             _ => ThemeVariant.Default,
         };

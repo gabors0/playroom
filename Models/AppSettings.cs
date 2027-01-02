@@ -1,3 +1,7 @@
+using System;
+using System.Linq;
+using playroom.Services;
+
 namespace playroom.Models;
 
 /// <summary>
@@ -28,7 +32,10 @@ public sealed record AppSettings(
     RoomRole NewMemberRole = RoomRole.Admin,
     NameColor NameColor = NameColor.Auto,
     bool UpdateAutomatically = true,
-    bool SystemTitleBar = false)
+    bool SystemTitleBar = false,
+    string SubtitleFont = AppSettings.DefaultSubtitleFont,
+    string SubtitleBackgroundColor = AppSettings.DefaultSubtitleBackgroundColor,
+    int SubtitleBackgroundOpacity = AppSettings.DefaultSubtitleBackgroundOpacity)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
     // the logo's blue, used until another accent is picked
@@ -37,6 +44,70 @@ public sealed record AppSettings(
     public const int DefaultSubtitleScale = 100;
     public const int MinSubtitleScale = 50;
     public const int MaxSubtitleScale = 200;
+    public const string DefaultSubtitleFont = "";
+    public const int MaxSubtitleFontLength = 100;
+    public const string DefaultSubtitleBackgroundColor = "#000000";
+    public const int DefaultSubtitleBackgroundOpacity = 0;
+    public const int MinSubtitleBackgroundOpacity = 0;
+    public const int MaxSubtitleBackgroundOpacity = 100;
+    public const int DefaultEnabledSubtitleBackgroundOpacity = 75;
+
+    // returns the normalized local subtitle styling snapshot
+    public SubtitleStyle ToSubtitleStyle() =>
+        new SubtitleStyle(SubtitleScale, SubtitleFont, SubtitleBackgroundColor, SubtitleBackgroundOpacity).Normalize();
+}
+
+/// <summary>
+/// Local styling applied to plain-text subtitles (SRT, WebVTT) rendered by LibVLC.
+/// </summary>
+public sealed record SubtitleStyle(
+    int Scale = AppSettings.DefaultSubtitleScale,
+    string Font = AppSettings.DefaultSubtitleFont,
+    string BackgroundColor = AppSettings.DefaultSubtitleBackgroundColor,
+    int BackgroundOpacity = AppSettings.DefaultSubtitleBackgroundOpacity)
+{
+    public static SubtitleStyle Default { get; } = new();
+
+    // LibVLC freetype-background-opacity uses 0..255 alpha
+    public int BackgroundOpacityByte =>
+        (int)Math.Round(Math.Clamp(BackgroundOpacity, AppSettings.MinSubtitleBackgroundOpacity, AppSettings.MaxSubtitleBackgroundOpacity) * 255.0 / 100.0);
+
+    // LibVLC freetype-background-color uses 24-bit RGB integer
+    public int BackgroundColorRgb =>
+        ThemeAccentResolver.TryParseHexColor(BackgroundColor, out var color)
+            ? (color.R << 16) | (color.G << 8) | color.B
+            : 0;
+
+    // normalizes all fields into valid ranges
+    public SubtitleStyle Normalize() => new(
+        Scale: Math.Clamp(Scale, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale),
+        Font: NormalizeFont(Font),
+        BackgroundColor: ThemeAccentResolver.NormalizeHex(BackgroundColor, AppSettings.DefaultSubtitleBackgroundColor),
+        BackgroundOpacity: Math.Clamp(BackgroundOpacity, AppSettings.MinSubtitleBackgroundOpacity, AppSettings.MaxSubtitleBackgroundOpacity));
+
+    // true when both styles emit identical LibVLC startup flags
+    public bool MatchesLibVlcOptions(SubtitleStyle other)
+    {
+        var a = Normalize();
+        var b = other.Normalize();
+        if (a.Scale != b.Scale ||
+            !string.Equals(a.Font, b.Font, StringComparison.Ordinal) ||
+            a.BackgroundOpacityByte != b.BackgroundOpacityByte)
+        {
+            return false;
+        }
+
+        return a.BackgroundOpacityByte == 0 || a.BackgroundColorRgb == b.BackgroundColorRgb;
+    }
+
+    // strips whitespace and rejects control characters or overly long font names
+    public static string NormalizeFont(string? font)
+    {
+        var trimmed = font?.Trim() ?? "";
+        return trimmed.Length is > 0 and <= AppSettings.MaxSubtitleFontLength && !trimmed.Any(char.IsControl)
+            ? trimmed
+            : AppSettings.DefaultSubtitleFont;
+    }
 }
 
 /// <summary>

@@ -149,6 +149,13 @@ public sealed class JsonSettingsService
                 SubtitleScale = stored.SubtitleScale <= 0
                     ? AppSettings.DefaultSubtitleScale
                     : Math.Clamp(stored.SubtitleScale, AppSettings.MinSubtitleScale, AppSettings.MaxSubtitleScale),
+                SubtitleFont = SubtitleStyle.NormalizeFont(stored.SubtitleFont),
+                SubtitleBackgroundColor = ThemeAccentResolver.NormalizeHex(
+                    stored.SubtitleBackgroundColor, AppSettings.DefaultSubtitleBackgroundColor),
+                SubtitleBackgroundOpacity = Math.Clamp(
+                    stored.SubtitleBackgroundOpacity,
+                    AppSettings.MinSubtitleBackgroundOpacity,
+                    AppSettings.MaxSubtitleBackgroundOpacity),
             };
         }
         catch (IOException)

@@ -1512,54 +1512,6 @@
                             </Grid>
                         </Grid>
 
-                        <!-- general -> subtitle size -->
-                        <Grid ColumnDefinitions="100,*"
-                              ColumnSpacing="16">
-                            <Label Grid.Column="0"
-                                   Content="Subtitle size"
-                                   Classes="muted"
-                                   Padding="0"
-                                   Margin="0 4 0 0"
-                                   VerticalAlignment="Top" />
-                            <StackPanel Grid.Column="1"
-                                        Spacing="4">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" MaxWidth="320" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid Grid.Column="0"
-                                          ColumnDefinitions="*,Auto,Auto,Auto"
-                                          ColumnSpacing="8">
-                                        <Slider Grid.Column="0"
-                                                Minimum="50"
-                                                Maximum="200"
-                                                SmallChange="10"
-                                                LargeChange="25"
-                                                Value="{Binding SubtitleScale, Mode=TwoWay}"
-                                                VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding SubtitleScaleText}"
-                                                   FontFeatures="tnum"
-                                                   FontSize="12"
-                                                   MinWidth="40"
-                                                   TextAlignment="Right"
-                                                   VerticalAlignment="Center" />
-                                        <Button x:Name="SubtitleResetButton"
-                                                Grid.Column="2"
-                                                Content="Reset"
-                                                Command="{Binding ResetSubtitleScaleCommand}"
-                                                IsVisible="{Binding CanResetSubtitleScale}"
-                                                Padding="8 3"
-                                                MinHeight="0"
-                                                FontSize="11"
-                                                VerticalAlignment="Center" />
-                                        <views:InfoTip Grid.Column="3"
-                                                       Text="Scales text captions (SRT, WebVTT) from the next video start. Styled ASS tracks keep their own size." />
-                                    </Grid>
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-
                         <!-- general -> username (hidden in local mode) -->
                         <Grid ColumnDefinitions="100,*"
                               ColumnSpacing="16"
@@ -1650,6 +1602,251 @@
                                            Foreground="{DynamicResource SemiColorSuccess}"
                                            FontSize="12"
                                            VerticalAlignment="Center" />
+                            </Grid>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- subtitles: size, font, background color and opacity -->
+                    <Grid ColumnDefinitions="*,Auto"
+                          Margin="0 12 0 0">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
+                            <TextBlock Text="Subtitles"
+                                       FontSize="16"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <views:InfoTip Text="Applies immediately to text captions (SRT, WebVTT). Styled ASS tracks keep their own formatting." />
+                        </StackPanel>
+                        <Button x:Name="SubtitleResetButton"
+                                Grid.Column="1"
+                                Content="Reset"
+                                Command="{Binding ResetSubtitleStyleCommand}"
+                                IsVisible="{Binding CanResetSubtitleStyle}"
+                                Padding="8 3"
+                                MinHeight="0"
+                                FontSize="11"
+                                VerticalAlignment="Center" />
+                    </Grid>
+                    <Border Height="1"
+                            Background="{DynamicResource SemiColorBorder}" />
+                    <StackPanel Spacing="14">
+                        <!-- subtitles -> live preview -->
+                        <Border x:Name="SubtitlePreviewBackdrop"
+                                CornerRadius="6"
+                                Padding="12 10"
+                                Background="#6E7480"
+                                BorderBrush="{DynamicResource SemiColorBorder}"
+                                BorderThickness="1"
+                                MinHeight="52">
+                            <Border HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="3"
+                                    Padding="8 3"
+                                    Background="{Binding SubtitlePreviewBackgroundBrush}">
+                                <TextBlock Text="Sample subtitle text"
+                                           Foreground="White"
+                                           FontFamily="{Binding SubtitlePreviewFontFamily}"
+                                           FontSize="{Binding SubtitlePreviewFontSize}"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </Border>
+                        </Border>
+
+                        <!-- subtitles -> size -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Size"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <Grid Grid.Column="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MaxWidth="320" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0"
+                                      ColumnDefinitions="*,Auto"
+                                      ColumnSpacing="8">
+                                    <Slider Grid.Column="0"
+                                            Minimum="50"
+                                            Maximum="200"
+                                            SmallChange="10"
+                                            LargeChange="25"
+                                            Value="{Binding SubtitleScale, Mode=TwoWay}"
+                                            VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding SubtitleScaleText}"
+                                               FontFeatures="tnum"
+                                               FontSize="12"
+                                               MinWidth="40"
+                                               TextAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Grid>
+                        </Grid>
+
+                        <!-- subtitles -> font -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Font"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <Grid Grid.Column="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MaxWidth="320" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="SubtitleFontComboBox"
+                                          Grid.Column="0"
+                                          HorizontalAlignment="Stretch"
+                                          MaxDropDownHeight="280"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                          ItemsSource="{Binding SubtitleFonts}"
+                                          SelectedItem="{Binding SelectedSubtitleFont, Mode=TwoWay}">
+                                    <ComboBox.Styles>
+                                        <Style Selector="ComboBoxItem">
+                                            <Setter Property="MaxWidth" Value="316" />
+                                        </Style>
+                                    </ComboBox.Styles>
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SubtitleFontOption">
+                                            <TextBlock Text="{Binding Label}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </Grid>
+                        </Grid>
+
+                        <!-- subtitles -> background color -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Background"
+                                   Classes="muted"
+                                   Padding="0"
+                                   Margin="0 6 0 0"
+                                   VerticalAlignment="Top" />
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <ItemsControl ItemsSource="{Binding SubtitleBackgroundChoices}"
+                                              MaxWidth="306"
+                                              HorizontalAlignment="Left">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.DataTemplates>
+                                        <DataTemplate x:DataType="vm:SubtitleColorPreset">
+                                            <Border Margin="0 0 4 4"
+                                                    Classes="swatchRing"
+                                                    Classes.selected="{Binding IsSelected}">
+                                                <Button Padding="0"
+                                                        Width="22"
+                                                        Height="22"
+                                                        MinWidth="0"
+                                                        MinHeight="0"
+                                                        CornerRadius="11"
+                                                        BorderBrush="{DynamicResource SemiColorBorder}"
+                                                        BorderThickness="1"
+                                                        Background="{Binding Swatch}"
+                                                        ToolTip.Tip="{Binding Name}"
+                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectSubtitleBackgroundColorCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <PathIcon Width="11"
+                                                              Height="11"
+                                                              Data="{StaticResource CheckmarkRegular}"
+                                                              Foreground="{Binding CheckBrush}"
+                                                              IsVisible="{Binding IsSelected}" />
+                                                </Button>
+                                            </Border>
+                                        </DataTemplate>
+                                        <DataTemplate x:DataType="vm:CustomSubtitleBackgroundOption">
+                                            <Border Margin="0 0 4 4"
+                                                    Classes="swatchRing"
+                                                    Classes.selected="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsCustomSubtitleBackgroundSelected}">
+                                                <Button Padding="0"
+                                                        Width="22"
+                                                        Height="22"
+                                                        MinWidth="0"
+                                                        MinHeight="0"
+                                                        CornerRadius="11"
+                                                        BorderBrush="{DynamicResource SemiColorBorder}"
+                                                        BorderThickness="1"
+                                                        Background="{DynamicResource SemiColorFill1}"
+                                                        ToolTip.Tip="Custom background color"
+                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).ToggleCustomSubtitleBackgroundEditorCommand}">
+                                                    <Panel>
+                                                        <Ellipse Width="20"
+                                                                 Height="20"
+                                                                 Fill="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SubtitleBackgroundSwatchBrush}"
+                                                                 IsVisible="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsCustomSubtitleBackgroundSelected}" />
+                                                        <PathIcon Width="11"
+                                                                  Height="11"
+                                                                  Data="{StaticResource CheckmarkRegular}"
+                                                                  Foreground="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SubtitleBackgroundCustomCheckBrush}"
+                                                                  IsVisible="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsCustomSubtitleBackgroundSelected}" />
+                                                        <PathIcon Width="10"
+                                                                  Height="10"
+                                                                  Data="{StaticResource AddRegular}"
+                                                                  Foreground="{DynamicResource SemiColorText0}"
+                                                                  IsVisible="{Binding !$parent[ItemsControl].((vm:MainWindowViewModel)DataContext).IsCustomSubtitleBackgroundSelected}" />
+                                                    </Panel>
+                                                </Button>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.DataTemplates>
+                                </ItemsControl>
+                                <StackPanel Orientation="Horizontal" Spacing="8"
+                                            IsVisible="{Binding IsCustomSubtitleBackgroundEditorOpen}">
+                                    <TextBox Text="{Binding CustomSubtitleBackgroundDraft, Mode=TwoWay}"
+                                             Width="104"
+                                             MaxLength="7"
+                                             FontFamily="monospace"
+                                             PlaceholderText="#000000">
+                                        <TextBox.KeyBindings>
+                                            <KeyBinding Gesture="Enter"
+                                                        Command="{Binding SaveCustomSubtitleBackgroundCommand}" />
+                                        </TextBox.KeyBindings>
+                                    </TextBox>
+                                    <Button Content="Apply"
+                                            Classes="Primary"
+                                            Command="{Binding SaveCustomSubtitleBackgroundCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- subtitles -> background opacity -->
+                        <Grid ColumnDefinitions="100,*"
+                              ColumnSpacing="16">
+                            <Label Grid.Column="0"
+                                   Content="Opacity"
+                                   Classes="muted"
+                                   Padding="0"
+                                   VerticalAlignment="Center" />
+                            <Grid Grid.Column="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MaxWidth="320" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0"
+                                      ColumnDefinitions="*,Auto"
+                                      ColumnSpacing="8">
+                                    <Slider Grid.Column="0"
+                                            Minimum="0"
+                                            Maximum="100"
+                                            SmallChange="5"
+                                            LargeChange="25"
+                                            Value="{Binding SubtitleBackgroundOpacity, Mode=TwoWay}"
+                                            VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SubtitleBackgroundOpacityText"
+                                               Grid.Column="1"
+                                               Text="{Binding SubtitleBackgroundOpacityText}"
+                                               FontFeatures="tnum"
+                                               FontSize="12"
+                                               MinWidth="40"
+                                               TextAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                </Grid>
                             </Grid>
                         </Grid>
                     </StackPanel>

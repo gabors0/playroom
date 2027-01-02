@@ -1141,6 +1141,12 @@ public sealed class PlayerViewModel : ViewModelBase, IDisposable
         _mediaPlayer.SetSubtitleScale(clamped);
     }
 
+    public void SetSubtitleStyle(SubtitleStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        _mediaPlayer.SetSubtitleStyle(style.Normalize());
+    }
+
     public void ToggleSubtitles()
     {
         if (!HasSubtitleTracks)

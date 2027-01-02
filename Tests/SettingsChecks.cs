@@ -99,27 +99,102 @@ internal static class SettingsChecks
         File.WriteAllText(path, "{");
         Check(settings.Load() == new AppSettings() with { AppearanceVersion = 2 }, "truncated preferences recover without crashing");
         File.WriteAllText(path, """
-            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color","SubtitleScale":-10}
+            {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color","SubtitleScale":-10,"SubtitleFont":"Bad\nFont","SubtitleBackgroundColor":"nope","SubtitleBackgroundOpacity":-20}
             """);
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
             Check(vm.UserName == "Guest" && vm.ThemePreference == ThemePreference.Black && vm.IsLocalMode &&
                   !vm.HasSignalingService && vm.Preset == vm.Presets[0] && vm.Preset.Name == "Blue" &&
                   vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#03B6FE" &&
-                  vm.SubtitleScale == AppSettings.DefaultSubtitleScale && !vm.CanResetSubtitleScale,
+                  vm.SubtitleScale == AppSettings.DefaultSubtitleScale && !vm.CanResetSubtitleScale &&
+                  vm.SubtitleFont == AppSettings.DefaultSubtitleFont &&
+                  vm.SubtitleBackgroundColor == AppSettings.DefaultSubtitleBackgroundColor &&
+                  vm.SubtitleBackgroundOpacity == AppSettings.DefaultSubtitleBackgroundOpacity &&
+                  !vm.CanResetSubtitleStyle,
                 "bad fields fall back independently while local mode survives");
             Check(!vm.Player.IsEngineAvailable && vm.Player.EngineWarning.Length != 0, "missing engine has an explanation");
             vm.SubtitleScale = 150;
             Check(vm.SubtitleScale == 150 && vm.SubtitleScaleText == "150%" && vm.CanResetSubtitleScale &&
-                  settings.Load().SubtitleScale == 150,
+                  vm.CanResetSubtitleStyle && settings.Load().SubtitleScale == 150,
                 "subtitle size persists and enables reset");
             vm.ResetSubtitleScaleCommand.Execute(null);
             Check(vm.SubtitleScale == 100 && !vm.CanResetSubtitleScale && settings.Load().SubtitleScale == 100,
                 "resetting subtitle size restores 100%");
+
+            // picking a subtitle background swatch while opacity is 0% auto-enables visible opacity
+            var navy = vm.SubtitleBackgroundPresets.Single(p => p.Name == "Navy");
+            vm.SelectSubtitleBackgroundColorCommand.Execute(navy);
+            Check(vm.SubtitleBackgroundColor == "#0F172A" &&
+                  vm.SubtitleBackgroundOpacity == AppSettings.DefaultEnabledSubtitleBackgroundOpacity &&
+                  vm.SubtitleBackgroundOpacityText == "75%" &&
+                  vm.CanResetSubtitleStyle &&
+                  settings.Load() is { SubtitleBackgroundColor: "#0F172A", SubtitleBackgroundOpacity: 75 },
+                "picking a subtitle background swatch at 0% auto-enables 75% opacity and persists");
+
+            // changing background opacity and font persists and keeps custom font option selectable
+            vm.SubtitleBackgroundOpacity = 40;
+            vm.SelectSubtitleBackgroundColorCommand.Execute(vm.SubtitleBackgroundPresets.Single(p => p.Name == "Forest"));
+            Check(vm.SubtitleBackgroundColor == "#052E16" && vm.SubtitleBackgroundOpacity == 40,
+                "switching subtitle background swatch preserves non-zero opacity");
+            vm.SubtitleFont = "Fira Sans";
+            Check(vm.SubtitleFont == "Fira Sans" && vm.SelectedSubtitleFont?.Value == "Fira Sans" &&
+                  settings.Load().SubtitleFont == "Fira Sans",
+                "subtitle font persists and syncs ComboBox selection");
+
+            // custom subtitle background hex validation and save
+            vm.ToggleCustomSubtitleBackgroundEditorCommand.Execute(null);
+            vm.CustomSubtitleBackgroundDraft = "not-hex";
+            vm.SaveCustomSubtitleBackgroundCommand.Execute(null);
+            Check(vm.HasStatusError && vm.SubtitleBackgroundColor == "#052E16",
+                "invalid custom subtitle background hex is rejected");
+            vm.CustomSubtitleBackgroundDraft = "112233";
+            vm.SaveCustomSubtitleBackgroundCommand.Execute(null);
+            Check(!vm.HasStatusError && vm.SubtitleBackgroundColor == "#112233" &&
+                  vm.IsCustomSubtitleBackgroundSelected && !vm.IsCustomSubtitleBackgroundEditorOpen &&
+                  settings.Load().SubtitleBackgroundColor == "#112233",
+                "valid custom subtitle background hex normalizes, selects custom ring, and persists");
+
+            vm.ResetSubtitleStyleCommand.Execute(null);
+            Check(vm.SubtitleScale == AppSettings.DefaultSubtitleScale &&
+                  vm.SubtitleFont == AppSettings.DefaultSubtitleFont &&
+                  vm.SubtitleBackgroundColor == AppSettings.DefaultSubtitleBackgroundColor &&
+                  vm.SubtitleBackgroundOpacity == AppSettings.DefaultSubtitleBackgroundOpacity &&
+                  !vm.CanResetSubtitleStyle &&
+                  settings.Load() is
+                  {
+                      SubtitleScale: AppSettings.DefaultSubtitleScale,
+                      SubtitleFont: AppSettings.DefaultSubtitleFont,
+                      SubtitleBackgroundColor: AppSettings.DefaultSubtitleBackgroundColor,
+                      SubtitleBackgroundOpacity: AppSettings.DefaultSubtitleBackgroundOpacity,
+                  },
+                "resetting subtitle style restores all subtitle defaults");
         }
-        File.WriteAllText(path, """{"SubtitleScale":999}""");
-        Check(settings.Load().SubtitleScale == AppSettings.MaxSubtitleScale,
-            "out-of-range subtitle size clamps to maximum");
+        File.WriteAllText(path, """{"SubtitleScale":999,"SubtitleFont":"Custom Test Font","SubtitleBackgroundColor":"ff8800","SubtitleBackgroundOpacity":250}""");
+        Check(settings.Load() is
+            {
+                SubtitleScale: AppSettings.MaxSubtitleScale,
+                SubtitleFont: "Custom Test Font",
+                SubtitleBackgroundColor: "#FF8800",
+                SubtitleBackgroundOpacity: AppSettings.MaxSubtitleBackgroundOpacity,
+            },
+            "out-of-range subtitle settings clamp and normalize cleanly");
+
+        // LibVLC subtitle CLI option generation
+        var defaultOpts = LibVlcMediaPlayer.BuildLibVlcOptions(SubtitleStyle.Default);
+        Check(!defaultOpts.Any(o => o.StartsWith("--sub-text-scale=", StringComparison.Ordinal)) &&
+              !defaultOpts.Any(o => o.StartsWith("--freetype-", StringComparison.Ordinal)),
+            "default subtitle style omits optional scale and freetype flags");
+        var customOpts = LibVlcMediaPlayer.BuildLibVlcOptions(new SubtitleStyle(135, "DejaVu Sans", "#112233", 50));
+        Check(customOpts.Contains("--sub-text-scale=135") &&
+              customOpts.Contains("--freetype-font=DejaVu Sans") &&
+              customOpts.Contains("--freetype-background-opacity=128") &&
+              customOpts.Contains($"--freetype-background-color={0x112233}"),
+            "custom subtitle style emits exact LibVLC scale, font, opacity, and RGB flags");
+        var noFreetypeOpts = LibVlcMediaPlayer.BuildLibVlcOptions(
+            new SubtitleStyle(135, "DejaVu Sans", "#112233", 50), includeFreetypeOptions: false);
+        Check(noFreetypeOpts.Contains("--sub-text-scale=135") &&
+              !noFreetypeOpts.Any(o => o.StartsWith("--freetype-", StringComparison.Ordinal)),
+            "fallback without freetype keeps scale while omitting freetype flags");
 
         // Black (AMOLED) theme, custom accent, AudioOnly, and Doki / background image persistence
         settings.Save(new AppSettings("Listener", ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "e11d48",

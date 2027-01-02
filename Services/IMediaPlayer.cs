@@ -71,4 +71,6 @@ public interface IMediaPlayer : IDisposable
     void SetSubtitleScale(int scalePercent)
     {
     }
+
+    void SetSubtitleStyle(SubtitleStyle style) => SetSubtitleScale(style.Scale);
 }

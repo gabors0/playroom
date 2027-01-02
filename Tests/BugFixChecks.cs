@@ -412,7 +412,7 @@ internal static class BugFixChecks
                   dismissRight <= window.ClientSize.Width + 0.5,
                 $"error dismiss button stays inside 520px window (right={dismissRight:0.#} <= {window.ClientSize.Width:0.#})");
 
-            // clear error and verify long NowPlayingText + MediaQuality badge + UpdateStatusBadge stay in bounds
+            // the playback message takes priority when the quality and update badges compete for space
             vm.ClearStatusError();
             vm.ShowMediaQuality = true;
             vm.SetLocalMode(true);
@@ -420,19 +420,32 @@ internal static class BugFixChecks
             await vm.AddLocalFilesAsync([longFile]);
             vm.Player.PlayPauseCommand.Execute(null);
             player.RaiseQuality(new MediaQualityInfo(
-                IsVideo: true, VideoCodec: "H.264", VideoWidth: 3840, VideoHeight: 2160,
+                IsVideo: true, VideoCodec: "H.264", VideoWidth: 1920, VideoHeight: 1080,
                 FrameRate: 60, AudioCodec: "FLAC", IsLossless: true,
                 SampleRateHz: 48000, BitsPerSample: 24, AudioBitrateKbps: 1411));
+            vm.Player.RoomWaitingText = "Waiting for Alex";
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
 
+            var state = window.FindControl<TextBlock>("StatusPlaybackState")!;
             var qualityRight = qualityBadge.TranslatePoint(new Point(qualityBadge.Bounds.Width, 0), window)!.Value.X;
-            Check(qualityBadge.IsEffectivelyVisible && qualityRight <= window.ClientSize.Width + 0.5,
-                $"MediaQuality badge stays inside 520px window (right={qualityRight:0.#} <= {window.ClientSize.Width:0.#})");
+            var updateLeft = updateBadge.TranslatePoint(default, window)!.Value.X;
+            Check(state.IsEffectivelyVisible && qualityBadge.Bounds.Width > 0 && qualityRight <= updateLeft + 0.5,
+                "playback state and quality badge fit before the update notice at 520px");
             Check(statusText.Bounds.Width >= 70,
-                $"StatusText stays visible alongside NowPlaying + MediaQuality + UpdateBadge ({statusText.Bounds.Width:0.#}px)");
+                $"StatusText stays visible alongside playback and update details ({statusText.Bounds.Width:0.#}px)");
+
+            vm.Player.RoomWaitingText = "";
+            window.Width = 960;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var qualityText = (TextBlock)qualityBadge.Child!;
+            Check(qualityBadge.IsEffectivelyVisible && qualityBadge.Bounds.Width > 150 &&
+                  qualityText.TextLayout.TextLines.All(line => !line.HasCollapsed),
+                $"full quality summary fits at 960px ({qualityBadge.Bounds.Width:0.#}px, {qualityText.Text})");
 
             // clear update notice and check again with long error
+            window.Width = 520;
             vm.DismissUpdateCommand.Execute(null);
             player.RaiseError(new string('E', 240));
             Dispatcher.UIThread.RunJobs();

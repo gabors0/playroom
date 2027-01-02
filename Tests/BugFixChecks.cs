@@ -396,7 +396,7 @@ internal static class BugFixChecks
 
             // trigger a long error alongside an update notice on the narrowest supported window (520px)
             vm.UpdateFetcher = (_, _) => Task.FromResult<UpdateInfo?>(
-                new UpdateInfo("v9.9.9", "https://github.com/gabors0/playroom/releases/tag/v9.9.9", IsPrerelease: true));
+                new UpdateInfo("v9.9.9", "https://github.com/type-3-fun-studio/playroom/releases/tag/v9.9.9", IsPrerelease: true, []));
             await vm.CheckForUpdatesAsync(userInitiated: false);
             player.RaiseError(new string('E', 240));
             Dispatcher.UIThread.RunJobs();

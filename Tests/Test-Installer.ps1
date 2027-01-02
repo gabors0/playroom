@@ -34,6 +34,8 @@ function Invoke-Silent([string] $File, [string] $Step, [string[]] $Options) {
     }
 }
 
+function Get-InstalledApp { Get-Process playroom -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Select-Object -First 1 }
+
 try {
     Invoke-Silent $Installer 'install' @('/CURRENTUSER', "/DIR=`"$folder`"")
     foreach ($name in 'playroom.exe', 'datachannel.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
@@ -52,10 +54,16 @@ try {
     $stale = Join-Path $folder 'libvlc/win-x64/plugins/stale_plugin.dll'
     Set-Content -LiteralPath $stale -Value 'old'
     Remove-Item -LiteralPath (Join-Path $folder 'LICENSE')
+    if (Get-InstalledApp) { throw 'A silent install opened the app' }
     $app = Start-Process $exe -PassThru
     if ($app.WaitForExit(8000)) { throw "The installed app exited with code $($app.ExitCode)" }
-    Invoke-Silent $Installer 'update' @('/CURRENTUSER')
+    Invoke-Silent $Installer 'update' @('/CURRENTUSER', '/relaunch=1')
     if (!$app.WaitForExit(5000)) { throw 'The update left the old app running' }
+    # the app updates itself with these options and expects to be opened again
+    for ($i = 0; !($app = Get-InstalledApp) -and $i -lt 40; $i++) { Start-Sleep -Milliseconds 250 }
+    if (!$app) { throw 'The update did not open the new app' }
+    $app.Kill()
+    $app.WaitForExit()
     if (!(Test-Path -LiteralPath (Join-Path $folder 'LICENSE'))) { throw 'The update did not reuse the install folder' }
     if (Test-Path -LiteralPath $stale) { throw 'The update kept an old VLC plugin' }
     if (!(Test-Path -LiteralPath $marker)) { throw 'The update removed user data' }

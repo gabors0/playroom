@@ -18,13 +18,20 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            var updateInstaller = UpdateInstallers.Detect();
             var mainViewModel = new MainWindowViewModel(
                 () => desktop.Shutdown(),
                 new LibVlcMediaPlayer(),
                 new JsonSettingsService(),
                 OsMediaFactory.CreateBackend(),
-                OsMediaFactory.CreateInhibitor());
-            desktop.Exit += (_, _) => mainViewModel.Dispose();
+                OsMediaFactory.CreateInhibitor(),
+                updateInstaller);
+            desktop.Exit += (_, _) =>
+            {
+                mainViewModel.Dispose();
+                // start the updated app only after this one let go of its room and player
+                updateInstaller?.LaunchIfRequested();
+            };
 
             desktop.MainWindow = new MainWindow
             {

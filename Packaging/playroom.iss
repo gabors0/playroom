@@ -71,3 +71,12 @@ Name: "{autodesktop}\playroom"; Filename: "{app}\playroom.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\playroom.exe"; Description: "{cm:LaunchProgram,playroom}"; Flags: nowait postinstall skipifsilent
+; the app passes /relaunch=1 when it updates itself (Services/InnoInstaller.cs). an update for all users
+; runs as admin, but the app shouldn't
+Filename: "{app}\playroom.exe"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
+
+[Code]
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;

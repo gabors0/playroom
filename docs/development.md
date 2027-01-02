@@ -74,6 +74,10 @@ To check an installer on Windows, run the following. It installs, updates a runn
 pwsh -File Tests/Test-Installer.ps1 playroom-win-x64-setup.exe
 ```
 
+Installed copies update themselves from these releases. They look for `playroom-linux-x64.AppImage` and `playroom-win-x64-setup.exe`, so keep those names. On Windows the app runs the new installer with `/SILENT /relaunch=1`, which opens playroom again afterwards.
+
+Another kind of install can update itself by implementing `IUpdateInstaller` and returning it from `UpdateInstallers.Detect()`. To run only the updater checks, append `-- --updates` to the integration test command.
+
 ## Project layout
 
 ```text
@@ -97,6 +101,11 @@ Services/
   IMediaPlayer.cs            Playback engine abstraction
   JsonSettingsService.cs     Loads and saves local settings
   AppPaths.cs                Resolves per-user data and cache paths
+  UpdateChecker.cs           Finds newer GitHub releases and their files
+  IUpdateInstaller.cs        Self-update abstraction and install detection
+  UpdateDownload.cs          Downloads and verifies one release file
+  AppImageInstaller.cs       Replaces the running AppImage
+  InnoInstaller.cs           Runs the next Windows installer
   LibVlcMediaPlayer.cs       Cross-platform LibVLCSharp audio and video playback
   LinkImport.cs              Local preparation of public single-item links
   LinkDiscovery.cs           Spotify song lookup and YouTube search results
@@ -109,6 +118,7 @@ ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)
   MainWindowViewModel.Signaling.cs  Signaling settings, code controls and waiting status
   MainWindowViewModel.Studio.cs     Invites, links, album art and cache controls
   MainWindowViewModel.Discovery.cs  YouTube search and result selection
+  MainWindowViewModel.Updates.cs    Update badge, downloads and the restart prompt
   StudioPreset.cs            Local theme palettes and accent controls
   RoomViewModel.cs           Room info and members
   QueueTrackViewModel.cs     One queued track and its metadata/source

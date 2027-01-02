@@ -421,7 +421,7 @@ Package the app for real use.
 Targets:
 
 * Windows x64 installer
-* Linux Flatpak or AppImage
+* Linux AppImage that updates itself
 * Portable builds if useful
 
 Do macOS later unless there is access to a Mac for testing.

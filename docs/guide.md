@@ -64,6 +64,18 @@ Each player compares its reported position with the room timeline. Differences b
 - When **Pause on buffer** is turned on in the Room tab, anyone whose video stalls reports it to the host, which pauses video for everyone, shows who is buffering, and automatically resumes once everyone has buffered ahead of the playhead (or reached the end of the file). Manual pause is never undone by auto-resume, and manual play/resume overrides waiting.
 - **Settings → Clear idle cache** drops cached items except the current item and complete uploads the host is keeping for a departed uploader. The cache file can shrink when its trailing blocks are free.
 
+## Updates
+
+playroom checks GitHub for a newer release when it starts.
+
+The Linux AppImage and the installed Windows app download the new version in the background and check it against the size and SHA-256 that GitHub publishes. Select **Restart to update** in the status bar to switch. playroom asks before a restart that would end a room or clear your queue.
+
+If you carry on instead, the AppImage has already replaced its own file, so the next launch is the new version. On Windows, playroom offers the restart again next time. A copy installed for all users asks for an administrator.
+
+To choose when to download, turn off **Settings → Auto-update** and select **Update to …** in the status bar instead. Each update downloads the whole app, about 115 MB on Linux.
+
+The portable Windows zip and builds from source link to the release page. So does an AppImage in a folder you can't write to, or after a download fails.
+
 ## Settings location
 
 playroom saves to `settings.json` in the user's local data directory. On Linux, an absolute `XDG_DATA_HOME` overrides the default location. Each save replaces the file after the new copy is complete. If saving fails, Settings warns that changes only apply to this session.

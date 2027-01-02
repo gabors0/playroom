@@ -182,10 +182,9 @@ public partial class MainWindow
 
     private async void OnOpenUpdateClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button button && _viewModel is { HasUpdateAvailable: true } vm)
-        {
-            await OpenLinkAsync(button, vm.UpdateReleaseUrl);
-        }
+        if (sender is not Button button || _viewModel is not { HasUpdateAvailable: true } vm) return;
+        if (vm.UpdateOpensLink) await OpenLinkAsync(button, vm.UpdateReleaseUrl);
+        else vm.UpdateActionCommand.Execute(null);
     }
 
     private async void OnPreviewMatch(object? sender, RoutedEventArgs e)

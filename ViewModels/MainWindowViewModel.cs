@@ -459,7 +459,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private bool? _pendingLocalMode;
     public bool IsLocalModePending => _pendingLocalMode is not null;
 
-    public bool HasPendingConfirmation => IsClearQueuePending || IsLocalModePending;
+    public bool HasPendingConfirmation => IsClearQueuePending || IsLocalModePending || IsRestartPending;
 
     private bool PendingSwitchesToLocal => _pendingLocalMode ?? !IsLocalMode;
 
@@ -503,8 +503,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         IMediaPlayer? mediaPlayer,
         JsonSettingsService settingsService,
         IOsMediaBackend? osMediaBackend = null,
-        ISleepInhibitor? sleepInhibitor = null)
+        ISleepInhibitor? sleepInhibitor = null,
+        IUpdateInstaller? updateInstaller = null)
     {
+        _updateInstaller = updateInstaller;
         _settingsService = settingsService;
         _settings = _settingsService.Load();
         _signalingUrlDraft = _settings.SignalingUrl ?? "";
@@ -523,6 +525,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             () => CanResetSubtitleScale);
         InitializeStudio(mediaPlayer);
         InitializeDoki();
+        InitializeUpdates();
         InitializeJellyfin();
         ApplyTheme(_themePreference);
 
@@ -737,7 +740,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Player.Dispose();
         DisposeMatchItems();
         DisposeDoki();
-        DisposeUpdateCheck();
+        DisposeUpdates();
         _cover?.Dispose();
         _cover = null;
         _coverBytes = null;

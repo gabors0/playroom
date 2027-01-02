@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -8,7 +10,10 @@ using System.Threading.Tasks;
 namespace playroom.Services;
 
 /// <summary>Describes a GitHub release newer than the running build.</summary>
-public sealed record UpdateInfo(string TagName, string ReleaseUrl, bool IsPrerelease);
+public sealed record UpdateInfo(string TagName, string ReleaseUrl, bool IsPrerelease, IReadOnlyList<UpdateAsset> Assets);
+
+/// <summary>A release file with the size and SHA-256 that GitHub published for it.</summary>
+public sealed record UpdateAsset(string Name, string Url, long Size, string Sha256);
 
 /// <summary>Parsed semantic version supporting 2- or 3-part tags and optional prerelease labels.</summary>
 internal readonly record struct ReleaseVersion(int Major, int Minor, int Patch, string? Prerelease)
@@ -95,8 +100,10 @@ internal readonly record struct ReleaseVersion(int Major, int Minor, int Patch, 
 /// <summary>Checks GitHub Releases (including prereleases) for a version newer than the current build.</summary>
 internal static class UpdateChecker
 {
-    internal const string ReleasesPageUrl = "https://github.com/gabors0/playroom/releases";
-    private const string ReleasesApiUrl = "https://api.github.com/repos/gabors0/playroom/releases?per_page=10";
+    private const string Repository = "type-3-fun-studio/playroom";
+    internal const string ReleasesPageUrl = $"https://github.com/{Repository}/releases";
+    private const string ReleasesApiUrl = $"https://api.github.com/repos/{Repository}/releases?per_page=10";
+    private const long MaxAssetSize = 1024L * 1024 * 1024;
 
     private static readonly HttpClient Client = new()
     {
@@ -167,13 +174,10 @@ internal static class UpdateChecker
 
             var isPrerelease = candidate.Prerelease is not null ||
                 (item.TryGetProperty("prerelease", out var preProp) && preProp.ValueKind == JsonValueKind.True);
-            var url = SanitizeReleaseUrl(
-                item.TryGetProperty("html_url", out var urlProp) && urlProp.ValueKind == JsonValueKind.String
-                    ? urlProp.GetString()
-                    : null);
+            var url = SanitizeReleaseUrl(Text(item, "html_url"));
 
             bestVersion = candidate;
-            best = new UpdateInfo(tag, url, isPrerelease);
+            best = new UpdateInfo(tag, url, isPrerelease, ReadAssets(item));
         }
 
         return best;
@@ -195,17 +199,42 @@ internal static class UpdateChecker
         return dot >= 0 ? prerelease[..dot] : prerelease;
     }
 
-    internal static string SanitizeReleaseUrl(string? url)
+    // keeps the files that can be verified after downloading
+    private static UpdateAsset[] ReadAssets(JsonElement release)
     {
-        if (!string.IsNullOrWhiteSpace(url) &&
-            Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
-            uri.Scheme == Uri.UriSchemeHttps &&
-            uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
-            uri.AbsolutePath.StartsWith("/gabors0/playroom/releases/", StringComparison.OrdinalIgnoreCase))
+        if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return [];
+        return assets.EnumerateArray().Select(ReadAsset).OfType<UpdateAsset>().ToArray();
+    }
+
+    private static UpdateAsset? ReadAsset(JsonElement asset)
+    {
+        const string digestPrefix = "sha256:";
+        if (asset.ValueKind != JsonValueKind.Object ||
+            Text(asset, "name") is not { Length: > 0 } name ||
+            OwnUrl(Text(asset, "browser_download_url"), "download/") is not { } url ||
+            Text(asset, "digest") is not { } digest || !digest.StartsWith(digestPrefix, StringComparison.Ordinal) ||
+            digest[digestPrefix.Length..] is not { Length: 64 } hash || !hash.All(char.IsAsciiHexDigit) ||
+            !asset.TryGetProperty("size", out var sizeProp) || sizeProp.ValueKind != JsonValueKind.Number ||
+            !sizeProp.TryGetInt64(out var size) || size is <= 0 or > MaxAssetSize)
         {
-            return uri.AbsoluteUri;
+            return null;
         }
 
-        return ReleasesPageUrl;
+        return new UpdateAsset(name, url, size, hash);
     }
+
+    private static string? Text(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    internal static string SanitizeReleaseUrl(string? url) => OwnUrl(url) ?? ReleasesPageUrl;
+
+    // accepts only links below this repository's releases
+    private static string? OwnUrl(string? url, string folder = "") =>
+        !string.IsNullOrWhiteSpace(url) &&
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
+        uri.Scheme == Uri.UriSchemeHttps &&
+        uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+        uri.AbsolutePath.StartsWith($"/{Repository}/releases/{folder}", StringComparison.OrdinalIgnoreCase)
+            ? uri.AbsoluteUri
+            : null;
 }

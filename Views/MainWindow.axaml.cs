@@ -181,6 +181,14 @@ public partial class MainWindow : Window
             }, DispatcherPriority.Input);
         }
 
+        if (e.PropertyName == nameof(MainWindowViewModel.IsRestartPending) && _viewModel?.IsRestartPending == true)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_viewModel?.IsRestartPending == true) CancelRestartButton.Focus();
+            }, DispatcherPriority.Input);
+        }
+
         if (e.PropertyName is nameof(MainWindowViewModel.Preset)
             or nameof(MainWindowViewModel.ThemePreference)
             or nameof(MainWindowViewModel.AccentMode)
@@ -877,6 +885,12 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void OnCancelRestart(object? sender, PointerPressedEventArgs e)
+    {
+        _viewModel?.CancelRestartCommand.Execute(null);
+        e.Handled = true;
+    }
+
     private void OnLocalModeToggleChanged(object? sender, RoutedEventArgs e)
     {
         if (sender is not ToggleSwitch toggle || _viewModel is null)
@@ -942,6 +956,16 @@ public partial class MainWindow : Window
             if (e.Key == Key.Escape)
             {
                 _viewModel.CancelLocalModeCommand.Execute(null);
+                e.Handled = true;
+            }
+            return false;
+        }
+
+        if (_viewModel.IsRestartPending)
+        {
+            if (e.Key == Key.Escape)
+            {
+                _viewModel.CancelRestartCommand.Execute(null);
                 e.Handled = true;
             }
             return false;
@@ -1333,7 +1357,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_viewModel.IsClearQueuePending && !_viewModel.IsLocalModePending && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
+        if (!_viewModel.HasPendingConfirmation && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !IsTextInputFocused())
         {
             e.Handled = true;
         }

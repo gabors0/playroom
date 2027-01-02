@@ -139,19 +139,19 @@ internal static class ExperienceChecks
         // version parsing and GitHub releases selection
         const string sampleReleases = """
             [
-              { "tag_name": "v0.9", "draft": true, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.9" },
-              { "tag_name": "v0.5-jellyfin.2", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.5-jellyfin.2" },
-              { "tag_name": "v0.5-other.1", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.5-other.1" },
-              { "tag_name": "v0.4.1", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4.1" },
-              { "tag_name": "v0.4", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4" },
-              { "tag_name": "v0.3", "draft": false, "prerelease": true, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.3" }
+              { "tag_name": "v0.9", "draft": true, "prerelease": true, "html_url": "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.9" },
+              { "tag_name": "v0.5-jellyfin.2", "draft": false, "prerelease": true, "html_url": "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.5-jellyfin.2" },
+              { "tag_name": "v0.5-other.1", "draft": false, "prerelease": true, "html_url": "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.5-other.1" },
+              { "tag_name": "v0.4.1", "draft": false, "prerelease": true, "html_url": "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.4.1" },
+              { "tag_name": "v0.4", "draft": false, "prerelease": true, "html_url": "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.4" },
+              { "tag_name": "v0.3", "draft": false, "prerelease": true, "html_url": "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.3" }
             ]
             """;
 
         Check(UpdateChecker.FindNewerRelease(sampleReleases, "v0.4.1") is null,
             "v0.4.1 ignores draft releases and suffixed branch previews like v0.5-jellyfin.2");
         var found = UpdateChecker.FindNewerRelease(sampleReleases, "v0.4.0");
-        Check(found is { TagName: "v0.4.1", IsPrerelease: true, ReleaseUrl: "https://github.com/gabors0/playroom/releases/tag/v0.4.1" },
+        Check(found is { TagName: "v0.4.1", IsPrerelease: true, ReleaseUrl: "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.4.1" },
             "mainline v0.4.0 picks v0.4.1 and skips suffixed v0.5-jellyfin.2");
         var jellyfinNext = UpdateChecker.FindNewerRelease(sampleReleases, "v0.5.0-jellyfin.1");
         Check(jellyfinNext is { TagName: "v0.5-jellyfin.2", IsPrerelease: true },
@@ -160,7 +160,7 @@ internal static class ExperienceChecks
         const string stableVsPrerelease = """
             [
               { "tag_name": "v0.4.0-rc.1", "draft": false, "prerelease": true, "html_url": "https://evil.example/phish" },
-              { "tag_name": "v0.4.0", "draft": false, "prerelease": false, "html_url": "https://github.com/gabors0/playroom/releases/tag/v0.4.0" }
+              { "tag_name": "v0.4.0", "draft": false, "prerelease": false, "html_url": "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.4.0" }
             ]
             """;
         var stable = UpdateChecker.FindNewerRelease(stableVsPrerelease, "v0.4.0-rc.1");
@@ -180,7 +180,7 @@ internal static class ExperienceChecks
                 "update badge starts hidden before a check finds a newer release");
 
             vm.UpdateFetcher = (_, _) => Task.FromResult<UpdateInfo?>(
-                new UpdateInfo("v0.4", "https://github.com/gabors0/playroom/releases/tag/v0.4", IsPrerelease: true));
+                new UpdateInfo("v0.4", "https://github.com/type-3-fun-studio/playroom/releases/tag/v0.4", IsPrerelease: true, []));
             await vm.CheckForUpdatesAsync(userInitiated: false);
             window.UpdateLayout();
 

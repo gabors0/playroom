@@ -66,6 +66,8 @@ This runs the headless test harness on a separate copy of the checked files. It 
 
 playroom draws its own title bar on Windows and Linux, with the system's button shapes. Linux support relies on `X11PlatformOptions.EnableDrawnDecorations`, which Avalonia still marks as experimental, so recheck moving, resizing and maximizing after an Avalonia update. The headless tests show the bar through `MainWindow.DrawsTitleBar`. To run only these checks, append `-- --title-bar` to the integration test command.
 
+On Linux, check the native window menu on a desktop that supports `_GTK_SHOW_WINDOW_MENU`, such as KDE Plasma. Right-click the title bar in both normal and maximized windows. The menu should open at the pointer and reflect the current window state. This check needs a window manager.
+
 ## Packages
 
 The [Package workflow](../.github/workflows/package.yml) builds an AppImage with VLC included (glibc 2.39 or newer, x64) and, for Windows x64, an installer and a portable zip with the Visual C++ runtime included. Start it manually to get all three as downloads, or push a `v*` tag to publish them as a GitHub pre-release. Add `.github/release-notes/<tag>.md` before tagging to use it as the release notes, otherwise the release is described as a test build. The tag has to match `<Version>` in `playroom.csproj` (`v0.8` or `v0.8.0` for `0.8.0`), since the app compares the two to find updates. `Packaging/build-appimage.sh` builds the AppImage on Ubuntu 24.04.

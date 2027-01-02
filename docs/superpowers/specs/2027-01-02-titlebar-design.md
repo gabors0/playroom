@@ -29,6 +29,6 @@
 ## Limits
 
 - Avalonia marks client-drawn decorations on X11 as experimental, and the desktop stops drawing the window shadow. A thin border replaces it.
-- No window menu on right-click on Linux.
+- On Linux, right-click opens the native menu on window managers that support `_GTK_SHOW_WINDOW_MENU` over X11 or XWayland.
 - macOS keeps its system title bar. There is no macOS release to test against.
 - Changing the desktop's icons or button layout applies on the next launch.

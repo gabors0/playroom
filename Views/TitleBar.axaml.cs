@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
@@ -29,6 +30,7 @@ public partial class TitleBar : UserControl
         else
         {
             Bar.PointerPressed += OnBarPressed;
+            if (OperatingSystem.IsLinux()) Bar.ContextRequested += OnBarContextRequested;
         }
     }
 
@@ -124,6 +126,15 @@ public partial class TitleBar : UserControl
         if (e.ClickCount == 2) ToggleMaximized(window);
         else window.BeginMoveDrag(e);
         e.Handled = true;
+    }
+
+    private void OnBarContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is { HandleDescriptor: "XID" } handle &&
+            e.TryGetPosition(Bar, out var point))
+        {
+            e.Handled = X11WindowMenu.TryShow(handle.Handle, Bar.PointToScreen(point));
+        }
     }
 
     private static void ToggleMaximized(Window window) =>

@@ -2,7 +2,7 @@
 
 Watch videos and listen to music with friends, in sync, in a private room. A desktop app for Windows and Linux.
 
-![The playroom window in a room with two people: the shared queue on the left, the room's members on the right and the player along the bottom](docs/screenshot.webp)
+![The playroom window in a room with two people: the shared queue on the left, the room's members on the right and the player along the bottom](docs/screenshot.png)
 
 **[Download the latest version](https://github.com/gabors0/playroom/releases)**
 

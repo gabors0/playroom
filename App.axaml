@@ -46,6 +46,7 @@
   
     <Application.Styles>
         <semi:SemiTheme Locale="en-US" />
+        <semi:ColorPickerSemiTheme />
         <Style Selector="ToolTip">
             <Setter Property="IsHitTestVisible" Value="False" />
         </Style>

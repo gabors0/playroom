@@ -119,7 +119,7 @@ ViewModels/                  MVVM view models (CommunityToolkit.Mvvm)
   MainWindowViewModel.Studio.cs     Invites, links, album art and cache controls
   MainWindowViewModel.Discovery.cs  YouTube search and result selection
   MainWindowViewModel.Updates.cs    Update badge, downloads and the restart prompt
-  StudioPreset.cs            Local theme palettes and accent controls
+  StudioPreset.cs            Theme and accent controls
   RoomViewModel.cs           Room info and members
   QueueTrackViewModel.cs     One queued track and its metadata/source
   PlayerViewModel.cs         Playback state and controls over the queue

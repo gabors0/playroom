@@ -140,7 +140,7 @@ internal static class NameColorChecks
                 $"{theme}: the member list uses the name color");
         }
 
-        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark, ThemePreference.Black })
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Gray, ThemePreference.Black })
         {
             vm.ThemePreference = theme;
             CheckTheme(theme.ToString());

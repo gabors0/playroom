@@ -21,7 +21,7 @@ playroom is still a pre-release. The interface will keep changing until 1.0, so 
 - **Keeps rooms private.** People join with an invite code, and you can add a password. Rooms work online, on your local network or on one computer.
 - **Has a chat**, and lets you decide who controls playback.
 - **Works alone too.** Local mode plays your files without a room.
-- **Comes in your colors.** Light, dark, AMOLED black and Doki Theme palettes, with optional background images.
+- **Comes in your colors.** Black, gray, light and Doki Theme palettes, with optional background images.
 
 ## Start a room
 

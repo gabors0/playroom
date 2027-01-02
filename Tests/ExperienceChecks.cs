@@ -5,6 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using playroom.Views;
@@ -37,20 +38,28 @@ internal static class ExperienceChecks
         string selectedDokiId;
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.Presets.Length == 16 && vm.Presets.DistinctBy(p => p.Name).Count() == vm.Presets.Length &&
-                  vm.Presets.All(p => p.Name != "Cobalt"),
-                "16 unique inline single-color presets, without the near-duplicate Cobalt blue");
-            Check(vm.Preset.Name == "Default" && vm.Preset.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
+            Check(vm.Presets.Select(p => p.Accent).SequenceEqual(["#03B6FE", "#FF3287", "#FECA01"]) &&
+                  vm.AccentChoices is [SystemAccentOption, StudioPreset, StudioPreset, StudioPreset, CustomAccentOption],
+                "the accent row is System, the three logo colors and a custom color");
+            Check(vm.ThemePreference == ThemePreference.Black && vm.Preset.Name == "Blue" && vm.Preset.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
                   !vm.IsDokiTheme && vm.ShowsAccentPicker && vm.Background == BackgroundSource.None &&
                   !vm.IsSystemAccentSelected && !vm.IsCustomAccentSelected,
-                "first launch uses the default accent with one selected circle and no background");
+                "first launch uses the black theme and logo blue with one selected circle and no background");
 
             // accent choices work on Black (AMOLED) and only one circle is ever selected
-            vm.ThemePreference = ThemePreference.Black;
             Check(vm.IsAmoledBlack && vm.ShowsAccentPicker, "Black (AMOLED) theme keeps the accent picker");
             vm.ToggleCustomAccentEditorCommand.Execute(null);
             Check(vm.IsCustomAccentEditorOpen, "custom accent editor opens from the + circle");
+            Check(vm.CustomAccentDraftColor.ToRgb() == Color.Parse("#03B6FE"), "the picker opens on the saved custom color");
+            vm.CustomAccentDraftColor = new HsvColor(1, 120, 1, 1);
+            Check(vm.CustomAccentDraft == "#00FF00" && vm.AccentMode == AccentSource.Default,
+                "picking a color fills in the hex without applying it");
+            vm.CustomAccentDraftColor = new HsvColor(1, 120, 0, 0);
+            Check(vm.CustomAccentDraft == "#000000" && vm.CustomAccentDraftColor.H == 120, "picking black keeps the hue");
+            vm.CustomAccentDraft = "#FF0000";
+            Check(vm.CustomAccentDraftColor == new HsvColor(1, 0, 1, 1), "typing a hex moves the picker");
             vm.CustomAccentDraft = "bad";
+            Check(vm.CustomAccentDraftColor == new HsvColor(1, 0, 1, 1), "an unfinished hex leaves the picker alone");
             vm.SaveCustomAccentCommand.Execute(null);
             Check(vm.HasStatusError && vm.AccentMode == AccentSource.Default && vm.IsCustomAccentEditorOpen,
                 "invalid custom accent hex rejected");
@@ -59,15 +68,15 @@ internal static class ExperienceChecks
             Check(vm.IsCustomAccentSelected && vm.CustomAccent == "#E11D48" && !vm.IsCustomAccentEditorOpen &&
                   vm.Presets.All(p => !p.IsSelected) && !vm.IsSystemAccentSelected,
                 "custom accent is the only selected circle");
-            var aurora = vm.Presets.Single(p => p.Name == "Aurora");
-            vm.SelectPresetCommand.Execute(aurora);
-            Check(vm.Preset == aurora && aurora.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
+            var pink = vm.Presets.Single(p => p.Name == "Pink");
+            vm.SelectPresetCommand.Execute(pink);
+            Check(vm.Preset == pink && pink.IsSelected && vm.Presets.Count(p => p.IsSelected) == 1 &&
                   !vm.IsCustomAccentSelected && !vm.IsSystemAccentSelected,
-                "palette circle works on Black and is the only selected circle");
+                "logo color circle works on Black and is the only selected circle");
             vm.SelectSystemAccentCommand.Execute(null);
             Check(vm.IsSystemAccentSelected && vm.AccentMode == AccentSource.System && vm.Presets.All(p => !p.IsSelected),
                 "system accent is the only selected circle");
-            vm.SelectPresetCommand.Execute(aurora);
+            vm.SelectPresetCommand.Execute(pink);
 
             // test Doki theme catalog, alphabetical ordering, filter, selection, and local custom background image
             Check(vm.DokiThemes.Count >= 50 && vm.FilteredDokiThemes.Length == vm.DokiThemes.Count,
@@ -97,7 +106,7 @@ internal static class ExperienceChecks
             vm.Background = BackgroundSource.DokiArtwork;
             Check(vm.Background == BackgroundSource.DokiArtwork && vm.IsBackgroundDokiArtwork, "Doki artwork background selected");
             vm.ThemePreference = ThemePreference.Light;
-            Check(!vm.IsDokiTheme && vm.Background == BackgroundSource.None && vm.ShowsAccentPicker && aurora.IsSelected,
+            Check(!vm.IsDokiTheme && vm.Background == BackgroundSource.None && vm.ShowsAccentPicker && pink.IsSelected,
                 "leaving Doki drops the artwork background and restores the accent picker");
             vm.ThemePreference = ThemePreference.Doki;
             Check(vm.SelectedDokiTheme == doki, "returning to Doki restores the last Doki theme");
@@ -113,7 +122,7 @@ internal static class ExperienceChecks
             Check(vm.CanReuseCustomBackground, "an existing background image is reused by the Image option");
         }
         using var restored = new MainWindowViewModel(() => { }, null, settings);
-        Check(restored.Preset.Name == "Aurora" && restored.AccentMode == AccentSource.Default &&
+        Check(restored.Preset.Name == "Pink" && restored.AccentMode == AccentSource.Default &&
             restored.ThemePreference == ThemePreference.Doki &&
             restored.CustomAccent == "#E11D48" &&
             restored.SelectedDokiTheme?.Id == selectedDokiId &&
@@ -432,7 +441,7 @@ internal static class ExperienceChecks
             }
 
             // without a background image, opaque surfaces and transparent tab/list backgrounds stay unchanged
-            vm.ThemePreference = ThemePreference.Dark;
+            vm.ThemePreference = ThemePreference.Gray;
             window.UpdateLayout();
             Check(ResourceColor(window, "PlayroomSurfaceBackground").A == 0xFF &&
                   ResourceColor(window, "PlayroomToolbarBackground").A == 0xFF &&
@@ -442,7 +451,34 @@ internal static class ExperienceChecks
                   ResourceColor(window, "PlayroomListBackground").A == 0x00,
                 "without background image, all primary surfaces are opaque and tab/list slots stay transparent");
 
-            // exercise custom background across Light, Dark, Black AMOLED and Doki at low & high opacity
+            // System follows the OS between light and black, while Gray keeps its own surfaces
+            Check(ResourceColor(window, "PlayroomWindowBackground") == Color.Parse("#16161A"), "Gray keeps dark gray surfaces");
+            vm.ThemePreference = ThemePreference.Black;
+            Check(ResourceColor(window, "PlayroomWindowBackground") == Colors.Black, "Black uses pure black surfaces");
+            vm.ThemePreference = ThemePreference.System;
+            Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+            Check(ResourceColor(window, "PlayroomWindowBackground") == Colors.Black &&
+                  ResourceColor(window, "SemiColorBackground0") == Colors.Black, "System uses black surfaces when the OS is dark");
+            Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
+            Check(ResourceColor(window, "PlayroomWindowBackground") == Colors.White, "System uses white surfaces when the OS is light");
+
+            // each logo color stays exact on black and keeps readable contrast on light and gray
+            foreach (var preset in vm.Presets)
+            {
+                vm.SelectPresetCommand.Execute(preset);
+                vm.ThemePreference = ThemePreference.Black;
+                Check(ResourceColor(window, "PlayroomAccent") == Color.Parse(preset.Accent), $"{preset.Name} is unchanged on Black");
+                Check(ResourceColor(window, "RadioButtonButtonCheckedForeground") == Color.Parse(preset.Accent),
+                    $"the selected option uses {preset.Name} on Black");
+                foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Gray })
+                {
+                    vm.ThemePreference = theme;
+                    Check(ThemeAccentResolver.ContrastRatio(ResourceColor(window, "PlayroomAccent"),
+                            ResourceColor(window, "PlayroomWindowBackground")) >= 4.5, $"{preset.Name} is readable on {theme}");
+                }
+            }
+
+            // exercise custom background across Light, Gray, Black AMOLED and Doki at low & high opacity
             var sampleBg = CreateTestPng(directory, "surfaces-bg.png");
             vm.SetCustomBackground(sampleBg);
             await Until(() => vm.HasWindowBackgroundImage, "custom background image loaded for surface checks");
@@ -454,8 +490,8 @@ internal static class ExperienceChecks
             {
                 ("Light 10%", ThemePreference.Light, null, 0.10),
                 ("Light 100%", ThemePreference.Light, null, 1.00),
-                ("Dark 30%", ThemePreference.Dark, null, 0.30),
-                ("Dark 100%", ThemePreference.Dark, null, 1.00),
+                ("Gray 30%", ThemePreference.Gray, null, 0.30),
+                ("Gray 100%", ThemePreference.Gray, null, 1.00),
                 ("AMOLED 30%", ThemePreference.Black, null, 0.30),
                 ("AMOLED 100%", ThemePreference.Black, null, 1.00),
                 ("Doki 30%", ThemePreference.Doki, doki, 0.30),
@@ -488,8 +524,8 @@ internal static class ExperienceChecks
                 Check(fill0.A is > 0 and <= 0x40 && fill1.A is > 0 and <= 0x40,
                     $"{s.Label}: Semi control fills stay consistently translucent ({fill0.A}, {fill1.A})");
 
-                if (s.Label == "Dark 30%") lowAlpha = surface.A;
-                if (s.Label == "Dark 100%") highAlpha = surface.A;
+                if (s.Label == "Gray 30%") lowAlpha = surface.A;
+                if (s.Label == "Gray 100%") highAlpha = surface.A;
             }
             Check(lowAlpha > highAlpha, $"higher background opacity lowers surface veil ({lowAlpha} -> {highAlpha})");
 
@@ -1134,11 +1170,28 @@ internal static class ExperienceChecks
 
         vm.ThemePreference = ThemePreference.Light;
         await SaveAsync("home");
-        vm.ThemePreference = ThemePreference.Black;
-        vm.CustomAccentDraft = "#E11D48";
-        vm.SaveCustomAccentCommand.Execute(null);
         var wideTabs = window.FindControl<TabControl>("WideTabControl")!;
         wideTabs.SelectedItem = window.FindControl<TabItem>("WideSettingsTab");
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Gray, ThemePreference.Black })
+        {
+            vm.ThemePreference = theme;
+            foreach (var preset in vm.Presets)
+            {
+                vm.SelectPresetCommand.Execute(preset);
+                await SaveAsync($"settings-{theme}-{preset.Name}".ToLowerInvariant());
+            }
+        }
+        vm.ToggleCustomAccentEditorCommand.Execute(null);
+        vm.CustomAccentDraft = "#8A5CF6";
+        window.Height = 760;
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Gray, ThemePreference.Black })
+        {
+            vm.ThemePreference = theme;
+            await SaveAsync($"picker-{theme}".ToLowerInvariant());
+        }
+        window.Height = 560;
+        vm.CustomAccentDraft = "#E11D48";
+        vm.SaveCustomAccentCommand.Execute(null);
         await SaveAsync("amoled-settings");
         var doki = vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase));
         vm.SelectedDokiTheme = doki;
@@ -1189,7 +1242,7 @@ internal static class ExperienceChecks
         await PreviewNamesAsync(vm, window, audio, SaveAsync);
         await PreviewSyncDetailsAsync(vm, window, sample ?? audio, folder, SaveAsync);
         Check(vm.Player.Position == 0 && !vm.Player.HasVideo && !vm.ShowVideoLarge, "leave resets video and seek bar");
-        vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Iris"));
+        vm.SelectPresetCommand.Execute(vm.Presets.Single(p => p.Name == "Pink"));
         window.Width = 560;
         window.Height = 650;
         await SaveAsync("compact");
@@ -1214,7 +1267,7 @@ internal static class ExperienceChecks
         {
             window.Width = width;
             window.Height = height;
-            vm.ThemePreference = name == "wide" ? ThemePreference.Light : ThemePreference.Dark;
+            vm.ThemePreference = name == "wide" ? ThemePreference.Light : ThemePreference.Gray;
             await SaveAsync($"setup-{name}");
             vm.IsLocalHostingOpen = true;
             await SaveAsync($"setup-{name}-local");
@@ -1243,7 +1296,7 @@ internal static class ExperienceChecks
 
         // the same page for someone with saved Jellyfin servers
         var saved = new JsonSettingsService(Path.Combine(folder, "jellyfin-preview.json"));
-        saved.Save(new AppSettings("Alex", Theme: ThemePreference.Dark, JellyfinServers:
+        saved.Save(new AppSettings("Alex", Theme: ThemePreference.Gray, JellyfinServers:
         [
             new("one", "Living room", "https://media.example.com", "u1", "alex", "token"),
             new("two", "Attic", "http://192.168.1.10:8096", "u2", "alex", "token"),
@@ -1279,7 +1332,7 @@ internal static class ExperienceChecks
         var themes = new (string Name, Action Apply)[]
         {
             ("light", () => vm.ThemePreference = ThemePreference.Light),
-            ("dark", () => vm.ThemePreference = ThemePreference.Dark),
+            ("gray", () => vm.ThemePreference = ThemePreference.Gray),
             ("doki", () => vm.SelectedDokiTheme =
                 vm.DokiThemes.First(t => t.Name.Contains("Zero Two", StringComparison.OrdinalIgnoreCase))),
         };
@@ -1336,13 +1389,13 @@ internal static class ExperienceChecks
         }
 
         vm.OpenSyncDetails(null);
-        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark, ThemePreference.Black })
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Gray, ThemePreference.Black })
         {
             vm.ThemePreference = theme;
             await saveAsync($"sync-{theme}".ToLowerInvariant());
         }
 
-        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark })
+        foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Gray })
         {
             vm.ThemePreference = theme;
             // start right after a live refresh, so the next one cannot replace the made-up state before the capture

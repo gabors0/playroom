@@ -827,7 +827,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // switches avalonia between system, light, dark, and black themes
+    // switches avalonia between system, light, gray, and black themes
     private void ApplyTheme(ThemePreference preference)
     {
         if (Application.Current is null)
@@ -843,7 +843,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         Application.Current.RequestedThemeVariant = preference switch
         {
-            ThemePreference.Dark or ThemePreference.Black => ThemeVariant.Dark,
+            ThemePreference.Gray or ThemePreference.Black => ThemeVariant.Dark,
             ThemePreference.Light => ThemeVariant.Light,
             _ => ThemeVariant.Default,
         };

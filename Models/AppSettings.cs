@@ -6,13 +6,13 @@ namespace playroom.Models;
 /// </summary>
 public sealed record AppSettings(
     string UserName = "Guest",
-    ThemePreference Theme = ThemePreference.System,
+    ThemePreference Theme = ThemePreference.Black,
     bool LocalMode = false,
     string SignalingUrl = AppSettings.DefaultSignalingUrl,
-    string Preset = "Default",
+    string Preset = AppSettings.DefaultPreset,
     int VideoQuality = 1080,
     AccentSource AccentMode = AccentSource.Default,
-    string CustomAccent = "#0064FA",
+    string CustomAccent = AppSettings.DefaultAccent,
     string DokiThemeId = "",
     bool ShowDokiArtwork = false,
     string CustomBackgroundPath = "",
@@ -30,6 +30,9 @@ public sealed record AppSettings(
     bool UpdateAutomatically = true)
 {
     public const string DefaultSignalingUrl = "https://playroom.gs0.workers.dev";
+    // the logo's blue, used until another accent is picked
+    public const string DefaultPreset = "Blue";
+    public const string DefaultAccent = "#03B6FE";
     public const int DefaultSubtitleScale = 100;
     public const int MinSubtitleScale = 50;
     public const int MaxSubtitleScale = 200;
@@ -51,8 +54,10 @@ public sealed record JellyfinServerProfile(
 /// </summary>
 public enum ThemePreference
 {
+    // light, or black when the OS is dark
     System = 0,
-    Dark = 1,
+    // dark gray surfaces; saved as "Dark" before black became the default
+    Gray = 1,
     Light = 2,
     Black = 3,
     Doki = 4,
@@ -63,7 +68,7 @@ public enum ThemePreference
 /// </summary>
 public enum AccentSource
 {
-    // the palette color named by AppSettings.Preset
+    // the logo color named by AppSettings.Preset
     Default = 0,
     System = 1,
     Custom = 2,

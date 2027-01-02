@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -13,7 +14,7 @@ namespace playroom.Services;
 public sealed class JsonSettingsService
 {
     private const string SettingsFileName = "settings.json";
-    private const int CurrentAppearanceVersion = 1;
+    private const int CurrentAppearanceVersion = 2;
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -40,13 +41,49 @@ public sealed class JsonSettingsService
         var knownDoki = !string.IsNullOrEmpty(dokiThemeId) && DokiThemeService.LoadCatalog()
             .Any(t => string.Equals(t.Id, dokiThemeId, StringComparison.OrdinalIgnoreCase));
         var theme = knownDoki && stored.Theme != ThemePreference.Black ? ThemePreference.Doki : stored.Theme;
-        var accentMode = !string.IsNullOrWhiteSpace(stored.Preset) && stored.Preset != "Default"
+        var accentMode = stored.Preset is { } preset && RemovedPresets.ContainsKey(preset)
             ? AccentSource.Default
             : stored.AccentMode;
         var background = DokiThemeService.IsValidLocalImage(customBackgroundPath)
             ? BackgroundSource.Image
             : stored.ShowDokiArtwork && theme == ThemePreference.Doki ? BackgroundSource.DokiArtwork : BackgroundSource.None;
         return stored with { Theme = theme, AccentMode = accentMode, Background = background };
+    }
+
+    // the accent circles removed in appearance version 2, with their light and dark shades
+    private static readonly Dictionary<string, (string Light, string Bright)> RemovedPresets = new()
+    {
+        ["Iris"] = ("#6646D7", "#BDABFF"),
+        ["Lagoon"] = ("#006E82", "#57D7E8"),
+        ["Amber"] = ("#AC5209", "#FFBE6C"),
+        ["Graphite"] = ("#384659", "#C3CEDE"),
+        ["Cherry"] = ("#AC183E", "#FF738F"),
+        ["Sunset"] = ("#B43D1A", "#FF9469"),
+        ["Mocha"] = ("#79503F", "#E7BD9B"),
+        ["Solstice"] = ("#82600A", "#FFDD63"),
+        ["Lime"] = ("#526A07", "#C1F953"),
+        ["Forest"] = ("#24643D", "#8FD186"),
+        ["Aurora"] = ("#026951", "#51EDB2"),
+        ["Glacier"] = ("#14628A", "#A3E5FF"),
+        ["Dusk"] = ("#554A9F", "#A9ABFF"),
+        ["Orchid"] = ("#843698", "#DE94FC"),
+        ["Neon"] = ("#AC136E", "#FF70C7"),
+    };
+
+    // keeps a removed accent circle in use as the custom color; the old default blue becomes the logo blue
+    private static AppSettings MigrateRemovedPreset(AppSettings stored)
+    {
+        if (stored.AccentMode == AccentSource.Default && stored.Preset is { } name &&
+            RemovedPresets.TryGetValue(name, out var shades))
+        {
+            stored = stored with
+            {
+                AccentMode = AccentSource.Custom,
+                CustomAccent = stored.Theme == ThemePreference.Light ? shades.Light : shades.Bright,
+            };
+        }
+
+        return stored with { Preset = AppSettings.DefaultPreset };
     }
 
     public AppSettings Load()
@@ -67,9 +104,14 @@ public sealed class JsonSettingsService
                 catch (InvalidDataException) { service = ""; }
             }
 
-            if (stored.AppearanceVersion < CurrentAppearanceVersion)
+            if (stored.AppearanceVersion < 1)
             {
                 stored = MigrateAppearance(stored, dokiThemeId, customBackgroundPath);
+            }
+
+            if (stored.AppearanceVersion < 2)
+            {
+                stored = MigrateRemovedPreset(stored);
             }
 
             var background = Enum.IsDefined(stored.Background) ? stored.Background : BackgroundSource.None;
@@ -85,10 +127,10 @@ public sealed class JsonSettingsService
                 AppearanceVersion = CurrentAppearanceVersion,
                 UserName = name is { Length: > 0 and <= 48 } && !name.Any(char.IsControl)
                     ? name : "Guest",
-                Theme = Enum.IsDefined(stored.Theme) ? stored.Theme : ThemePreference.System,
+                Theme = Enum.IsDefined(stored.Theme) ? stored.Theme : ThemePreference.Black,
                 SignalingUrl = service,
                 SignalingDisabled = service.Length == 0,
-                Preset = string.IsNullOrWhiteSpace(stored.Preset) ? "Default" : stored.Preset,
+                Preset = string.IsNullOrWhiteSpace(stored.Preset) ? AppSettings.DefaultPreset : stored.Preset,
                 VideoQuality = Array.IndexOf(LinkImport.Qualities, stored.VideoQuality) >= 0 ? stored.VideoQuality : 1080,
                 AccentMode = Enum.IsDefined(stored.AccentMode) ? stored.AccentMode : AccentSource.Default,
                 CustomAccent = ThemeAccentResolver.NormalizeHex(stored.CustomAccent),

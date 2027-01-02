@@ -19,16 +19,16 @@ internal static class SettingsChecks
         Check(nested.Load().UserName == "First", "first save creates missing profile directories");
         var path = Path.Combine(directory.FullName, "preferences.json");
         var settings = new JsonSettingsService(path);
-        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "first launch without a settings file");
+        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 2 }, "first launch without a settings file");
         File.WriteAllText(path, """{"UserName":"Listener","Theme":2}""");
         Check(settings.Load() is { UserName: "Listener", Theme: ThemePreference.Light,
-                SignalingUrl: AppSettings.DefaultSignalingUrl, Preset: "Default",
-                VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#0064FA",
+                SignalingUrl: AppSettings.DefaultSignalingUrl, Preset: "Blue",
+                VideoQuality: 1080, AccentMode: AccentSource.Default, CustomAccent: "#03B6FE",
                 AudioOnly: false },
             "existing settings retain their values and pick up new defaults");
         File.WriteAllText(path, """{"Theme":2,"DokiThemeId":"13adffd9-acbe-47af-8101-fa71269a4c5c","Preset":"Aurora","AccentMode":2,"ShowDokiArtwork":true}""");
-        Check(settings.Load() is { Theme: ThemePreference.Doki, DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", AccentMode: AccentSource.Default,
-                Preset: "Aurora", Background: BackgroundSource.DokiArtwork, AppearanceVersion: 1 },
+        Check(settings.Load() is { Theme: ThemePreference.Doki, DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", AccentMode: AccentSource.Custom,
+                CustomAccent: "#51EDB2", Preset: "Blue", Background: BackgroundSource.DokiArtwork, AppearanceVersion: 2 },
             "legacy Doki, palette and artwork settings migrate to the new appearance model");
         File.WriteAllText(path, """{"Theme":3,"DokiThemeId":"abc"}""");
         Check(settings.Load() is { Theme: ThemePreference.Black, DokiThemeId: "abc" }, "legacy Black + Doki stays Black");
@@ -38,7 +38,22 @@ internal static class SettingsChecks
         File.WriteAllText(path, """{"Theme":2,"DokiThemeId":"not-in-catalog"}""");
         Check(settings.Load().Theme == ThemePreference.Light, "legacy unknown Doki id keeps the saved theme");
         File.WriteAllText(path, """{"Theme":1,"DokiThemeId":"abc","AppearanceVersion":1}""");
-        Check(settings.Load().Theme == ThemePreference.Dark, "appearance migration runs only once");
+        Check(settings.Load().Theme == ThemePreference.Gray, "the saved Dark theme stays gray and the Doki migration runs only once");
+        File.WriteAllText(path, """{"Theme":2,"Preset":"Iris","AppearanceVersion":1}""");
+        Check(settings.Load() is { AccentMode: AccentSource.Custom, CustomAccent: "#6646D7", Preset: "Blue" },
+            "a removed accent keeps its light shade as the custom color");
+        File.WriteAllText(path, """{"Theme":1,"Preset":"Iris","AppearanceVersion":1}""");
+        Check(settings.Load() is { AccentMode: AccentSource.Custom, CustomAccent: "#BDABFF" },
+            "a removed accent keeps its bright shade on dark themes");
+        File.WriteAllText(path, """{"Theme":0,"Preset":"Default","CustomAccent":"#E11D48","AppearanceVersion":1}""");
+        Check(settings.Load() is { Theme: ThemePreference.System, AccentMode: AccentSource.Default, Preset: "Blue", CustomAccent: "#E11D48" },
+            "the old default accent becomes the logo blue and a saved System theme stays");
+        File.WriteAllText(path, """{"Preset":"Iris","AccentMode":1,"CustomAccent":"#E11D48","AppearanceVersion":1}""");
+        Check(settings.Load() is { AccentMode: AccentSource.System, CustomAccent: "#E11D48" },
+            "an unused removed accent does not replace the system accent or the saved custom color");
+        File.WriteAllText(path, """{"Preset":"Pink","AppearanceVersion":2}""");
+        Check(settings.Load() is { Theme: ThemePreference.Black, Preset: "Pink", AccentMode: AccentSource.Default },
+            "a logo accent survives restart");
         File.WriteAllText(path, """{"Background":2,"CustomBackgroundPath":"/missing/x.png","AppearanceVersion":1}""");
         Check(settings.Load().Background == BackgroundSource.None, "image background with a missing file loads as None");
         File.WriteAllText(path, """{"SignalingUrl":""}""");
@@ -82,15 +97,15 @@ internal static class SettingsChecks
         }
 
         File.WriteAllText(path, "{");
-        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 1 }, "truncated preferences recover without crashing");
+        Check(settings.Load() == new AppSettings() with { AppearanceVersion = 2 }, "truncated preferences recover without crashing");
         File.WriteAllText(path, """
             {"UserName":null,"Theme":79,"LocalMode":true,"SignalingUrl":"relative","Preset":null,"VideoQuality":-1,"AccentMode":99,"CustomAccent":"not-a-color","SubtitleScale":-10}
             """);
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {
-            Check(vm.UserName == "Guest" && vm.ThemePreference == ThemePreference.System && vm.IsLocalMode &&
-                  !vm.HasSignalingService && vm.Preset == vm.Presets[0] && vm.Preset.Name == "Default" &&
-                  vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#0064FA" &&
+            Check(vm.UserName == "Guest" && vm.ThemePreference == ThemePreference.Black && vm.IsLocalMode &&
+                  !vm.HasSignalingService && vm.Preset == vm.Presets[0] && vm.Preset.Name == "Blue" &&
+                  vm.VideoQuality == "1080p" && vm.AccentMode == AccentSource.Default && vm.CustomAccent == "#03B6FE" &&
                   vm.SubtitleScale == AppSettings.DefaultSubtitleScale && !vm.CanResetSubtitleScale,
                 "bad fields fall back independently while local mode survives");
             Check(!vm.Player.IsEngineAvailable && vm.Player.EngineWarning.Length != 0, "missing engine has an explanation");
@@ -113,7 +128,7 @@ internal static class SettingsChecks
         var loadedAmoled = settings.Load();
         Check(loadedAmoled is { Theme: ThemePreference.Black, AccentMode: AccentSource.Custom, CustomAccent: "#E11D48",
                 DokiThemeId: "13adffd9-acbe-47af-8101-fa71269a4c5c", ShowDokiArtwork: true, CustomBackgroundPath: "",
-                BackgroundOpacity: 0.45, AudioOnly: true, Background: BackgroundSource.None, AppearanceVersion: 1 },
+                BackgroundOpacity: 0.45, AudioOnly: true, Background: BackgroundSource.None, AppearanceVersion: 2 },
             "AMOLED black theme, custom accent, opacity, AudioOnly, and Doki fields normalize and persist");
         using (var vm = new MainWindowViewModel(() => { }, null, settings))
         {

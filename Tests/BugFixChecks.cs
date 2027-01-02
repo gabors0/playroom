@@ -222,7 +222,6 @@ internal static class BugFixChecks
             var buttonBg = Color.Parse("#0D1020");
 
             var fullscreenControls = window.FindControl<Panel>("FullscreenControls")!;
-            var fullscreenQuality = window.FindControl<ComboBox>("FullscreenQuality")!;
             var fullscreenSeek = window.FindControl<BufferedSlider>("FullscreenSeekSlider")!;
             var inlineVideoBorder = window.GetVisualDescendants().OfType<Border>()
                 .First(b => b.Classes.Contains("videoSurface"));
@@ -246,13 +245,12 @@ internal static class BugFixChecks
                 Check(inlineQualityCombo.ActualThemeVariant == ThemeVariant.Dark, $"{label}: inline quality ComboBox is Dark");
                 Check(inlineCaptionsButton.ActualThemeVariant == ThemeVariant.Dark, $"{label}: inline captions button is Dark");
                 Check(fullscreenControls.ActualThemeVariant == ThemeVariant.Dark, $"{label}: fullscreen controls are Dark");
-                Check(fullscreenQuality.ActualThemeVariant == ThemeVariant.Dark, $"{label}: fullscreen quality ComboBox is Dark");
 
                 var overlayText = CompositeOver(ResolveBrushColor(inlineQualityCombo, "SemiColorText0"), overlayBg);
-                var fsText = CompositeOver(ResolveBrushColor(fullscreenQuality, "SemiColorText0"), overlayBg);
+                var fsText = CompositeOver(ResolveBrushColor(fullscreenControls, "SemiColorText0"), overlayBg);
                 var overlayPrimary = CompositeOver(ResolveBrushColor(inlineCaptionsButton, "SemiColorPrimary"), buttonBg);
                 var fsSliderPrimary = CompositeOver(ResolveBrushColor(fullscreenSeek, "SliderTrackForeground"), overlayBg);
-                var overlayBg0 = ResolveBrushColor(fullscreenQuality, "SemiColorBackground0");
+                var overlayBg0 = ResolveBrushColor(fullscreenControls, "SemiColorBackground0");
 
                 Check(ThemeAccentResolver.ContrastRatio(overlayText, overlayBg) >= 4.5,
                     $"{label}: inline overlay SemiColorText0 contrasts on dark backdrop ({overlayText})");
@@ -1268,6 +1266,26 @@ internal static class BugFixChecks
             $"queued search match drained and added to queue (count={vm.Queue.Count})");
         Check(!vm.MatchItems[0].IsAdding && vm.MatchItems[0].IsAdded && vm.QueuedImportCount == 0,
             "search match resolved cleanly with IsAdded=true and QueuedImportCount=0");
+
+        var window = new MainWindow { DataContext = vm };
+        window.Show();
+        try
+        {
+            var overlay = window.FindControl<Panel>("FullscreenVideoOverlay")!;
+            var topBar = window.FindControl<Border>("FullscreenTopBar")!;
+            vm.MaximizeVideoCommand.Execute(null);
+            Check(overlay.IsEffectivelyVisible && !topBar.IsVisible, "linked video has no quality bar in windowed playback");
+            vm.TheaterCommand.Execute(null);
+            Check(topBar.IsEffectivelyVisible && !topBar.GetVisualDescendants().Any(c => c is ComboBox or Button),
+                "fullscreen linked video keeps the title without a quality picker or Apply button");
+            vm.TheaterCommand.Execute(null);
+            Check(window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && b.Command == vm.ChangeQualityCommand),
+                "returning to inline video restores the quality controls");
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     // bug 18: section/focus shortcuts (Ctrl+1..4, Ctrl+,, Ctrl+Tab, /) are blocked while FullscreenVideoOverlay is shown

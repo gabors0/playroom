@@ -3192,7 +3192,6 @@
                                 <MultiBinding Converter="{x:Static BoolConverters.Or}">
                                     <Binding Path="VideoOverlayTitle" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
                                     <Binding Path="ShowStatusMediaQuality" />
-                                    <Binding Path="CanChangeQuality" />
                                 </MultiBinding>
                             </Border.IsVisible>
                             <Border.Background>
@@ -3203,55 +3202,23 @@
                                     <GradientStop Offset="1" Color="#00000000" />
                                 </LinearGradientBrush>
                             </Border.Background>
-                            <Grid ColumnDefinitions="*,Auto"
-                                  ColumnSpacing="16">
-                                <StackPanel Grid.Column="0"
-                                            Spacing="2"
-                                            VerticalAlignment="Center">
-                                    <TextBlock x:Name="VideoOverlayTitle"
-                                               Text="{Binding VideoOverlayTitle}"
-                                               IsVisible="{Binding VideoOverlayTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                                               Foreground="White"
-                                               FontSize="15"
-                                               FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis"
-                                               ToolTip.Tip="{Binding VideoOverlayTitle}" />
-                                    <TextBlock Text="{Binding Player.MediaQualityText}"
-                                               IsVisible="{Binding ShowStatusMediaQuality}"
-                                               Foreground="#B3FFFFFF"
-                                               FontSize="11"
-                                               FontFeatures="tnum"
-                                               TextTrimming="CharacterEllipsis"
-                                               ToolTip.Tip="{Binding Player.MediaQualityText}" />
-                                </StackPanel>
-                                <Panel Grid.Column="1"
-                                       IsVisible="{Binding CanChangeQuality}"
-                                       VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal"
-                                                Spacing="6"
-                                                IsVisible="{Binding !IsImporting}">
-                                        <ComboBox x:Name="FullscreenQuality"
-                                                  MinWidth="92"
-                                                  MinHeight="28"
-                                                  Padding="8 4"
-                                                  FontSize="12"
-                                                  ItemsSource="{Binding VideoQualities}"
-                                                  SelectedItem="{Binding VideoQuality, Mode=TwoWay}" />
-                                        <Button Content="Apply"
-                                                MinHeight="28"
-                                                Padding="10 4"
-                                                FontSize="12"
-                                                Command="{Binding ChangeQualityCommand}"
-                                                ToolTip.Tip="Prepare this quality for everyone and resume from the current position." />
-                                    </StackPanel>
-                                    <Button Content="Cancel"
-                                            MinHeight="28"
-                                            Padding="10 4"
-                                            FontSize="12"
-                                            Command="{Binding CancelImportCommand}"
-                                            IsVisible="{Binding IsImporting}" />
-                                </Panel>
-                            </Grid>
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="VideoOverlayTitle"
+                                           Text="{Binding VideoOverlayTitle}"
+                                           IsVisible="{Binding VideoOverlayTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                           Foreground="White"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding VideoOverlayTitle}" />
+                                <TextBlock Text="{Binding Player.MediaQualityText}"
+                                           IsVisible="{Binding ShowStatusMediaQuality}"
+                                           Foreground="#B3FFFFFF"
+                                           FontSize="11"
+                                           FontFeatures="tnum"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Player.MediaQualityText}" />
+                            </StackPanel>
                         </Border>
 
                         <!-- bottom gradient overlay playback bar -->

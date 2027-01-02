@@ -279,7 +279,7 @@ public partial class MainWindow : Window
         ShowFullscreenControls();
     }
 
-    // keeps visible fullscreen controls alive when a focused slider, combo box or button consumes a key
+    // keeps visible fullscreen controls alive when a focused slider or button consumes a key
     private void OnFullscreenControlKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled && !ReferenceEquals(e, _handledInWindowKeyDown))
@@ -299,9 +299,8 @@ public partial class MainWindow : Window
 
     private void OnFullscreenIdle(object? sender, EventArgs e)
     {
-        // keep an active drag, quality popup or track flyout usable even when the pointer is stationary
-        if (FullscreenQuality.IsDropDownOpen ||
-            _openVideoTrackFlyouts > 0 ||
+        // keep an active drag or track flyout usable even when the pointer is stationary
+        if (_openVideoTrackFlyouts > 0 ||
             _fullscreenPointer?.Captured is Visual captured && FullscreenControls.IsVisualAncestorOf(captured))
             return;
 
